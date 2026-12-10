@@ -1,0 +1,437 @@
+A call of the library reports its progress to a checkpoint function that can stop it.
+
+FastTree has no progress or cancel interface. The checkpoint function of the
+request receives the fraction of the work done and stops the call with
+FASTTREE_CANCELLED when it returns nonzero. FastTreeMain() divides the work
+into phases: preparation up to 0.01, top hits up to 0.04, joins up to 0.1, the
+minimum-evolution NNI and SPR rounds up to 0.3, the maximum-likelihood rounds
+of lengths and NNIs up to 0.95, the split tests up to 0.99. FastTree asks per
+join, per seed of the top hits, per node of each NNI and SPR round, of the
+branch length optimization, of the split tests and the local bootstrap, and
+per node of each traversal that computes profiles or the likelihood of the
+tree, also during the GTR, rate, and gamma optimization. Only the thread of the
+call asks: in a parallel region, thread 0 of each enclosing team; a cancel
+there sets ftStop, which makes the threads of the region skip their remaining
+iterations, and the call ends after the region.
+
+Upstream: not submitted.
+On a version bump: check that each loop above still asks, and measure the
+longest time between two questions on a large alignment.
+
+diff --git a/FastTree.c b/FastTree.c
+index fc1d16e..30fbeb3 100644
+--- a/FastTree.c
++++ b/FastTree.c
+@@ -463,7 +463,7 @@ static _Noreturn void FastTreeError(fasttree_status status, const char *format,
+ #ifdef OPENMP
+   #pragma omp critical (FastTreeLog)
+ #endif
+-  {
++  if (status != FASTTREE_CANCELLED) {
+     const char *line = ftMessage;
+     while (*line != '\0') {
+       const char *end = strchr(line, '\n');
+@@ -519,6 +519,82 @@ static void CloseFiles(void) {
+ #define fopen FastTreeFopen
+ #define fclose FastTreeFclose
+ 
++/* Library mode: progress and cancel. A call of the library reports the
++   fraction of its work done to the checkpoint function of the caller, which
++   stops the call when it returns nonzero. main() divides the work into
++   phases (ProgressPhase), and the loops of each phase report the part of the
++   phase that they finished (ProgressCheckpoint) or only ask whether to stop
++   (CancelPoint). Only the thread of the call asks: in a parallel region,
++   thread 0 of each enclosing team. A stop in a parallel region sets ftStop,
++   which makes the threads of the region skip their remaining iterations;
++   RaiseStop() after the region ends the call. */
++static int (*ftCheckpoint)(void *ctx, double fraction) = NULL;
++static double ftPhaseStart = 0.0;
++static double ftPhaseEnd = 0.0;
++static double ftFraction = 0.0;
++static volatile int ftStop = FASTTREE_OK;
++
++/* Whether this is the thread of the call: outside of parallel regions, or
++   thread 0 of every enclosing team. */
++static bool IsCallThread(void) {
++#ifdef OPENMP
++  int level;
++  for (level = omp_get_level(); level > 0; level--) {
++    if (omp_get_ancestor_thread_num(level) != 0)
++      return(false);
++  }
++#endif
++  return(true);
++}
++
++static bool InParallelRegion(void) {
++#ifdef OPENMP
++  return(omp_get_level() > 0);
++#else
++  return(false);
++#endif
++}
++
++/* The fractions of the whole call that the next phase takes */
++static void ProgressPhase(double start, double end) {
++  ftPhaseStart = start;
++  ftPhaseEnd = end;
++}
++
++/* Ask the caller whether to stop, after the work up to ftFraction. */
++static void CancelPoint(void) {
++  if (ftCheckpoint == NULL || ftStop != FASTTREE_OK || !IsCallThread())
++    return;
++  if (ftCheckpoint(ftLogCtx, ftFraction) != 0) {
++    if (InParallelRegion())
++      ftStop = FASTTREE_CANCELLED;
++    else
++      FastTreeError(FASTTREE_CANCELLED, "The tree build was cancelled");
++  }
++}
++
++/* Report that done of total parts of the phase are finished, and ask the
++   caller whether to stop. */
++static void ProgressCheckpoint(double done, double total) {
++  if (ftCheckpoint == NULL || ftStop != FASTTREE_OK || !IsCallThread())
++    return;
++  double part = total > 0 ? done / total : 0.0;
++  if (part > 1.0)
++    part = 1.0;
++  if (part > 0.0)
++    ftFraction = ftPhaseStart + (ftPhaseEnd - ftPhaseStart) * part;
++  else if (ftFraction < ftPhaseStart)
++    ftFraction = ftPhaseStart;
++  CancelPoint();
++}
++
++/* After a parallel region: end the call when a thread of the region stopped
++   it. */
++static void RaiseStop(void) {
++  if (ftStop == FASTTREE_CANCELLED)
++    FastTreeError(FASTTREE_CANCELLED, "The tree build was cancelled");
++}
++
+ /* As of version 2.2.0, use double-precision by default. On modern x86
+    machines (after ~2016), this no longer has much performance
+    penalty, as the compiler will use AVX2 instructions. But it does
+@@ -2317,6 +2393,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 
+     struct timeval clock_start;
+     gettimeofday(&clock_start,NULL);
++    ProgressPhase(0.0, 0.01);
++    ProgressCheckpoint(0, 1);
+     ProgressReport("Read alignment",0,0,0,0);
+ 
+     /* Check that all names in alignment are unique */
+@@ -2443,12 +2521,19 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	  fprintf(stderr,"Refining topology: %d rounds ME-NNIs, %d rounds ME-SPRs, %d rounds ML-NNIs\n", nniToDo, spr, MLnniToDo);
+       }  
+ 
++      /* The minimum-evolution rounds take 0.1 to 0.3 of the progress */
++      int meRounds = (nniToDo > 0 ? nniToDo : 0) + (spr > 0 ? spr : 0);
++      int meRoundsDone = 0;
++#define ME_ROUND_PHASE() ProgressPhase(0.1 + 0.2 * meRoundsDone / (double)meRounds, \
++				       0.1 + 0.2 * (meRoundsDone + 1) / (double)meRounds)
+       if (nniToDo>0) {
+ 	int i;
+ 	bool bConverged = false;
+ 	nni_stats_t *nni_stats = InitNNIStats(NJ);
+ 	for (i=0; i < nniToDo; i++) {
+ 	  double maxDelta;
++	  ME_ROUND_PHASE();
++	  meRoundsDone++;
+ 	  if (!bConverged) {
+ 	    int nChange = NNI(/*IN/OUT*/NJ, i, nniToDo, /*use ml*/false, /*IN/OUT*/nni_stats, /*OUT*/&maxDelta);
+ 	    LogTree("ME_NNI%d",i+1, fpLog, NJ, aln->names, unique, bQuote);
+@@ -2463,6 +2548,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 
+ 	  /* Interleave SPRs with NNIs (typically 1/3rd NNI, SPR, 1/3rd NNI, SPR, 1/3rd NNI */
+ 	  if (sprRemaining > 0 && (nniToDo/(spr+1) > 0 && ((i+1) % (nniToDo/(spr+1))) == 0)) {
++	    ME_ROUND_PHASE();
++	    meRoundsDone++;
+ 	    SPR(/*IN/OUT*/NJ, maxSPRLength, spr-sprRemaining, spr);
+ 	    LogTree("ME_SPR%d",spr-sprRemaining+1, fpLog, NJ, aln->names, unique, bQuote);
+ 	    sprRemaining--;
+@@ -2475,6 +2562,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	nni_stats = FreeNNIStats(nni_stats, NJ);
+       }
+       while(sprRemaining > 0) {	/* do any remaining SPR rounds */
++	ME_ROUND_PHASE();
++	meRoundsDone++;
+ 	SPR(/*IN/OUT*/NJ, maxSPRLength, spr-sprRemaining, spr);
+ 	LogTree("ME_SPR%d",spr-sprRemaining+1, fpLog, NJ, aln->names, unique, bQuote);
+ 	sprRemaining--;
+@@ -2486,6 +2575,9 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	 If doing maximum-likelihood NNIs, then we'll also use these
+ 	 to get estimates of starting distances for quartets, etc.
+ 	*/
++#undef ME_ROUND_PHASE
++      ProgressPhase(0.3, 0.3);
++      ProgressCheckpoint(1, 1);
+       UpdateBranchLengths(/*IN/OUT*/NJ);
+       LogTree("ME_Lengths",0, fpLog, NJ, aln->names, unique, bQuote);
+ 
+@@ -2538,6 +2630,15 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 
+ 	/* Do maximum-likelihood computations */
+ 	/* Convert profiles to use the transition matrix */
++	/* The maximum-likelihood steps take 0.3 to 0.95 of the progress: the
++	   rounds of lengths or of NNIs, and the optimizations of all lengths
++	   before and after the NNIs */
++	int mlSteps = 1 + (MLlen ? (int)(0.5 + log(NJ->nSeq)/log(2)) : 0) + (MLnniToDo > 0 ? MLnniToDo + 2 : 0);
++	int mlStepsDone = 0;
++#define ML_STEP_PHASE() ProgressPhase(0.3 + 0.65 * mlStepsDone / (double)mlSteps, \
++				      0.3 + 0.65 * (mlStepsDone + 1) / (double)mlSteps)
++	ML_STEP_PHASE();
++	mlStepsDone++;
+ 	distance_matrix_t *tmatAsDist = TransMatToDistanceMat(/*OPTIONAL*/NJ->transmat);
+ 	RecomputeProfiles(NJ, /*OPTIONAL*/tmatAsDist);
+ 	tmatAsDist = myfree(tmatAsDist, sizeof(distance_matrix_t));
+@@ -2551,6 +2652,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	  double dLastLogLk = -1e20;
+ 	  for (iRound = 1; iRound <= maxRound; iRound++) {
+ 	    int node;
++	    ML_STEP_PHASE();
++	    mlStepsDone++;
+ 	    numeric_t *oldlength = (numeric_t*)mymalloc(sizeof(numeric_t)*NJ->maxnodes);
+ 	    for (node = 0; node < NJ->maxnode; node++)
+ 	      oldlength[node] = NJ->branchlength[node];
+@@ -2589,6 +2692,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 
+ 	if (MLnniToDo > 0) {
+ 	  /* This may help us converge faster, and is fast */
++	  ML_STEP_PHASE();
++	  mlStepsDone++;
+ 	  OptimizeAllBranchLengths(/*IN/OUT*/NJ);
+ 	  LogTree("ML_Lengths%d",1, fpLog, NJ, aln->names, unique, bQuote);
+ 	}
+@@ -2597,6 +2702,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	double maxDelta;
+ 	bool bConverged = false;
+ 	for (iMLnni = 0; iMLnni < MLnniToDo; iMLnni++) {
++	  ML_STEP_PHASE();
++	  mlStepsDone++;
+ 	  int changes = NNI(/*IN/OUT*/NJ, iMLnni, MLnniToDo, /*use ml*/true, /*IN/OUT*/nni_stats, /*OUT*/&maxDelta);
+ 	  LogTree("ML_NNI%d",iMLnni+1, fpLog, NJ, aln->names, unique, bQuote);
+ 	  double loglk = TreeLogLk(NJ, /*site_likelihoods*/NULL);
+@@ -2636,6 +2743,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 
+ 	/* This does not take long and improves the results */
+ 	if (MLnniToDo > 0) {
++	  ProgressPhase(0.3 + 0.65 * (mlSteps - 1) / (double)mlSteps, 0.95);
+ 	  OptimizeAllBranchLengths(/*IN/OUT*/NJ);
+ 	  LogTree("ML_Lengths%d",2, fpLog, NJ, aln->names, unique, bQuote);
+ 	  if (verbose || fpLog) {
+@@ -2653,8 +2761,12 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	}
+ 
+ 	/* Count bad splits and compute SH-like supports if desired */
++#undef ML_STEP_PHASE
++	ProgressPhase(0.95, 0.99);
+ 	if ((MLnniToDo > 0 && !fastest) || nBootstrap > 0)
+ 	  TestSplitsML(NJ, /*OUT*/&splitcount, nBootstrap);
++	ProgressPhase(0.99, 1.0);
++	ProgressCheckpoint(0, 1);
+ 
+ 	/* Compute gamma-based likelihood? */
+ 	if (gammaLogLk && nRateCats > 1) {
+@@ -2669,6 +2781,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	}
+       } else {
+ 	/* Minimum evolution supports */
++	ProgressPhase(0.3, 1.0);
+ 	TestSplitsMinEvo(NJ, /*OUT*/&splitcount);
+ 	if (nBootstrap > 0)
+ 	  ReliabilityNJ(NJ, nBootstrap);
+@@ -2727,6 +2840,8 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ #endif
+ 	fflush(fp);
+       }
++      ProgressPhase(1.0, 1.0);
++      ProgressCheckpoint(1, 1);
+       text_out_t fileOut = { fpOut, NULL, 0, 0 };
+       PrintNJ(treeOut != NULL ? treeOut : &fileOut, NJ, aln->names, unique, /*support*/nBootstrap > 0, bQuote);
+       fflush(fpOut);
+@@ -3038,7 +3153,9 @@ void FastNJ(NJ_t *NJ) {
+   }
+   assert(!(slow && m>0));
+ 
+-  /* Initialize top-hits or visible set */
++  /* Initialize top-hits or visible set: 0.01 to 0.04 of the progress, the
++     joins up to 0.1 */
++  ProgressPhase(0.01, 0.04);
+   if (m>0) {
+     tophits = InitTopHits(NJ, m);
+     SetAllLeafTopHits(/*IN/UPDATE*/NJ, /*OUT*/tophits);
+@@ -3051,10 +3168,12 @@ void FastNJ(NJ_t *NJ) {
+   }
+ 
+   /* Iterate over joins */
++  ProgressPhase(0.04, 0.1);
+   int nActiveOutProfileReset = NJ->nSeq;
+   int nActive;
+   for (nActive = NJ->nSeq; nActive > 3; nActive--) {
+     int nJoinsDone = NJ->nSeq - nActive;
++    ProgressCheckpoint(nJoinsDone, NJ->nSeq - 3);
+     if (nJoinsDone > 0 && (nJoinsDone % 100) == 0)
+       ProgressReport("Joined %6d of %6d", nJoinsDone, NJ->nSeq-3, 0, 0);
+     
+@@ -6052,6 +6171,7 @@ double TreeLogLk(/*IN*/NJ_t *NJ, /*OPTIONAL OUT*/double *site_loglk) {
+     int nChild = NJ->child[node].nChild;
+     if (nChild == 0)
+       continue;
++    CancelPoint();
+     assert(nChild >= 2);
+     int *children = NJ->child[node].child;
+     double loglkchild = PairLogLk(NJ->profiles[children[0]], NJ->profiles[children[1]],
+@@ -6174,6 +6294,7 @@ void SetMLGtr(/*IN/OUT*/NJ_t *NJ, /*OPTIONAL IN*/double *freq_in, /*OPTIONAL WRI
+   int nRounds = mlAccuracy < 2 ? 2 : mlAccuracy;
+   for (i = 0; i < nRounds; i++) {
+     for (gtr.iRate = 0; gtr.iRate < 6; gtr.iRate++) {
++      CancelPoint();
+       ProgressReport("Optimizing GTR model, step %d of %d", i*6+gtr.iRate+1, 12, 0, 0);
+       double negloglk, f2x;
+       gtr.rates[gtr.iRate] = onedimenmin(/*xmin*/0.05,
+@@ -6274,6 +6395,7 @@ double *MLSiteLikelihoodsByRate(/*IN*/NJ_t *NJ, /*IN*/numeric_t *rates, int nRat
+       NJ->rates.rates[i] = rates[iRate];
+     RecomputeMLProfiles(/*IN/OUT*/NJ);
+     double loglk = TreeLogLk(NJ, /*OUT*/&site_loglk[NJ->nPos*iRate]);
++    CancelPoint();
+     ProgressReport("Site likelihoods with rate category %d of %d", iRate+1, nRateCategories, 0, 0);
+     if(verbose > 2) {
+       fprintf(stderr, "Rate %.3f Loglk %.3f SiteLogLk", rates[iRate], loglk);
+@@ -6408,6 +6530,7 @@ double RescaleGammaLogLk(int nPos, int nRateCats, /*IN*/numeric_t *rates, /*IN*/
+   if (verbose>2)
+     fprintf(stderr, "Optimizing alpha, starting at loglk %.3f\n", -fx);
+   for (i = 0; i < 10; i++) {
++    CancelPoint();
+     ProgressReport("Optimizing alpha round %d", i+1, 0, 0, 0);
+     double start = fx;
+     s.alpha = onedimenmin(0.01, s.alpha, 10.0, OptAlpha, &s, 0.001, 0.001, &fx, &f2x);
+@@ -6488,6 +6611,7 @@ void OptimizeAllBranchLengths(/*IN/OUT*/NJ_t *NJ) {
+   while((node = TraversePostorder(node, NJ, /*IN/OUT*/traversal, /*pUp*/NULL)) >= 0) {
+     int nChild = NJ->child[node].nChild;
+     if (nChild > 0) {
++      ProgressCheckpoint(iDone, NJ->maxnode - NJ->nSeq);
+       if ((iDone % 100) == 0)
+ 	ProgressReport("ML Lengths %d of %d splits", iDone+1, NJ->maxnode - NJ->nSeq, 0, 0);
+       iDone++;
+@@ -6540,6 +6664,7 @@ void RecomputeMLProfiles(/*IN/OUT*/NJ_t *NJ) {
+   int node = NJ->root;
+   while((node = TraversePostorder(node, NJ, /*IN/OUT*/traversal, /*pUp*/NULL)) >= 0) {
+     if (NJ->child[node].nChild == 2) {
++      CancelPoint();
+       NJ->profiles[node] = FreeProfile(NJ->profiles[node], NJ->nPos, NJ->nConstraints);
+       int *children = NJ->child[node].child;
+       NJ->profiles[node] = PosteriorProfile(NJ->profiles[children[0]], NJ->profiles[children[1]],
+@@ -6555,6 +6680,7 @@ void RecomputeProfiles(/*IN/OUT*/NJ_t *NJ, /*OPTIONAL*/distance_matrix_t *dmat)
+   int node = NJ->root;
+   while((node = TraversePostorder(node, NJ, /*IN/OUT*/traversal, /*pUp*/NULL)) >= 0) {
+     if (NJ->child[node].nChild == 2) {
++      CancelPoint();
+       int *child = NJ->child[node].child;
+       NJ->profiles[node] = FreeProfile(NJ->profiles[node], NJ->nPos, NJ->nConstraints);
+       NJ->profiles[node] = AverageProfile(NJ->profiles[child[0]], NJ->profiles[child[1]],
+@@ -6658,6 +6784,7 @@ int NNI(/*IN/OUT*/NJ_t *NJ, int iRound, int nRounds, bool useML,
+       RecomputeProfile(/*IN/OUT*/NJ, /*IN/OUT*/upProfiles, node, useML);
+       continue;
+     }
++    ProgressCheckpoint(iDone, NJ->maxnode - NJ->nSeq);
+     if ((iDone % 100) == 0) {
+       char buf[100];
+       sprintf(buf, "%s NNI round %%d of %%d, %%d of %%d splits", useML ? "ML" : "ME");
+@@ -7008,6 +7135,7 @@ void SPR(/*IN/OUT*/NJ_t *NJ, int maxSPRLength, int iRound, int nRounds) {
+   int i;
+   for (i = 0; i < nodeListLen; i++) {
+     node = nodeList[i];
++    ProgressCheckpoint(i, nodeListLen);
+     if ((i % 100) == 0)
+       ProgressReport("SPR round %3d of %3d, %d of %d nodes",
+ 		     iRound+1, nRounds, i+1, nodeListLen);
+@@ -7289,6 +7417,7 @@ void ReliabilityNJ(/*IN/OUT*/NJ_t *NJ, int nBootstrap) {
+     if (node < NJ->nSeq || node == NJ->root)
+       continue; /* nothing to do for leaves or root */
+ 
++    ProgressCheckpoint(iNodesDone, NJ->nSeq - 3);
+     if(iNodesDone > 0 && (iNodesDone % 100) == 0)
+       ProgressReport("Local bootstrap for %6d of %6d internal splits", iNodesDone, NJ->nSeq-3, 0, 0);
+     iNodesDone++;
+@@ -7430,6 +7559,7 @@ void TestSplitsML(/*IN/OUT*/NJ_t *NJ, /*OUT*/SplitCount_t *splitcount, int nBoot
+     if (node < NJ->nSeq || node == NJ->root)
+       continue; /* nothing to do for leaves or root */
+     
++    ProgressCheckpoint(iNodesDone, NJ->nSeq - 3);
+     if(iNodesDone > 0 && (iNodesDone % 100) == 0)
+       ProgressReport("ML split tests for %6d of %6d internal splits", iNodesDone, NJ->nSeq-3, 0, 0);
+     iNodesDone++;
+@@ -8045,6 +8175,9 @@ void SetAllLeafTopHits(/*IN/UPDATE*/NJ_t *NJ, /*IN/OUT*/top_hits_t *tophits) {
+   #pragma omp parallel for schedule(dynamic, 50)
+ #endif
+   for(iSeed=0; iSeed < NJ->nSeq; iSeed++) {
++    if (ftStop != FASTTREE_OK)
++      continue;
++    ProgressCheckpoint(iSeed, NJ->nSeq);
+     int seed = seeds[iSeed];
+     if (iSeed > 0 && (iSeed % 100) == 0) {
+ #ifdef OPENMP
+@@ -8176,6 +8309,7 @@ void SetAllLeafTopHits(/*IN/UPDATE*/NJ_t *NJ, /*IN/OUT*/top_hits_t *tophits) {
+     tophits->visible[iNode] = l->hits[0];
+   }
+ 
++  RaiseStop();
+   if (verbose >= 2) fprintf(stderr, "#Close neighbors among leaves: 1st-level %ld 2nd-level %ld seeds %ld\n",
+ 			    nCloseUsed, nClose2Used, NJ->nSeq-nCloseUsed-nClose2Used);
+   nGaps = myfree(nGaps, sizeof(int)*NJ->nSeq);
+@@ -8187,6 +8321,7 @@ void SetAllLeafTopHits(/*IN/UPDATE*/NJ_t *NJ, /*IN/OUT*/top_hits_t *tophits) {
+   long lReplace = 0;
+   int nCheck = tophits->q > 0 ? tophits->q : (int)(0.5 + 2.0*sqrt(tophits->m));
+   for (iNode = 0; iNode < NJ->nSeq; iNode++) {
++    CancelPoint();
+     if ((iNode % 100) == 0)
+       ProgressReport("Checking top hits for %6d of %6d seqs",
+ 		     iNode+1, NJ->nSeq, 0, 0);
+@@ -10728,6 +10863,10 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, ch
+   const fasttree_callbacks *callbacks = request->callbacks;
+   ftLog = callbacks != NULL && callbacks->log != NULL ? callbacks->log : FastTreeDropLog;
+   ftLogCtx = callbacks != NULL ? callbacks->ctx : NULL;
++  ftCheckpoint = callbacks != NULL ? callbacks->checkpoint : NULL;
++  ftStop = FASTTREE_OK;
++  ftFraction = 0.0;
++  ProgressPhase(0.0, 0.0);
+ #ifdef OPENMP
+   int savedThreads = omp_get_max_threads();
+   omp_set_num_threads(request->num_threads > 0 ? request->num_threads : 1);
+@@ -10780,6 +10919,7 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, ch
+ #endif
+   ftLog = NULL;
+   ftLogCtx = NULL;
++  ftCheckpoint = NULL;
+   return(ftStatus);
+ }
+ 
+diff --git a/FastTree.h b/FastTree.h
+index 734c728..79e490d 100644
+--- a/FastTree.h
++++ b/FastTree.h
+@@ -32,6 +32,8 @@ typedef enum {
+   FASTTREE_INVALID_INPUT = 1,
+   /* An option, or a file that an option names, is not valid */
+   FASTTREE_INVALID_OPTIONS = 2,
++  /* The checkpoint function stopped the call */
++  FASTTREE_CANCELLED = 3,
+   /* An allocation failed */
+   FASTTREE_OUT_OF_MEMORY = 4,
+   /* A check of FastTree failed */
+@@ -45,6 +47,12 @@ typedef struct fasttree_callbacks {
+      and is not NUL-terminated. FastTree calls it one line at a time, from any
+      of its threads. NULL drops the log. */
+   void (*log)(void *ctx, int level, const char *line, size_t len);
++  /* Receive the fraction of the work done, from 0 to 1, and return nonzero
++     to stop the call with FASTTREE_CANCELLED. FastTree calls it from the
++     thread of the call, at least once per join, NNI, SPR, and branch length
++     optimization of a node, and per node of each traversal of the tree. The
++     fraction never decreases within a call. NULL never stops. */
++  int (*checkpoint)(void *ctx, double fraction);
+ } fasttree_callbacks;
+ 
+ typedef struct fasttree_request {

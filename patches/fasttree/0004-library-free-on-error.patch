@@ -1,0 +1,227 @@
+A call of the library frees every allocation and closes every file, also after an error.
+
+An error returns to FastTreeBuild() with longjmp, past the code that frees the
+memory of FastTree and closes its files, and FastTree does not free every
+allocation itself. Each block of mymalloc, mymemdup, and myrealloc starts with
+the links of a list, and fopen and fclose keep a list of the open files: at
+the end of each call, FastTreeBuild() frees every block and closes every file
+that remains, and destroys the OpenMP locks of the top hits that an error
+leaves behind. The one allocation with malloc that FastTree frees with myfree
+(inTopVisible) uses mymalloc.
+
+Upstream: not submitted.
+On a version bump: check that every allocation of FastTree uses mymalloc,
+mymemdup, or myrealloc (rg '\b(malloc|calloc|realloc|strdup|free)\(' FastTree.c
+lists only the list functions), and that a call after a failed call keeps the
+memory flat.
+
+diff --git a/FastTree.c b/FastTree.c
+index 6a80d9f..fc1d16e 100644
+--- a/FastTree.c
++++ b/FastTree.c
+@@ -483,6 +483,42 @@ static _Noreturn void FastTreeAssertFailed(const char *check, int line) {
+ #undef assert
+ #define assert(check) ((check) ? (void)0 : FastTreeAssertFailed(#check, __LINE__))
+ 
++/* Library mode: the files that FastTree opens (-log, -intree, -constraints,
++   -matrix, -trans) are on a list, so that a call of the library closes the
++   files that an error leaves open. */
++#define FT_MAX_FILES 16
++static FILE *ftFiles[FT_MAX_FILES];
++static int ftNFiles = 0;
++
++static FILE *FastTreeFopen(const char *path, const char *mode) {
++  if (ftNFiles == FT_MAX_FILES)
++    FastTreeError(FASTTREE_INTERNAL, "FastTree has %d files open", FT_MAX_FILES);
++  FILE *fp = fopen(path, mode);
++  if (fp != NULL)
++    ftFiles[ftNFiles++] = fp;
++  return(fp);
++}
++
++static int FastTreeFclose(FILE *fp) {
++  int i;
++  for (i = 0; i < ftNFiles; i++) {
++    if (ftFiles[i] == fp) {
++      ftFiles[i] = ftFiles[--ftNFiles];
++      break;
++    }
++  }
++  return(fclose(fp));
++}
++
++/* Close every file on the list. */
++static void CloseFiles(void) {
++  while (ftNFiles > 0)
++    fclose(ftFiles[--ftNFiles]);
++}
++
++#define fopen FastTreeFopen
++#define fclose FastTreeFclose
++
+ /* As of version 2.2.0, use double-precision by default. On modern x86
+    machines (after ~2016), this no longer has much performance
+    penalty, as the compiler will use AVX2 instructions. But it does
+@@ -7885,6 +7921,21 @@ void SetOutDistance(NJ_t *NJ, int iNode, int nActive) {
+   }
+ }
+ 
++#ifdef OPENMP
++/* The top hits whose locks exist, which an error leaves behind */
++static top_hits_t *ftTopHits = NULL;
++
++/* Destroy the locks of the top hits that an error left behind. */
++void DestroyTopHitsLocks(void) {
++  if (ftTopHits != NULL) {
++    int iNode;
++    for (iNode = 0; iNode < ftTopHits->maxnodes; iNode++)
++      omp_destroy_lock(&ftTopHits->locks[iNode]);
++    ftTopHits = NULL;
++  }
++}
++#endif
++
+ top_hits_t *FreeTopHits(top_hits_t *tophits) {
+   if (tophits == NULL)
+     return(NULL);
+@@ -7901,6 +7952,7 @@ top_hits_t *FreeTopHits(top_hits_t *tophits) {
+   for (iNode = 0; iNode < tophits->maxnodes; iNode++)
+     omp_destroy_lock(&tophits->locks[iNode]);
+   tophits->locks = myfree(tophits->locks, sizeof(omp_lock_t) * tophits->maxnodes);
++  ftTopHits = NULL;
+ #endif
+   return(myfree(tophits, sizeof(top_hits_t)));
+ }
+@@ -7922,6 +7974,7 @@ top_hits_t *InitTopHits(NJ_t *NJ, int m) {
+   tophits->locks = mymalloc(sizeof(omp_lock_t) * tophits->maxnodes);
+   for (iNode = 0; iNode < tophits->maxnodes; iNode++)
+     omp_init_lock(&tophits->locks[iNode]);
++  ftTopHits = tophits;
+ #endif
+   int i;
+   for (i = 0; i < tophits->nTopVisible; i++)
+@@ -8688,7 +8741,7 @@ void ResetTopVisible(/*IN/UPDATE*/NJ_t *NJ,
+      Note that visible(i) -> j does not necessarily imply visible(j) -> i,
+      so we store what the pairing was (or -1 for not used yet)
+    */
+-  int *inTopVisible = malloc(sizeof(int) * NJ->maxnodes);
++  int *inTopVisible = (int*)mymalloc(sizeof(int) * NJ->maxnodes);
+   int i;
+   for (i = 0; i < NJ->maxnodes; i++)
+     inTopVisible[i] = -1;
+@@ -9022,12 +9075,66 @@ double pnorm(double x)
+ 	   ( t *( t * ( t * ( t * b5 + b4 ) + b3 ) + b2 ) + b1 ));
+ }
+ 
++/* Library mode: every block of mymalloc, mymemdup, and myrealloc is on a
++   list, so that a call of the library frees the blocks that an error leaves
++   behind, and the blocks that FastTree does not free itself. Each block starts
++   with its links, which keep the alignment of malloc. */
++#include <stddef.h>
++#include <stdint.h>
++typedef union block_header_t {
++  struct {
++    union block_header_t *prev;
++    union block_header_t *next;
++  } links;
++  max_align_t align;
++} block_header_t;
++
++static block_header_t *ftBlocks = NULL;
++
++static void LinkBlock(block_header_t *block) {
++#ifdef OPENMP
++  #pragma omp critical (FastTreeBlocks)
++#endif
++  {
++    block->links.prev = NULL;
++    block->links.next = ftBlocks;
++    if (ftBlocks != NULL)
++      ftBlocks->links.prev = block;
++    ftBlocks = block;
++  }
++}
++
++static void UnlinkBlock(block_header_t *block) {
++#ifdef OPENMP
++  #pragma omp critical (FastTreeBlocks)
++#endif
++  {
++    if (block->links.prev != NULL)
++      block->links.prev->links.next = block->links.next;
++    else
++      ftBlocks = block->links.next;
++    if (block->links.next != NULL)
++      block->links.next->links.prev = block->links.prev;
++  }
++}
++
++/* Free every block on the list. */
++void FreeAllBlocks(void) {
++  while (ftBlocks != NULL) {
++    block_header_t *block = ftBlocks;
++    ftBlocks = block->links.next;
++    free(block);
++  }
++}
++
+ void *mymalloc(size_t sz) {
+   if (sz == 0) return(NULL);
+-  void *new = malloc(sz);
+-  if (new == NULL) {
++  block_header_t *block = sz <= SIZE_MAX - sizeof(block_header_t) ? (block_header_t*)malloc(sizeof(block_header_t) + sz) : NULL;
++  if (block == NULL) {
+     FastTreeError(FASTTREE_OUT_OF_MEMORY, "Out of memory\n");
+   }
++  LinkBlock(block);
++  void *new = block + 1;
+   szAllAlloc += sz;
+   mymallocUsed += sz;
+ #ifdef TRACK_MEMORY
+@@ -9062,10 +9169,15 @@ void *myrealloc(void *data, size_t szOld, size_t szNew, bool bCopy) {
+     new = mymemdup(data, szNew);
+     myfree(data, szOld);
+   } else {
+-    new = realloc(data,szNew);
+-    if (new == NULL) {
++    block_header_t *block = (block_header_t*)data - 1;
++    UnlinkBlock(block);
++    block_header_t *moved = szNew <= SIZE_MAX - sizeof(block_header_t) ? (block_header_t*)realloc(block, sizeof(block_header_t) + szNew) : NULL;
++    if (moved == NULL) {
++      LinkBlock(block);
+       FastTreeError(FASTTREE_OUT_OF_MEMORY, "Out of memory\n");
+     }
++    LinkBlock(moved);
++    new = moved + 1;
+     assert(IS_ALIGNED(new));
+     szAllAlloc += (szNew-szOld);
+     mymallocUsed += (szNew-szOld);
+@@ -9080,7 +9192,9 @@ void *myrealloc(void *data, size_t szOld, size_t szNew, bool bCopy) {
+ 
+ void *myfree(void *p, size_t sz) {
+   if(p==NULL) return(NULL);
+-  free(p);
++  block_header_t *block = (block_header_t*)p - 1;
++  UnlinkBlock(block);
++  free(block);
+   mymallocUsed -= sz;
+   return(NULL);
+ }
+@@ -10651,8 +10765,15 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, ch
+     if (*message != NULL)
+       strcpy(*message, ftMessage);
+   }
+-  ftTreeOut.text = myfree(ftTreeOut.text, ftTreeOut.size);
+-  ftArgv = myfree(ftArgv, sizeof(char*) * ftArgc);
++  /* The blocks of the call, also the tree and the command line */
++#ifdef OPENMP
++  DestroyTopHitsLocks();
++#endif
++  FreeAllBlocks();
++  text_out_t empty2 = { NULL, NULL, 0, 0 };
++  ftTreeOut = empty2;
++  ftArgv = NULL;
++  CloseFiles();
+   FastTreeLogFlush();
+ #ifdef OPENMP
+   omp_set_num_threads(savedThreads);

@@ -1,0 +1,614 @@
+FastTreeBuild() builds the tree of an alignment in memory and returns it.
+
+FastTree is a program: main() reads its options, reads the alignment from a
+file or stdin, and writes the tree to stdout. FastTree.h declares the library
+entry FastTreeBuild(), which takes the options of the command line, the names
+and sequences of the alignment, the thread count, and the log function, and
+returns the tree in Newick format. main() becomes FastTreeMain(), which the
+program and the library entry share: with a request, it reads the alignment
+from the request with the same normalization as a file (U as T, N as X, . as
+-), writes the tree into memory through text_out_t, takes no alignment file,
+-n, -out, or -makematrix, and closes every file that it opened. Each call sets
+the options, counters, random number generator, and the static state of
+ProgressReport and SeqToProfile to their initial values, and sets the OpenMP
+thread count for the call and restores it after.
+
+Upstream: not submitted.
+On a version bump: compare ResetGlobals() with every global variable and
+static local variable of FastTree.c, and check that a library call gives the
+tree of the program for the same options and seed.
+
+diff --git a/FastTree.c b/FastTree.c
+index 331d9c9..3a70a67 100644
+--- a/FastTree.c
++++ b/FastTree.c
+@@ -305,6 +305,8 @@
+ #include <omp.h>
+ #endif
+ 
++#include "FastTree.h"
++
+ /* Library mode: every line that FastTree writes to stdout and stderr goes to
+    the log function of the call (ftLog), so a program that calls FastTree keeps
+    its standard streams for itself. Writes to other files pass through. The
+@@ -1064,6 +1066,8 @@ void ReadMatrix(char *filename, /*OUT*/numeric_t codes[MAXCODES][MAXCODES], bool
+ void ReadVector(char *filename, /*OUT*/numeric_t codes[MAXCODES]);
+ alignment_t *ReadAlignment(/*READ*/FILE *fp, bool bQuote); /* Returns a list of strings (exits on failure) */
+ alignment_t *FreeAlignment(alignment_t *); /* returns NULL */
++void NormalizeAlignmentSeqs(int nSeq, /*IN/OUT*/char **seqs);
++alignment_t *AlignmentFromRequest(const fasttree_request *request);
+ void FreeAlignmentSeqs(/*IN/OUT*/alignment_t *);
+ 
+ /* Takes as input the transpose of the matrix V, with i -> j
+@@ -1687,7 +1691,15 @@ char *GetHashString(hashstrings_t *hash, hashiterator_t hi);
+ int HashCount(hashstrings_t *hash, hashiterator_t hi);
+ int HashFirst(hashstrings_t *hash, hashiterator_t hi);
+ 
+-void PrintNJ(/*WRITE*/FILE *, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSupport, bool bQuoteNames);
++/* Where PrintNJ writes the tree: a file, or text in memory when fp is NULL */
++typedef struct {
++  FILE *fp;
++  char *text;			/* NUL-terminated, allocated with mymalloc */
++  size_t len;
++  size_t size;
++} text_out_t;
++void TextPrintf(/*WRITE*/text_out_t *out, const char *format, ...);
++void PrintNJ(/*WRITE*/text_out_t *, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSupport, bool bQuoteNames);
+ 
+ /* Print topology using node indices as node names */
+ void PrintNJInternal(/*WRITE*/FILE *, NJ_t *NJ, bool useLen);
+@@ -1787,7 +1799,11 @@ double matrixWAG01[MAXCODES][MAXCODES];
+ double statWAG01[MAXCODES];
+ 
+ 
+-int main(int argc, char **argv) {
++/* Run FastTree with the options of its command line. The program reads the
++   alignment from a file or stdin and writes the tree to stdout or -out; the
++   library entry FastTreeBuild() passes its request, whose alignment FastTree
++   reads in place of a file, and treeOut, which receives the tree. */
++int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *request, /*OPTIONAL WRITE*/text_out_t *treeOut) {
+   int nAlign = 1; /* number of alignments to read */
+   int iArg;
+   char *matrixPrefix = NULL;
+@@ -1815,7 +1831,7 @@ int main(int argc, char **argv) {
+   bool bQuote = false;
+   FILE *fpOut = stdout;
+ 
+-  if (isatty(STDIN_FILENO) && argc == 1) {
++  if (request == NULL && isatty(STDIN_FILENO) && argc == 1) {
+     fprintf(stderr,"Usage for FastTree version %s %s%s:\n%s",
+ 	    FT_VERSION, SSE_STRING, OpenMPString(), usage);
+ #if (defined _WIN32 || defined WIN32 || defined WIN64 || defined _WIN64)
+@@ -2033,6 +2049,10 @@ int main(int argc, char **argv) {
+       gammaLogLk = true;
+     } else if (strcmp(argv[iArg],"-out") == 0 && iArg < argc-1) {
+       iArg++;
++      if (request != NULL) {
++	fprintf(stderr, "The library returns the tree to the caller and takes no -out\n");
++	exit(1);
++      }
+       fpOut = fopen(argv[iArg],"w");
+       if(fpOut==NULL) {
+ 	fprintf(stderr,"Cannot write to %s\n",argv[iArg]);
+@@ -2048,6 +2068,11 @@ int main(int argc, char **argv) {
+     fprintf(stderr, "%s", usage);
+     exit(1);
+   }
++  if (request != NULL && (iArg < argc || nAlign != 1 || make_matrix)) {
++    fprintf(stderr, "The library reads one alignment from the caller and builds its tree:"
++	    " it takes no alignment file, -n, or -makematrix\n");
++    exit(1);
++  }
+ 
+   codesString = nCodes == 20 ? codesStringAA : codesStringNT;
+   if (nCodes == 4 && matrixPrefix == NULL)
+@@ -2132,7 +2157,8 @@ int main(int argc, char **argv) {
+     for (i = 0; i < nFPs; i++) {
+       FILE *fp = fps[i];
+       fprintf(fp,"FastTree Version %s %s%s\nAlignment: %s",
+-	      FT_VERSION, SSE_STRING, OpenMPString(), fileName != NULL ? fileName : "standard input");
++	      FT_VERSION, SSE_STRING, OpenMPString(),
++	      fileName != NULL ? fileName : (request != NULL ? "from the caller" : "standard input"));
+       if (nAlign>1)
+ 	fprintf(fp, " (%d alignments)", nAlign);
+       fprintf(fp,"\n%s distances: %s Joins: %s Support: %s\n",
+@@ -2190,10 +2216,13 @@ int main(int argc, char **argv) {
+   }
+ 
+   int iAln;
+-  FILE *fpIn = fileName != NULL ? fopen(fileName, "r") : stdin;
+-  if (fpIn == NULL) {
+-    fprintf(stderr, "Cannot read %s\n", fileName);
+-    exit(1);
++  FILE *fpIn = NULL;
++  if (request == NULL) {
++    fpIn = fileName != NULL ? fopen(fileName, "r") : stdin;
++    if (fpIn == NULL) {
++      fprintf(stderr, "Cannot read %s\n", fileName);
++      exit(1);
++    }
+   }
+   FILE *fpConstraints = NULL;
+   if (constraintsFile != NULL) {
+@@ -2214,7 +2243,7 @@ int main(int argc, char **argv) {
+   }
+ 
+   for(iAln = 0; iAln < nAlign; iAln++) {
+-    alignment_t *aln = ReadAlignment(fpIn, bQuote);
++    alignment_t *aln = request != NULL ? AlignmentFromRequest(request) : ReadAlignment(fpIn, bQuote);
+     if (aln->nSeq < 1) {
+       fprintf(stderr, "No alignment sequences\n");
+       exit(1);
+@@ -2325,8 +2354,10 @@ int main(int argc, char **argv) {
+ 	ReadTree(/*IN/OUT*/NJ, /*IN*/unique, /*IN*/hashnames, /*READ*/fpInTree);
+ 	if (verbose > 2)
+ 	  fprintf(stderr, "Read tree from %s\n", intreeFile);
+-	if (verbose > 2)
+-	  PrintNJ(stderr, NJ, aln->names, unique, /*support*/false, bQuote);
++	if (verbose > 2) {
++	  text_out_t out = { stderr, NULL, 0, 0 };
++	  PrintNJ(&out, NJ, aln->names, unique, /*support*/false, bQuote);
++	}
+       } else {
+ 	FastNJ(NJ);
+       }
+@@ -2635,7 +2666,8 @@ int main(int argc, char **argv) {
+ #endif
+ 	fflush(fp);
+       }
+-      PrintNJ(fpOut, NJ, aln->names, unique, /*support*/nBootstrap > 0, bQuote);
++      text_out_t fileOut = { fpOut, NULL, 0, 0 };
++      PrintNJ(treeOut != NULL ? treeOut : &fileOut, NJ, aln->names, unique, /*support*/nBootstrap > 0, bQuote);
+       fflush(fpOut);
+       if (fpLog) {
+ 	fprintf(fpLog,"TreeCompleted\n");
+@@ -2653,11 +2685,22 @@ int main(int argc, char **argv) {
+   if (fpLog != NULL)
+     fclose(fpLog);
+   if (fpOut != stdout) fclose(fpOut);
+-  exit(0);
++  if (fpIn != NULL && fpIn != stdin) fclose(fpIn);
++  if (fpConstraints != NULL) fclose(fpConstraints);
++  if (fpInTree != NULL) fclose(fpInTree);
++  return(0);
++}
++
++#ifndef FASTTREE_LIBRARY
++int main(int argc, char **argv) {
++  exit(FastTreeMain(argc, argv, /*request*/NULL, /*treeOut*/NULL));
+ }
++#endif
++
++/* Whether ProgressReport has its start time; a call of the library starts again */
++static bool progressTimeSet = false;
+ 
+ void ProgressReport(char *format, int i1, int i2, int i3, int i4) {
+-  static bool time_set = false;
+   static struct timeval time_last;
+   static struct timeval time_begin;
+ 
+@@ -2666,9 +2709,9 @@ void ProgressReport(char *format, int i1, int i2, int i3, int i4) {
+ 
+   static struct timeval time_now;
+   gettimeofday(&time_now,NULL);
+-  if (!time_set) {
++  if (!progressTimeSet) {
+     time_begin = time_last = time_now;
+-    time_set = true;
++    progressTimeSet = true;
+   }
+   static struct timeval elapsed;
+   timeval_subtract(&elapsed,&time_now,&time_last);
+@@ -2722,7 +2765,8 @@ void LogTree(char *format, int i, /*OPTIONAL WRITE*/FILE *fpLog, NJ_t *NJ, char
+   if(fpLog != NULL) {
+     fprintf(fpLog, format, i);
+     fprintf(fpLog, "\t");
+-    PrintNJ(fpLog, NJ, names, unique, /*support*/false, bQuote);
++    text_out_t out = { fpLog, NULL, 0, 0 };
++    PrintNJ(&out, NJ, names, unique, /*support*/false, bQuote);
+     fflush(fpLog);
+   }
+ }
+@@ -3726,7 +3770,32 @@ void PrintNJInternal(FILE *fp, NJ_t *NJ, bool useLen) {
+   stack = myfree(stack, sizeof(stack_t)*NJ->maxnodes);
+ }
+ 
+-void PrintNJ(FILE *fp, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSupport, bool bQuote) {
++void TextPrintf(/*WRITE*/text_out_t *out, const char *format, ...) {
++  va_list args;
++  va_start(args, format);
++  if (out->fp != NULL) {
++    FastTreeVfprintf(out->fp, format, args);
++    va_end(args);
++    return;
++  }
++  va_list copy;
++  va_copy(copy, args);
++  int n = vsnprintf(NULL, 0, format, copy);
++  va_end(copy);
++  assert(n >= 0);
++  if (out->len + (size_t)n + 1 > out->size) {
++    size_t size = 2 * (out->len + (size_t)n + 1);
++    if (size < 4096)
++      size = 4096;
++    out->text = (char*)myrealloc(out->text, out->size, size, /*copy*/false);
++    out->size = size;
++  }
++  vsnprintf(out->text + out->len, out->size - out->len, format, args);
++  out->len += (size_t)n;
++  va_end(args);
++}
++
++void PrintNJ(text_out_t *out, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSupport, bool bQuote) {
+   /* And print the tree: depth first search
+    * The stack contains
+    * list of remaining children with their depth
+@@ -3736,14 +3805,14 @@ void PrintNJ(FILE *fp, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSup
+     /* Special case -- otherwise we end up with double parens */
+     int first = unique->uniqueFirst[0];
+     assert(first >= 0 && first < unique->nSeq);
+-    fprintf(fp, bQuote ? "('%s':0.0" : "(%s:0.0", names[first]);
++    TextPrintf(out, bQuote ? "('%s':0.0" : "(%s:0.0", names[first]);
+     int iName = unique->alnNext[first];
+     while (iName >= 0) {
+       assert(iName < unique->nSeq);
+-      fprintf(fp, bQuote ? ",'%s':0.0" : ",%s:0.0", names[iName]);
++      TextPrintf(out, bQuote ? ",'%s':0.0" : ",%s:0.0", names[iName]);
+       iName = unique->alnNext[iName];
+     }
+-    fprintf(fp,");\n");
++    TextPrintf(out,");\n");
+     return;
+   }
+ 
+@@ -3761,21 +3830,21 @@ void PrintNJ(FILE *fp, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSup
+     int end = last->end;
+ 
+     if (node < NJ->nSeq) {
+-      if (NJ->child[NJ->parent[node]].child[0] != node) fputs(",",fp);
++      if (NJ->child[NJ->parent[node]].child[0] != node) TextPrintf(out, ",");
+       int first = unique->uniqueFirst[node];
+       assert(first >= 0 && first < unique->nSeq);
+       /* Print the name, or the subtree of duplicate names */
+       if (unique->alnNext[first] == -1) {
+-	fprintf(fp, bQuote ? "'%s'" : "%s", names[first]);
++	TextPrintf(out, bQuote ? "'%s'" : "%s", names[first]);
+       } else {
+-	fprintf(fp, bQuote ? "('%s':0.0" : "(%s:0.0", names[first]);
++	TextPrintf(out, bQuote ? "('%s':0.0" : "(%s:0.0", names[first]);
+ 	int iName = unique->alnNext[first];
+ 	while (iName >= 0) {
+ 	  assert(iName < unique->nSeq);
+-	  fprintf(fp, bQuote ? ",'%s':0.0" : ",%s:0.0", names[iName]);
++	  TextPrintf(out, bQuote ? ",'%s':0.0" : ",%s:0.0", names[iName]);
+ 	  iName = unique->alnNext[iName];
+ 	}
+-	fprintf(fp,")");
++	TextPrintf(out,")");
+       }
+       /* Print the branch length */
+ #ifdef USE_DOUBLE
+@@ -3783,17 +3852,17 @@ void PrintNJ(FILE *fp, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSup
+ #else
+ #define FP_FORMAT "%.5f"
+ #endif
+-      fprintf(fp, ":" FP_FORMAT, NJ->branchlength[node]);
++      TextPrintf(out, ":" FP_FORMAT, NJ->branchlength[node]);
+     } else if (end) {
+       if (node == NJ->root)
+-	fprintf(fp, ")");
++	TextPrintf(out, ")");
+       else if (bShowSupport)
+-	fprintf(fp, ")%.3f:" FP_FORMAT, NJ->support[node], NJ->branchlength[node]);
++	TextPrintf(out, ")%.3f:" FP_FORMAT, NJ->support[node], NJ->branchlength[node]);
+       else
+-	fprintf(fp, "):" FP_FORMAT, NJ->branchlength[node]);
++	TextPrintf(out, "):" FP_FORMAT, NJ->branchlength[node]);
+     } else {
+-      if (node != NJ->root && NJ->child[NJ->parent[node]].child[0] != node) fprintf(fp, ",");
+-      fprintf(fp, "(");
++      if (node != NJ->root && NJ->child[NJ->parent[node]].child[0] != node) TextPrintf(out, ",");
++      TextPrintf(out, "(");
+       stackSize++;
+       stack[stackSize-1].node = node;
+       stack[stackSize-1].end = 1;
+@@ -3807,7 +3876,7 @@ void PrintNJ(FILE *fp, NJ_t *NJ, char **names, uniquify_t *unique, bool bShowSup
+       }
+     }
+   }
+-  fprintf(fp, ";\n");
++  TextPrintf(out, ";\n");
+   stack = myfree(stack, sizeof(stack_t)*NJ->maxnodes);
+ }
+ 
+@@ -3999,8 +4068,26 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+       exit(1);
+     }
+   }
+-  /* Replace "." with "-" and warn if we find any */
+-  /* If nucleotide sequences, replace U with T and N with X */
++  NormalizeAlignmentSeqs(nSeq, seqs);
++
++  if (ferror(fp)) {
++    fprintf(stderr, "Error reading input file\n");
++    exit(1);
++  }
++
++  alignment_t *align = (alignment_t*)mymalloc(sizeof(alignment_t));
++  align->nSeq = nSeq;
++  align->nPos = nPos;
++  align->names = names;
++  align->seqs = seqs;
++  align->nSaved = nSaved;
++  return(align);
++}
++
++/* Replace "." with "-" and warn if we find any.
++   If nucleotide sequences, replace U with T and N with X */
++void NormalizeAlignmentSeqs(int nSeq, /*IN/OUT*/char **seqs) {
++  int i;
+   bool findDot = false;
+   for (i = 0; i < nSeq; i++) {
+     char *p;
+@@ -4017,18 +4104,31 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+   }
+   if (findDot)
+     fprintf(stderr, "Warning! Found \".\" character(s). These are treated as gaps\n");
++}
+ 
+-  if (ferror(fp)) {
+-    fprintf(stderr, "Error reading input file\n");
+-    exit(1);
++/* The alignment of a library request: copies of its names and sequences */
++alignment_t *AlignmentFromRequest(const fasttree_request *request) {
++  int nSeq = request->num_sequences;
++  int nPos = nSeq > 0 ? (int)strlen(request->sequences[0]) : 0;
++  int i;
++  for (i = 0; i < nSeq; i++) {
++    if ((int)strlen(request->sequences[i]) != nPos) {
++      fprintf(stderr, "Wrong number of characters for %s: expected %d but have %d instead.\n",
++	      request->names[i], nPos, (int)strlen(request->sequences[i]));
++      exit(1);
++    }
+   }
+-
+   alignment_t *align = (alignment_t*)mymalloc(sizeof(alignment_t));
+   align->nSeq = nSeq;
+   align->nPos = nPos;
+-  align->names = names;
+-  align->seqs = seqs;
+-  align->nSaved = nSaved;
++  align->nSaved = nSeq;
++  align->names = (char**)mymalloc(sizeof(char*) * (nSeq > 0 ? nSeq : 1));
++  align->seqs = (char**)mymalloc(sizeof(char*) * (nSeq > 0 ? nSeq : 1));
++  for (i = 0; i < nSeq; i++) {
++    align->names[i] = (char*)mymemdup((void*)request->names[i], strlen(request->names[i]) + 1);
++    align->seqs[i] = (char*)mymemdup((void*)request->sequences[i], nPos + 1);
++  }
++  NormalizeAlignmentSeqs(nSeq, align->seqs);
+   return(align);
+ }
+ 
+@@ -4088,16 +4188,18 @@ char **AlnToConstraints(alignment_t *constraints, uniquify_t *unique, hashstring
+ }
+ 
+ 
++/* Whether SeqToProfile has the codes of codesString; a call of the library starts again */
++static bool seqCodeSet = false;
++
+ profile_t *SeqToProfile(/*IN/OUT*/NJ_t *NJ,
+ 			char *seq, int nPos,
+ 			/*OPTIONAL*/char *constraintSeq, int nConstraints,
+ 			int iNode,
+ 			unsigned long counts[256]) {
+   static unsigned char charToCode[256];
+-  static int codeSet = 0;
+   int c, i;
+ 
+-  if (!codeSet) {
++  if (!seqCodeSet) {
+     for (c = 0; c < 256; c++) {
+       charToCode[c] = nCodes;
+     }
+@@ -4106,7 +4208,7 @@ profile_t *SeqToProfile(/*IN/OUT*/NJ_t *NJ,
+       charToCode[tolower(codesString[i])] = i;
+     }
+     charToCode['-'] = NOCODE;
+-    codeSet=1;
++    seqCodeSet = true;
+   }
+ 
+   assert(strlen(seq) == nPos);
+@@ -10448,3 +10550,116 @@ double matrixLG08[MAXCODES][MAXCODES] = {
+    {0.00747852,0.01073967,0.02090366,0.00461457,0.03980863,0.00878929,0.00409985,0.00186756,0.18125441,0.00794180,0.01023445,0.00450612,0.01643896,0.26654152,0.00306072,0.01368064,0.00839668,0.10764993,-0.71435091,0.00851526},
+    {0.17617706,0.01181629,0.00578676,0.00262530,0.13547871,0.01454379,0.01694332,0.00530363,0.00822937,0.73635171,0.11773937,0.01280613,0.13129028,0.04526924,0.02050210,0.00680190,0.15130413,0.01310401,0.01723920,-1.33539639}
+ };
++
++/* The library entry */
++
++/* Set the global state of FastTree to its initial values: the options, the
++   counters, and the random number generator. */
++void ResetGlobals(void) {
++  verbose = 1;
++  showProgress = 1;
++  slow = 0;
++  fastest = 0;
++  useTopHits2nd = false;
++  bionj = 0;
++  tophitsMult = 1.0;
++  tophitsClose = -1.0;
++  topvisibleMult = 1.5;
++  tophitsRefresh = 0.8;
++  tophits2Mult = 1.0;
++  tophits2Safety = 3;
++  tophits2Refresh = 0.6;
++  staleOutLimit = 0.01;
++  fResetOutProfile = 0.02;
++  nResetOutProfile = 200;
++  nCodes = 20;
++  useMatrix = true;
++  logdist = true;
++  pseudoWeight = 0.0;
++  constraintWeight = 100.0;
++  MEMinDelta = 1.0e-4;
++  fastNNI = true;
++  gammaLogLk = false;
++  mlAccuracy = 1;
++  closeLogLkLimit = 5.0;
++  treeLogLkDelta = 0.1;
++  exactML = true;
++  approxMLminf = 0.95;
++  approxMLminratio = 2/3.0;
++  approxMLnearT = 0.2;
++  profileOps = 0;
++  outprofileOps = 0;
++  seqOps = 0;
++  profileAvgOps = 0;
++  nHillBetter = 0;
++  nCloseUsed = 0;
++  nClose2Used = 0;
++  nRefreshTopHits = 0;
++  nVisibleUpdate = 0;
++  nNNI = 0;
++  nSPR = 0;
++  nML_NNI = 0;
++  nSuboptimalSplits = 0;
++  nSuboptimalConstrained = 0;
++  nConstraintViolations = 0;
++  nProfileFreqAlloc = 0;
++  nProfileFreqAvoid = 0;
++  szAllAlloc = 0;
++  mymallocUsed = 0;
++  maxmallocHeap = 0;
++  nLkCompute = 0;
++  nPosteriorCompute = 0;
++  nAAPosteriorExact = 0;
++  nAAPosteriorRough = 0;
++  nStarTests = 0;
++  codesString = NULL;
++  progressTimeSet = false;
++  seqCodeSet = false;
++  CompareSeedNJ = NULL;
++  CompareSeedGaps = NULL;
++  ran_arr_ptr = &ran_arr_dummy;	/* the first random number seeds the generator with 314159 */
++}
++
++static void FastTreeDropLog(void *ctx, int level, const char *line, size_t len) {
++  (void)ctx; (void)level; (void)line; (void)len;
++}
++
++fasttree_status FastTreeBuild(const fasttree_request *request, char **newick) {
++  *newick = NULL;
++  ResetGlobals();
++  const fasttree_callbacks *callbacks = request->callbacks;
++  ftLog = callbacks != NULL && callbacks->log != NULL ? callbacks->log : FastTreeDropLog;
++  ftLogCtx = callbacks != NULL ? callbacks->ctx : NULL;
++#ifdef OPENMP
++  int savedThreads = omp_get_max_threads();
++  omp_set_num_threads(request->num_threads > 0 ? request->num_threads : 1);
++#endif
++  /* The command line: the program name and the options. FastTree reads its
++     arguments without changing them. */
++  char **argv = (char**)mymalloc(sizeof(char*) * (request->num_options + 1));
++  argv[0] = (char*)"FastTree";
++  int i;
++  for (i = 0; i < request->num_options; i++)
++    argv[i+1] = (char*)request->options[i];
++  text_out_t treeOut = { NULL, NULL, 0, 0 };
++  FastTreeMain(request->num_options + 1, argv, request, &treeOut);
++  argv = myfree(argv, sizeof(char*) * (request->num_options + 1));
++  /* The tree without its line end */
++  while (treeOut.len > 0 && (treeOut.text[treeOut.len-1] == '\n' || treeOut.text[treeOut.len-1] == '\r'))
++    treeOut.len--;
++  *newick = (char*)malloc(treeOut.len + 1);
++  memcpy(*newick, treeOut.text, treeOut.len);
++  (*newick)[treeOut.len] = '\0';
++  treeOut.text = myfree(treeOut.text, treeOut.size);
++  FastTreeLogFlush();
++#ifdef OPENMP
++  omp_set_num_threads(savedThreads);
++#endif
++  ftLog = NULL;
++  ftLogCtx = NULL;
++  return(FASTTREE_OK);
++}
++
++void FastTreeFree(char *text) {
++  free(text);
++}
+diff --git a/FastTree.h b/FastTree.h
+new file mode 100644
+index 0000000..db209fc
+--- /dev/null
++++ b/FastTree.h
+@@ -0,0 +1,70 @@
++/*
++ * The library interface of FastTree: FastTreeBuild() builds the tree of an
++ * alignment in memory with the options of the FastTree command line and
++ * returns it, without files. During a call, the lines that FastTree writes to
++ * stdout and stderr go to the log function of the caller.
++ *
++ * FastTree keeps its options and state in global variables, which each call
++ * sets to their initial values: a program runs one call at a time.
++ */
++#ifndef FASTTREE_H
++#define FASTTREE_H
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* The level of a log line */
++enum {
++  FASTTREE_LOG_ERROR = 0,
++  FASTTREE_LOG_WARNING = 1,
++  FASTTREE_LOG_INFO = 2,
++  FASTTREE_LOG_DEBUG = 3
++};
++
++/* The result of a call */
++typedef enum {
++  /* FastTree built the tree */
++  FASTTREE_OK = 0
++} fasttree_status;
++
++/* The functions that a call reports to, each with ctx as its first argument */
++typedef struct fasttree_callbacks {
++  void *ctx;
++  /* Receive one line of the log: line holds len bytes without the line end
++     and is not NUL-terminated. FastTree calls it one line at a time, from any
++     of its threads. NULL drops the log. */
++  void (*log)(void *ctx, int level, const char *line, size_t len);
++} fasttree_callbacks;
++
++typedef struct fasttree_request {
++  /* The options of the FastTree command line, without the program name and
++     without an alignment file, such as "-nt" "-gtr" */
++  int num_options;
++  const char *const *options;
++  /* The alignment: num_sequences names and sequences, NUL-terminated, all
++     sequences of one length */
++  int num_sequences;
++  const char *const *names;
++  const char *const *sequences;
++  /* The number of threads of a build with OpenMP; a build without OpenMP
++     runs with 1 thread */
++  int num_threads;
++  /* NULL drops the log */
++  const fasttree_callbacks *callbacks;
++} fasttree_request;
++
++/* Build the tree of the request. *newick receives the tree in Newick format
++   without a line end; free it with FastTreeFree(). */
++fasttree_status FastTreeBuild(const fasttree_request *request, char **newick);
++
++/* Free a text that FastTreeBuild() returned. */
++void FastTreeFree(char *text);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* FASTTREE_H */

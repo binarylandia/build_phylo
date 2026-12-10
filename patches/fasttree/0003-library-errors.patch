@@ -1,0 +1,855 @@
+An error of FastTree ends the call of the library with a status, not the process.
+
+FastTree prints an error and calls exit(1), and its assert() calls abort(),
+which would end the program that calls FastTree. Every exit(1) becomes
+FastTreeError() with the status of the error: FASTTREE_INVALID_OPTIONS for the
+options and the files that they name, FASTTREE_INVALID_INPUT for the
+alignment, FASTTREE_OUT_OF_MEMORY for a failed allocation, and
+FASTTREE_INTERNAL for a failed check, as which assert() reports its condition.
+In a library call, FastTreeError() sends the message to the log and returns to
+FastTreeBuild() with longjmp; in the program, it prints the message and exits
+with 1. -help and -expert, which print the usage and exit with 0, are errors
+of the library entry.
+
+Upstream: not submitted.
+On a version bump: check that no exit() and no abort() remain outside of the
+program paths (rg 'exit\(|abort\(' FastTree.c).
+
+diff --git a/FastTree.c b/FastTree.c
+index 3a70a67..6a80d9f 100644
+--- a/FastTree.c
++++ b/FastTree.c
+@@ -437,6 +437,52 @@ static int FastTreeFflush(FILE *fp) {
+ #define fputs FastTreeFputs
+ #define fflush FastTreeFflush
+ 
++/* Library mode: an error of FastTree ends the call of the library with a
++   status and a message, where the program prints the message and exits. A
++   failed check (assert) is an error of status FASTTREE_INTERNAL. */
++#include <setjmp.h>
++
++/* Where an error returns to: the call of the library, NULL in the program */
++static jmp_buf *ftJump = NULL;
++static fasttree_status ftStatus = FASTTREE_OK;
++#define FT_MESSAGE_SIZE 1024
++static char ftMessage[FT_MESSAGE_SIZE];
++
++static _Noreturn void FastTreeError(fasttree_status status, const char *format, ...) {
++  va_list args;
++  va_start(args, format);
++  vsnprintf(ftMessage, sizeof(ftMessage), format, args);
++  va_end(args);
++  size_t len = strlen(ftMessage);
++  while (len > 0 && (ftMessage[len-1] == '\n' || ftMessage[len-1] == '\r'))
++    ftMessage[--len] = '\0';
++  if (ftJump == NULL) {
++    fprintf(stderr, "%s\n", ftMessage);
++    exit(1);
++  }
++#ifdef OPENMP
++  #pragma omp critical (FastTreeLog)
++#endif
++  {
++    const char *line = ftMessage;
++    while (*line != '\0') {
++      const char *end = strchr(line, '\n');
++      size_t n = end != NULL ? (size_t)(end - line) : strlen(line);
++      ftLog(ftLogCtx, FT_LOG_ERROR, line, n);
++      line += n + (end != NULL ? 1 : 0);
++    }
++  }
++  ftStatus = status;
++  longjmp(*ftJump, 1);
++}
++
++static _Noreturn void FastTreeAssertFailed(const char *check, int line) {
++  FastTreeError(FASTTREE_INTERNAL, "FastTree failed its check %s at line %d of FastTree.c", check, line);
++}
++
++#undef assert
++#define assert(check) ((check) ? (void)0 : FastTreeAssertFailed(#check, __LINE__))
++
+ /* As of version 2.2.0, use double-precision by default. On modern x86
+    machines (after ~2016), this no longer has much performance
+    penalty, as the compiler will use AVX2 instructions. But it does
+@@ -1876,8 +1922,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+       iArg++;
+       nAlign = atoi(argv[iArg]);
+       if (nAlign < 1) {
+-	fprintf(stderr, "-n argument for #input alignments must be > 0 not %s\n", argv[iArg]);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "-n argument for #input alignments must be > 0 not %s\n", argv[iArg]);
+       }
+     } else if (strcmp(argv[iArg], "-quote") == 0) {
+       bQuote = true;
+@@ -1915,23 +1960,19 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+       iArg++;
+       tophitsClose = atof(argv[iArg]);
+       if (tophitsMult <= 0) {
+-	fprintf(stderr, "Cannot use -close unless -top is set above 0\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot use -close unless -top is set above 0\n");
+       }
+       if (tophitsClose <= 0 || tophitsClose >= 1) {
+-	fprintf(stderr, "-close argument must be between 0 and 1\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "-close argument must be between 0 and 1\n");
+       }
+     } else if (strcmp(argv[iArg], "-refresh") == 0 && iArg < argc-1) {
+       iArg++;
+       tophitsRefresh = atof(argv[iArg]);
+       if (tophitsMult <= 0) {
+-	fprintf(stderr, "Cannot use -refresh unless -top is set above 0\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot use -refresh unless -top is set above 0\n");
+       }
+       if (tophitsRefresh <= 0 || tophitsRefresh >= 1) {
+-	fprintf(stderr, "-refresh argument must be between 0 and 1\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "-refresh argument must be between 0 and 1\n");
+       }
+     } else if (strcmp(argv[iArg],"-nni") == 0 && iArg < argc-1) {
+       iArg++;
+@@ -1955,20 +1996,22 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+     } else if (strcmp(argv[iArg],"-nome") == 0) {
+       spr = 0;
+       nni = 0;
+-    } else if (strcmp(argv[iArg],"-help") == 0) {
++    } else if (strcmp(argv[iArg],"-help") == 0 || strcmp(argv[iArg],"-expert") == 0) {
++      if (request != NULL)
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "The library takes no %s\n", argv[iArg]);
++      if (strcmp(argv[iArg],"-expert") == 0) {
++	fprintf(stderr, "Detailed usage for FastTree %s %s%s:\n%s",
++		FT_VERSION, SSE_STRING, OpenMPString(), expertUsage);
++	exit(0);
++      }
+       fprintf(stderr,"FastTree %s %s%s:\n%s", FT_VERSION, SSE_STRING, OpenMPString(), usage);
+       exit(0);
+-    } else if (strcmp(argv[iArg],"-expert") == 0) {
+-      fprintf(stderr, "Detailed usage for FastTree %s %s%s:\n%s",
+-	      FT_VERSION, SSE_STRING, OpenMPString(), expertUsage);
+-      exit(0);
+     } else if (strcmp(argv[iArg],"-pseudo") == 0) {
+       if (iArg < argc-1 && isdigit(argv[iArg+1][0])) {
+ 	iArg++;
+ 	pseudoWeight = atof(argv[iArg]);
+ 	if (pseudoWeight < 0.0) {
+-	  fprintf(stderr,"Illegal argument to -pseudo: %s\n", argv[iArg]);
+-	  exit(1);
++	  FastTreeError(FASTTREE_INVALID_OPTIONS,"Illegal argument to -pseudo: %s\n", argv[iArg]);
+ 	}
+       } else {
+ 	pseudoWeight = 1.0;
+@@ -1980,15 +2023,13 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+       iArg++;
+       constraintWeight = atof(argv[iArg]);
+       if (constraintWeight <= 0.0) {
+-	fprintf(stderr, "Illegal argument to -constraintWeight (must be greater than zero): %s\n", argv[iArg]);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Illegal argument to -constraintWeight (must be greater than zero): %s\n", argv[iArg]);
+       }
+     } else if (strcmp(argv[iArg],"-mlacc") == 0 && iArg < argc-1) {
+       iArg++;
+       mlAccuracy = atoi(argv[iArg]);
+       if (mlAccuracy < 1) {
+-	fprintf(stderr, "Illlegal -mlacc argument: %s\n", argv[iArg]);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Illlegal -mlacc argument: %s\n", argv[iArg]);
+       }
+     } else if (strcmp(argv[iArg],"-exactml") == 0 || strcmp(argv[iArg],"-mlexact") == 0) {
+       fprintf(stderr,"-exactml is not required -- exact posteriors is the default now\n");
+@@ -1998,8 +2039,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+       iArg++;
+       nRateCats = atoi(argv[iArg]);
+       if (nRateCats < 1) {
+-	fprintf(stderr, "Illlegal argument to -ncat (must be greater than zero): %s\n", argv[iArg]);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Illlegal argument to -ncat (must be greater than zero): %s\n", argv[iArg]);
+       }
+     } else if (strcmp(argv[iArg],"-nocat") == 0) {
+       nRateCats = 1;
+@@ -2019,8 +2059,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+       for (i = 0; i < 6; i++) {
+ 	gtrrates[i] = atof(argv[++iArg]);
+ 	if (gtrrates[i] < 1e-5) {
+-	  fprintf(stderr, "Illegal or too small value of GTR rate: %s\n", argv[iArg]);
+-	  exit(1);
++	  FastTreeError(FASTTREE_INVALID_OPTIONS, "Illegal or too small value of GTR rate: %s\n", argv[iArg]);
+ 	}
+       }
+     } else if (strcmp(argv[iArg],"-gtrfreq") == 0 && iArg < argc-4) {
+@@ -2032,13 +2071,11 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+ 	gtrfreq[i] = atof(argv[++iArg]);
+ 	sum += gtrfreq[i];
+ 	if (gtrfreq[i] < 1e-5) {
+-	  fprintf(stderr, "Illegal or too small value of GTR frequency: %s\n", argv[iArg]);
+-	  exit(1);
++	  FastTreeError(FASTTREE_INVALID_OPTIONS, "Illegal or too small value of GTR frequency: %s\n", argv[iArg]);
+ 	}
+       }
+       if (fabs(1.0-sum) > 0.01) {
+-	fprintf(stderr, "-gtrfreq values do not sum to 1\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "-gtrfreq values do not sum to 1\n");
+       }
+       for (i = 0; i < 4; i++)
+ 	gtrfreq[i] /= sum;
+@@ -2050,36 +2087,32 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+     } else if (strcmp(argv[iArg],"-out") == 0 && iArg < argc-1) {
+       iArg++;
+       if (request != NULL) {
+-	fprintf(stderr, "The library returns the tree to the caller and takes no -out\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "The library returns the tree to the caller and takes no -out\n");
+       }
+       fpOut = fopen(argv[iArg],"w");
+       if(fpOut==NULL) {
+-	fprintf(stderr,"Cannot write to %s\n",argv[iArg]);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS,"Cannot write to %s\n",argv[iArg]);
+       }
+     } else if (argv[iArg][0] == '-') {
+-      fprintf(stderr, "Unknown or incorrect use of option %s\n%s", argv[iArg], usage);
+-      exit(1);
++      fprintf(stderr, "%s", usage);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Unknown or incorrect use of option %s\n", argv[iArg]);
+     } else
+       break;
+   }
+   if(iArg < argc-1) {
+     fprintf(stderr, "%s", usage);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Arguments after the alignment file %s\n", argv[iArg]);
+   }
+   if (request != NULL && (iArg < argc || nAlign != 1 || make_matrix)) {
+-    fprintf(stderr, "The library reads one alignment from the caller and builds its tree:"
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "The library reads one alignment from the caller and builds its tree:"
+ 	    " it takes no alignment file, -n, or -makematrix\n");
+-    exit(1);
+   }
+ 
+   codesString = nCodes == 20 ? codesStringAA : codesStringNT;
+   if (nCodes == 4 && matrixPrefix == NULL)
+     useMatrix = false; 		/* no default nucleotide matrix */
+   if (transitionFile && nCodes != 20) {
+-    fprintf(stderr, "The -trans option is only supported for amino acid alignments\n");
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "The -trans option is only supported for amino acid alignments\n");
+   }
+ #ifndef USE_DOUBLE
+   if (transitionFile)
+@@ -2091,8 +2124,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+   char *fileName = iArg == (argc-1) ?  argv[argc-1] : NULL;
+ 
+   if (slow && fastest) {
+-    fprintf(stderr,"Cannot be both slow and fastest\n");
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS,"Cannot be both slow and fastest\n");
+   }
+   if (slow && tophitsMult > 0) {
+     tophitsMult = 0.0;
+@@ -2102,8 +2134,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+   if (logfile != NULL) {
+     fpLog = fopen(logfile, "w");
+     if (fpLog == NULL) {
+-      fprintf(stderr, "Cannot write to: %s\n", logfile);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot write to: %s\n", logfile);
+     }
+     fprintf(fpLog, "Command:");
+     int i;
+@@ -2203,8 +2234,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+   }
+   if (matrixPrefix != NULL) {
+     if (!useMatrix) {
+-      fprintf(stderr,"Cannot use both -matrix and -nomatrix arguments!");
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS,"Cannot use both -matrix and -nomatrix arguments!");
+     }
+     distance_matrix = ReadDistanceMatrix(matrixPrefix);
+   } else if (useMatrix) { 	/* use default matrix */
+@@ -2220,16 +2250,14 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+   if (request == NULL) {
+     fpIn = fileName != NULL ? fopen(fileName, "r") : stdin;
+     if (fpIn == NULL) {
+-      fprintf(stderr, "Cannot read %s\n", fileName);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_INPUT, "Cannot read %s\n", fileName);
+     }
+   }
+   FILE *fpConstraints = NULL;
+   if (constraintsFile != NULL) {
+     fpConstraints = fopen(constraintsFile, "r");
+     if (fpConstraints == NULL) {
+-      fprintf(stderr, "Cannot read %s\n", constraintsFile);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot read %s\n", constraintsFile);
+     }
+   }
+ 
+@@ -2237,16 +2265,14 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+   if (intreeFile != NULL) {
+     fpInTree = fopen(intreeFile,"r");
+     if (fpInTree == NULL) {
+-      fprintf(stderr, "Cannot read %s\n", intreeFile);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot read %s\n", intreeFile);
+     }
+   }
+ 
+   for(iAln = 0; iAln < nAlign; iAln++) {
+     alignment_t *aln = request != NULL ? AlignmentFromRequest(request) : ReadAlignment(fpIn, bQuote);
+     if (aln->nSeq < 1) {
+-      fprintf(stderr, "No alignment sequences\n");
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_INPUT, "No alignment sequences\n");
+     }
+     if (fpLog) {
+       fprintf(fpLog, "Read %d sequences, %d positions\n", aln->nSeq, aln->nPos);
+@@ -2263,8 +2289,7 @@ int FastTreeMain(int argc, char **argv, /*OPTIONAL*/const fasttree_request *requ
+     for (i=0; i<aln->nSeq; i++) {
+       hashiterator_t hi = FindMatch(hashnames,aln->names[i]);
+       if (HashCount(hashnames,hi) != 1) {
+-	fprintf(stderr,"Non-unique name '%s' in the alignment\n",aln->names[i]);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_INPUT,"Non-unique name '%s' in the alignment\n",aln->names[i]);
+       }
+     }
+ 
+@@ -3396,8 +3421,7 @@ char *ReadTreeToken(FILE *fp) {
+       buf[len++] = c;
+       if (len >= BUFFER_SIZE) {
+ 	buf[BUFFER_SIZE-1] = '\0';
+-	fprintf(stderr, "Token too long in tree file, token begins with\n%s\n", buf);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Token too long in tree file, token begins with\n%s\n", buf);
+       }
+     }
+   }
+@@ -3411,10 +3435,9 @@ char *ReadTreeToken(FILE *fp) {
+ }
+ 
+ void ReadTreeError(char *err, char *token) {
+-  fprintf(stderr, "Tree parse error: unexpected token '%s' -- %s\n",
++  FastTreeError(FASTTREE_INVALID_OPTIONS, "Tree parse error: unexpected token '%s' -- %s\n",
+ 	  token == NULL ? "(End of file)" : token,
+ 	  err);
+-  exit(1);
+ }
+ 
+ void ReadTreeAddChild(int parent, int child, /*IN/OUT*/int *parents, /*IN/OUT*/children_t *children) {
+@@ -3593,10 +3616,9 @@ void ReadTree(/*IN/OUT*/NJ_t *NJ,
+   /* Verify that all sequences were seen */
+   for (i = 0; i < unique->nUnique; i++) {
+     if (parent[i] < 0) {
+-      fprintf(stderr, "Alignment sequence %d (unique %d) absent from input tree\n"
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Alignment sequence %d (unique %d) absent from input tree\n"
+ 	      "The starting tree (the argument to -intree) must include all sequences in the alignment!\n",
+ 	      unique->uniqueFirst[i], i);
+-      exit(1);
+     }
+   }
+ 
+@@ -3888,8 +3910,7 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+   char **seqs = NULL;
+   char buf[BUFFER_SIZE] = "";
+   if (fgets(buf,sizeof(buf),fp) == NULL) {
+-    fprintf(stderr, "Error reading header line\n");
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_INPUT, "Error reading header line\n");
+   }
+   int nSaved = 100;
+   if (buf[0] == '>') {
+@@ -3957,8 +3978,7 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+     } while(fgets(buf,sizeof(buf),fp) != NULL);
+ 
+     if (seqs[nSeq-1] == NULL) {
+-      fprintf(stderr, "No sequence data for last entry %s\n",names[nSeq-1]);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_INPUT, "No sequence data for last entry %s\n",names[nSeq-1]);
+     }
+     names = myrealloc(names,sizeof(char*)*nSaved,sizeof(char*)*nSeq, /*copy*/false);
+     seqs = myrealloc(seqs,sizeof(char*)*nSaved,sizeof(char*)*nSeq, /*copy*/false);
+@@ -3970,14 +3990,12 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+      */
+     if (buf[0] == '\n' || buf[0] == '\r') {
+       if (fgets(buf,sizeof(buf),fp) == NULL) {
+-	fprintf(stderr, "Empty header line followed by EOF\n");
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_INPUT, "Empty header line followed by EOF\n");
+       }
+     }
+     if (sscanf(buf, "%d%d", &nSeq, &nPos) != 2
+       || nSeq < 1 || nPos < 1) {
+-      fprintf(stderr, "Error parsing header line:%s\n", buf);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_INPUT, "Error parsing header line:%s\n", buf);
+     }
+     names = (char **)mymalloc(sizeof(char*) * nSeq);
+     seqs = (char **)mymalloc(sizeof(char*) * nSeq);
+@@ -3998,19 +4016,16 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+ 	int j = 0; /* character just past end of name */
+ 	if (buf[0] == ' ') {
+ 	  if (names[iSeq] == NULL) {
+-	    fprintf(stderr, "No name in phylip line %s", buf);
+-	    exit(1);
++	    FastTreeError(FASTTREE_INVALID_INPUT, "No name in phylip line %s", buf);
+ 	  }
+ 	} else {
+ 	  while (buf[j] != '\n' && buf[j] != '\0' && buf[j] != ' ')
+ 	    j++;
+ 	  if (buf[j] != ' ' || j == 0) {
+-	    fprintf(stderr, "No sequence in phylip line %s", buf);
+-	    exit(1);
++	    FastTreeError(FASTTREE_INVALID_INPUT, "No sequence in phylip line %s", buf);
+ 	  }
+ 	  if (iSeq >= nSeq) {
+-	    fprintf(stderr, "No empty line between sequence blocks (is the sequence count wrong?)\n");
+-	    exit(1);
++	    FastTreeError(FASTTREE_INVALID_INPUT, "No empty line between sequence blocks (is the sequence count wrong?)\n");
+ 	  }
+ 	  if (names[iSeq] == NULL) {
+ 	    /* save the name */
+@@ -4029,8 +4044,7 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+ 	      }
+ 	    }
+ 	    if (!match || names[iSeq][j] != '\0') {
+-	      fprintf(stderr, "Wrong name in phylip line %s\nExpected %s\n", buf, names[iSeq]);
+-	      exit(1);
++	      FastTreeError(FASTTREE_INVALID_INPUT, "Wrong name in phylip line %s\nExpected %s\n", buf, names[iSeq]);
+ 	    }
+ 	  }
+ 	}
+@@ -4038,9 +4052,8 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+ 	for (; buf[j] != '\n' && buf[j] != '\0'; j++) {
+ 	  if (buf[j] != ' ') {
+ 	    if (seqlen >= nPos) {
+-	      fprintf(stderr, "Too many characters (expected %d) for sequence named %s\nSo far have:\n%s\n",
++	      FastTreeError(FASTTREE_INVALID_INPUT, "Too many characters (expected %d) for sequence named %s\nSo far have:\n%s\n",
+ 		      nPos, names[iSeq], seqs[iSeq]);
+-	      exit(1);
+ 	    }
+ 	    seqs[iSeq][seqlen++] = toupper(buf[j]);
+ 	  }
+@@ -4053,8 +4066,7 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+       } /* end else non-empty phylip line */
+     }
+     if (iSeq != nSeq && iSeq != 0) {
+-      fprintf(stderr, "Wrong number of sequences: expected %d\n", nSeq);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_INPUT, "Wrong number of sequences: expected %d\n", nSeq);
+     }
+   }
+   /* Check lengths of sequences */
+@@ -4062,17 +4074,15 @@ alignment_t *ReadAlignment(/*IN*/FILE *fp, bool bQuote) {
+   for (i = 0; i < nSeq; i++) {
+     int seqlen = strlen(seqs[i]);
+     if (seqlen != nPos) {
+-      fprintf(stderr, "Wrong number of characters for %s: expected %d but have %d instead.\n"
++      FastTreeError(FASTTREE_INVALID_INPUT, "Wrong number of characters for %s: expected %d but have %d instead.\n"
+ 	      "This sequence may be truncated, or another sequence may be too long.\n",
+ 	      names[i], nPos, seqlen);
+-      exit(1);
+     }
+   }
+   NormalizeAlignmentSeqs(nSeq, seqs);
+ 
+   if (ferror(fp)) {
+-    fprintf(stderr, "Error reading input file\n");
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_INPUT, "Error reading input file\n");
+   }
+ 
+   alignment_t *align = (alignment_t*)mymalloc(sizeof(alignment_t));
+@@ -4113,9 +4123,8 @@ alignment_t *AlignmentFromRequest(const fasttree_request *request) {
+   int i;
+   for (i = 0; i < nSeq; i++) {
+     if ((int)strlen(request->sequences[i]) != nPos) {
+-      fprintf(stderr, "Wrong number of characters for %s: expected %d but have %d instead.\n",
++      FastTreeError(FASTTREE_INVALID_INPUT, "Wrong number of characters for %s: expected %d but have %d instead.\n",
+ 	      request->names[i], nPos, (int)strlen(request->sequences[i]));
+-      exit(1);
+     }
+   }
+   alignment_t *align = (alignment_t*)mymalloc(sizeof(alignment_t));
+@@ -4164,8 +4173,7 @@ char **AlnToConstraints(alignment_t *constraints, uniquify_t *unique, hashstring
+     char *constraintSeq = constraints->seqs[i];
+     hashiterator_t hi = FindMatch(hashnames,name);
+     if (HashCount(hashnames,hi) != 1) {
+-      fprintf(stderr, "Sequence %s from constraints file is not in the alignment\n", name);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Sequence %s from constraints file is not in the alignment\n", name);
+     }
+     int iSeqNonunique = HashFirst(hashnames,hi);
+     assert(iSeqNonunique >= 0 && iSeqNonunique < unique->nSeq);
+@@ -4898,52 +4906,44 @@ void ReadMatrix(char *filename, /*OUT*/numeric_t codes[MAXCODES][MAXCODES], bool
+   char buf[BUFFER_SIZE] = "";
+   FILE *fp = fopen(filename, "r");
+   if (fp == NULL) {
+-    fprintf(stderr, "Cannot read %s\n",filename);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot read %s\n",filename);
+   }
+   if (fgets(buf,sizeof(buf),fp) == NULL) {
+-    fprintf(stderr, "Error reading header line for %s:\n%s\n", filename, buf);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Error reading header line for %s:\n%s\n", filename, buf);
+   }
+   if (checkCodes) {
+     int i;
+     int iBufPos;
+     for (iBufPos=0,i=0;i<nCodes;i++,iBufPos++) {
+       if(buf[iBufPos] != codesString[i]) {
+-	fprintf(stderr,"Header line\n%s\nin file %s does not have expected code %c # %d in %s\n",
++	FastTreeError(FASTTREE_INVALID_OPTIONS,"Header line\n%s\nin file %s does not have expected code %c # %d in %s\n",
+ 		buf, filename, codesString[i], i, codesString);
+-	exit(1);
+       }
+       iBufPos++;
+       if(buf[iBufPos] != '\n' && buf[iBufPos] != '\r' && buf[iBufPos] != '\0' && buf[iBufPos] != '\t') {
+-	fprintf(stderr, "Header line in %s should be tab-delimited\n", filename);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Header line in %s should be tab-delimited\n", filename);
+       }
+       if (buf[iBufPos] == '\0' && i < nCodes-1) {
+-	fprintf(stderr, "Header line in %s ends prematurely\n",filename);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS, "Header line in %s ends prematurely\n",filename);
+       }
+     } /* end loop over codes */
+     /* Should be at end, but allow \n because of potential DOS \r\n */
+     if(buf[iBufPos] != '\0' && buf[iBufPos] != '\n' && buf[iBufPos] != '\r') {
+-      fprintf(stderr, "Header line in %s has too many entries\n", filename);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Header line in %s has too many entries\n", filename);
+     }
+   }
+   int iLine;
+   for (iLine = 0; iLine < nCodes; iLine++) {
+     buf[0] = '\0';
+     if (fgets(buf,sizeof(buf),fp) == NULL) {
+-      fprintf(stderr, "Cannot read line %d from file %s\n", iLine+2, filename);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot read line %d from file %s\n", iLine+2, filename);
+     }
+     char *field = strtok(buf,"\t\r\n");
+     field = strtok(NULL, "\t");	/* ignore first column */
+     int iColumn;
+     for (iColumn = 0; iColumn < nCodes && field != NULL; iColumn++, field = strtok(NULL,"\t")) {
+       if(sscanf(field,ScanNumericSpec,&codes[iLine][iColumn]) != 1) {
+-	fprintf(stderr,"Cannot parse field %s in file %s\n", field, filename);
+-	exit(1);
++	FastTreeError(FASTTREE_INVALID_OPTIONS,"Cannot parse field %s in file %s\n", field, filename);
+       }
+     }
+   }
+@@ -4952,19 +4952,16 @@ void ReadMatrix(char *filename, /*OUT*/numeric_t codes[MAXCODES][MAXCODES], bool
+ void ReadVector(char *filename, /*OUT*/numeric_t codes[MAXCODES]) {
+   FILE *fp = fopen(filename,"r");
+   if (fp == NULL) {
+-    fprintf(stderr, "Cannot read %s\n",filename);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot read %s\n",filename);
+   }
+   int i;
+   for (i = 0; i < nCodes; i++) {
+     if (fscanf(fp,ScanNumericSpec,&codes[i]) != 1) {
+-      fprintf(stderr,"Cannot read %d entry of %s\n",i+1,filename);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS,"Cannot read %d entry of %s\n",i+1,filename);
+     }
+   }
+   if (fclose(fp) != 0) {
+-    fprintf(stderr, "Error reading %s\n",filename);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Error reading %s\n",filename);
+   }
+ }
+ 
+@@ -4973,8 +4970,7 @@ distance_matrix_t *ReadDistanceMatrix(char *prefix) {
+   distance_matrix_t *dmat = (distance_matrix_t*)mymalloc(sizeof(distance_matrix_t));
+ 
+   if(strlen(prefix) > BUFFER_SIZE-20) {
+-    fprintf(stderr,"Filename %s too long\n", prefix);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS,"Filename %s too long\n", prefix);
+   }
+ 
+   strcpy(buffer, prefix);
+@@ -5001,19 +4997,17 @@ void SetupDistanceMatrix(/*IN/OUT*/distance_matrix_t *dmat) {
+   for (i = 0; i < nCodes; i++) {
+     for (j = 0; j < nCodes; j++) {
+       if(fabs(dmat->distances[i][j]-dmat->distances[j][i]) > 1e-6) {
+-	fprintf(stderr,"Distance matrix not symmetric for %d,%d: %f vs %f\n",
++	FastTreeError(FASTTREE_INVALID_OPTIONS,"Distance matrix not symmetric for %d,%d: %f vs %f\n",
+ 		i+1,j+1,
+ 		dmat->distances[i][j],
+ 		dmat->distances[j][i]);
+-	exit(1);
+       }
+       double total = 0.0;
+       for (k = 0; k < nCodes; k++)
+ 	total += dmat->eigenval[k] * dmat->eigeninv[k][i] * dmat->eigeninv[k][j];
+       if(fabs(total - dmat->distances[i][j]) > 1e-6) {
+-	fprintf(stderr,"Distance matrix entry %d,%d should be %f but eigen-representation gives %f\n",
++	FastTreeError(FASTTREE_INVALID_OPTIONS,"Distance matrix entry %d,%d should be %f but eigen-representation gives %f\n",
+ 		i+1,j+1,dmat->distances[i][j],total);
+-	exit(1);
+       }
+     }
+   }
+@@ -9032,8 +9026,7 @@ void *mymalloc(size_t sz) {
+   if (sz == 0) return(NULL);
+   void *new = malloc(sz);
+   if (new == NULL) {
+-    fprintf(stderr, "Out of memory\n");
+-    exit(1);
++    FastTreeError(FASTTREE_OUT_OF_MEMORY, "Out of memory\n");
+   }
+   szAllAlloc += sz;
+   mymallocUsed += sz;
+@@ -9058,8 +9051,7 @@ void *myrealloc(void *data, size_t szOld, size_t szNew, bool bCopy) {
+   if (data == NULL && szOld == 0)
+     return(mymalloc(szNew));
+   if (data == NULL || szOld == 0 || szNew == 0) {
+-    fprintf(stderr,"Empty myrealloc\n");
+-    exit(1);
++    FastTreeError(FASTTREE_INTERNAL,"Empty myrealloc\n");
+   }
+   if (szOld == szNew)
+     return(data);
+@@ -9072,8 +9064,7 @@ void *myrealloc(void *data, size_t szOld, size_t szNew, bool bCopy) {
+   } else {
+     new = realloc(data,szNew);
+     if (new == NULL) {
+-      fprintf(stderr, "Out of memory\n");
+-      exit(1);
++      FastTreeError(FASTTREE_OUT_OF_MEMORY, "Out of memory\n");
+     }
+     assert(IS_ALIGNED(new));
+     szAllAlloc += (szNew-szOld);
+@@ -10295,8 +10286,7 @@ transition_matrix_t *ReadAATransitionMatrix(/*IN*/char *filename) {
+   static char buf[BUFFER_SIZE];
+   FILE *fp = fopen(filename, "r");
+   if (fp == NULL) {
+-    fprintf(stderr, "Cannot read transition matrix file %s\n", filename);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Cannot read transition matrix file %s\n", filename);
+   }
+   char expected[2*MAXCODES+20];
+   int posE = 0;
+@@ -10310,35 +10300,29 @@ transition_matrix_t *ReadAATransitionMatrix(/*IN*/char *filename) {
+   expected[posE++] = '\0';
+   
+   if (fgets(buf, sizeof(buf), fp) == NULL) {
+-    fprintf(stderr, "Error reading header line from transition matrix file\n");
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Error reading header line from transition matrix file\n");
+   }
+   if (strcmp(buf, expected) != 0) {
+-    fprintf(stderr, "Invalid header line in transition matrix file, it must match:\n%s\n", expected);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Invalid header line in transition matrix file, it must match:\n%s\n", expected);
+   }
+   for (i = 0; i < 20; i++) {
+     if (fgets(buf, sizeof(buf), fp) == NULL) {
+-      fprintf(stderr, "Error reading matrix line\n");
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Error reading matrix line\n");
+     }
+     char *field = strtok(buf,"\t\r\n");
+     if (field == NULL || strlen(field) != 1 || field[0] != codesStringAA[i]) {
+-      fprintf(stderr, "Line for amino acid %c does not have the expected beginning\n", codesStringAA[i]);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Line for amino acid %c does not have the expected beginning\n", codesStringAA[i]);
+     }
+     for (j = 0; j < 20; j++) {
+       field = strtok(NULL, "\t\r\n");
+       if (field == NULL) {
+-        fprintf(stderr, "Not enough fields for amino acid %c\n", codesStringAA[i]);
+-        exit(1);
++        FastTreeError(FASTTREE_INVALID_OPTIONS, "Not enough fields for amino acid %c\n", codesStringAA[i]);
+       }
+       matrix[i][j] = atof(field);
+     }
+     field = strtok(NULL, "\t\r\n");
+     if (field == NULL) {
+-      fprintf(stderr, "Not enough fields for amino acid %c\n", codesStringAA[i]);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Not enough fields for amino acid %c\n", codesStringAA[i]);
+     }
+     stat[i] = atof(field);
+   }
+@@ -10348,14 +10332,12 @@ transition_matrix_t *ReadAATransitionMatrix(/*IN*/char *filename) {
+   double statTot = 0;
+   for (i = 0; i < 20; i++) {
+     if (stat[i] < tol) {
+-      fprintf(stderr, "stationary frequency for amino acid %c must be positive\n", codesStringAA[i]);
+-      exit(1);
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "stationary frequency for amino acid %c must be positive\n", codesStringAA[i]);
+     }
+     statTot += stat[i];
+   }
+   if (fabs(statTot - 1) > tol) {
+-    fprintf(stderr, "stationary frequencies must sum to 1 -- actual sum is %g\n", statTot);
+-    exit(1);
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "stationary frequencies must sum to 1 -- actual sum is %g\n", statTot);
+   }
+ 
+   /* Verify that diagonals are negative and dot product of stat and diagonals is -1 */
+@@ -10363,16 +10345,14 @@ transition_matrix_t *ReadAATransitionMatrix(/*IN*/char *filename) {
+   for (i = 0; i < 20; i++) {
+     double diag = matrix[i][i];
+     if (diag > -tol) {
+-      fprintf(stderr, "transition rate(%c,%c) must be negative\n",
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "transition rate(%c,%c) must be negative\n",
+               codesStringAA[i], codesStringAA[i]);
+-      exit(1);
+     }
+     totRate += stat[i] * diag;
+   }
+   if (fabs(totRate + 1) > tol) {
+-    fprintf(stderr, "Dot product of matrix diagonal and stationary frequencies must be -1 -- actual dot product is %g\n",
++    FastTreeError(FASTTREE_INVALID_OPTIONS, "Dot product of matrix diagonal and stationary frequencies must be -1 -- actual dot product is %g\n",
+             totRate);
+-    exit(1);
+   }
+ 
+   /* Verify that each off-diagonal entry is nonnegative and that each column sums to 0 */
+@@ -10382,15 +10362,13 @@ transition_matrix_t *ReadAATransitionMatrix(/*IN*/char *filename) {
+       double value = matrix[i][j];
+       colSum += value;
+       if (i != j && value < 0) {
+-        fprintf(stderr, "Off-diagonal matrix entry for (%c,%c) is negative\n",
++        FastTreeError(FASTTREE_INVALID_OPTIONS, "Off-diagonal matrix entry for (%c,%c) is negative\n",
+                 codesStringAA[i], codesStringAA[j]);
+-        exit(1);
+       }
+     }
+     if (fabs(colSum) > tol) {
+-      fprintf(stderr, "Sum of column %c must be zero -- actual sum is %g\n",
++      FastTreeError(FASTTREE_INVALID_OPTIONS, "Sum of column %c must be zero -- actual sum is %g\n",
+               codesStringAA[j], colSum);
+-      exit(1);
+     }
+   }
+   return CreateTransitionMatrix(matrix, stat);
+@@ -10624,8 +10602,14 @@ static void FastTreeDropLog(void *ctx, int level, const char *line, size_t len)
+   (void)ctx; (void)level; (void)line; (void)len;
+ }
+ 
+-fasttree_status FastTreeBuild(const fasttree_request *request, char **newick) {
++/* The command line and the tree of the call, which an error leaves behind */
++static char **ftArgv = NULL;
++static int ftArgc = 0;
++static text_out_t ftTreeOut = { NULL, NULL, 0, 0 };
++
++fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, char **message) {
+   *newick = NULL;
++  *message = NULL;
+   ResetGlobals();
+   const fasttree_callbacks *callbacks = request->callbacks;
+   ftLog = callbacks != NULL && callbacks->log != NULL ? callbacks->log : FastTreeDropLog;
+@@ -10634,30 +10618,48 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick) {
+   int savedThreads = omp_get_max_threads();
+   omp_set_num_threads(request->num_threads > 0 ? request->num_threads : 1);
+ #endif
+-  /* The command line: the program name and the options. FastTree reads its
+-     arguments without changing them. */
+-  char **argv = (char**)mymalloc(sizeof(char*) * (request->num_options + 1));
+-  argv[0] = (char*)"FastTree";
+-  int i;
+-  for (i = 0; i < request->num_options; i++)
+-    argv[i+1] = (char*)request->options[i];
+-  text_out_t treeOut = { NULL, NULL, 0, 0 };
+-  FastTreeMain(request->num_options + 1, argv, request, &treeOut);
+-  argv = myfree(argv, sizeof(char*) * (request->num_options + 1));
+-  /* The tree without its line end */
+-  while (treeOut.len > 0 && (treeOut.text[treeOut.len-1] == '\n' || treeOut.text[treeOut.len-1] == '\r'))
+-    treeOut.len--;
+-  *newick = (char*)malloc(treeOut.len + 1);
+-  memcpy(*newick, treeOut.text, treeOut.len);
+-  (*newick)[treeOut.len] = '\0';
+-  treeOut.text = myfree(treeOut.text, treeOut.size);
++  text_out_t empty = { NULL, NULL, 0, 0 };
++  ftTreeOut = empty;
++  ftArgv = NULL;
++  ftArgc = request->num_options + 1;
++  jmp_buf jump;
++  ftJump = &jump;
++  ftStatus = FASTTREE_OK;
++  if (setjmp(jump) == 0) {
++    /* The command line: the program name and the options. FastTree reads its
++       arguments without changing them. */
++    ftArgv = (char**)mymalloc(sizeof(char*) * ftArgc);
++    ftArgv[0] = (char*)"FastTree";
++    int i;
++    for (i = 0; i < request->num_options; i++)
++      ftArgv[i+1] = (char*)request->options[i];
++    FastTreeMain(ftArgc, ftArgv, request, &ftTreeOut);
++    if (ftTreeOut.len == 0)
++      FastTreeError(FASTTREE_INTERNAL, "FastTree wrote no tree");
++    /* The tree without its line end */
++    while (ftTreeOut.len > 0 && (ftTreeOut.text[ftTreeOut.len-1] == '\n' || ftTreeOut.text[ftTreeOut.len-1] == '\r'))
++      ftTreeOut.len--;
++    *newick = (char*)malloc(ftTreeOut.len + 1);
++    if (*newick == NULL)
++      FastTreeError(FASTTREE_OUT_OF_MEMORY, "Out of memory");
++    memcpy(*newick, ftTreeOut.text, ftTreeOut.len);
++    (*newick)[ftTreeOut.len] = '\0';
++  }
++  ftJump = NULL;
++  if (ftStatus != FASTTREE_OK) {
++    *message = (char*)malloc(strlen(ftMessage) + 1);
++    if (*message != NULL)
++      strcpy(*message, ftMessage);
++  }
++  ftTreeOut.text = myfree(ftTreeOut.text, ftTreeOut.size);
++  ftArgv = myfree(ftArgv, sizeof(char*) * ftArgc);
+   FastTreeLogFlush();
+ #ifdef OPENMP
+   omp_set_num_threads(savedThreads);
+ #endif
+   ftLog = NULL;
+   ftLogCtx = NULL;
+-  return(FASTTREE_OK);
++  return(ftStatus);
+ }
+ 
+ void FastTreeFree(char *text) {
+diff --git a/FastTree.h b/FastTree.h
+index db209fc..734c728 100644
+--- a/FastTree.h
++++ b/FastTree.h
+@@ -27,7 +27,15 @@ enum {
+ /* The result of a call */
+ typedef enum {
+   /* FastTree built the tree */
+-  FASTTREE_OK = 0
++  FASTTREE_OK = 0,
++  /* The alignment is not valid */
++  FASTTREE_INVALID_INPUT = 1,
++  /* An option, or a file that an option names, is not valid */
++  FASTTREE_INVALID_OPTIONS = 2,
++  /* An allocation failed */
++  FASTTREE_OUT_OF_MEMORY = 4,
++  /* A check of FastTree failed */
++  FASTTREE_INTERNAL = 5
+ } fasttree_status;
+ 
+ /* The functions that a call reports to, each with ctx as its first argument */
+@@ -56,9 +64,11 @@ typedef struct fasttree_request {
+   const fasttree_callbacks *callbacks;
+ } fasttree_request;
+ 
+-/* Build the tree of the request. *newick receives the tree in Newick format
+-   without a line end; free it with FastTreeFree(). */
+-fasttree_status FastTreeBuild(const fasttree_request *request, char **newick);
++/* Build the tree of the request. On FASTTREE_OK, *newick receives the tree
++   in Newick format without a line end; on an error, *message receives its
++   message, which the log also receives. An error ends the call, never the
++   program. Free both texts with FastTreeFree(). */
++fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, char **message);
+ 
+ /* Free a text that FastTreeBuild() returned. */
+ void FastTreeFree(char *text);

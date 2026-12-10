@@ -1,0 +1,177 @@
+Every line that FastTree writes to stdout and stderr goes to a log function.
+
+FastTree reports its settings, progress, warnings, and errors with fprintf,
+printf, and fputs on stdout and stderr, which a program that calls FastTree
+keeps for its own data. Functions that take the place of these stdio
+functions, through macros, send each finished line of stdout and stderr to the
+log function of the call, and pass writes to other files through. A line that
+starts with "Warning" or "WARNING" has the warning level, the progress lines
+of ProgressReport the debug level, and every other line the info level.
+Without a log function (the program) the writes go to stdout and stderr as
+before.
+
+Upstream: not submitted.
+On a version bump: check that FastTree writes to stdout and stderr only with
+fprintf, printf, fputs, and fflush (no putc, puts, fwrite, or vfprintf), and run
+a library call with stdout and stderr captured.
+
+diff --git a/FastTree.c b/FastTree.c
+index 2db352b..331d9c9 100644
+--- a/FastTree.c
++++ b/FastTree.c
+@@ -305,6 +305,136 @@
+ #include <omp.h>
+ #endif
+ 
++/* Library mode: every line that FastTree writes to stdout and stderr goes to
++   the log function of the call (ftLog), so a program that calls FastTree keeps
++   its standard streams for itself. Writes to other files pass through. The
++   functions below take the place of the stdio functions that FastTree writes
++   with, through the macros after them.
++*/
++#include <stdarg.h>
++
++static void (*ftLog)(void *ctx, int level, const char *line, size_t len) = NULL;
++static void *ftLogCtx = NULL;
++
++enum { FT_LOG_ERROR = 0, FT_LOG_WARNING = 1, FT_LOG_INFO = 2, FT_LOG_DEBUG = 3 };
++
++/* The unfinished line of stdout (0) and stderr (1) */
++#define FT_LOG_LINE_SIZE 4096
++static char ftLogLine[2][FT_LOG_LINE_SIZE];
++static size_t ftLogLineLen[2] = {0, 0};
++
++/* Send a line to the log: a line that starts with "Warning" or "WARNING" at the
++   warning level, else at the given level. */
++static void FastTreeLogLine(int level, const char *line, size_t len) {
++  if (len > 0 && line[len-1] == '\r')
++    len--;
++  if ((len >= 7 && strncmp(line, "Warning", 7) == 0) || (len >= 7 && strncmp(line, "WARNING", 7) == 0))
++    level = FT_LOG_WARNING;
++  ftLog(ftLogCtx, level, line, len);
++}
++
++/* Append text to the unfinished line of a stream and send every finished
++   line. A line longer than the buffer goes out in parts. */
++static void FastTreeLogText(int stream, const char *text, size_t len) {
++#ifdef OPENMP
++  #pragma omp critical (FastTreeLog)
++#endif
++  {
++    char *line = ftLogLine[stream];
++    size_t i;
++    for (i = 0; i < len; i++) {
++      if (text[i] == '\n') {
++        FastTreeLogLine(FT_LOG_INFO, line, ftLogLineLen[stream]);
++        ftLogLineLen[stream] = 0;
++      } else {
++        if (ftLogLineLen[stream] == FT_LOG_LINE_SIZE) {
++          FastTreeLogLine(FT_LOG_INFO, line, ftLogLineLen[stream]);
++          ftLogLineLen[stream] = 0;
++        }
++        line[ftLogLineLen[stream]++] = text[i];
++      }
++    }
++  }
++}
++
++/* Send the unfinished lines of stdout and stderr. */
++static void FastTreeLogFlush(void) {
++  int stream;
++  for (stream = 0; stream < 2; stream++) {
++    if (ftLogLineLen[stream] > 0) {
++      FastTreeLogLine(FT_LOG_INFO, ftLogLine[stream], ftLogLineLen[stream]);
++      ftLogLineLen[stream] = 0;
++    }
++  }
++}
++
++/* The stream of the log that fp names: 0 for stdout, 1 for stderr, else -1. */
++static int FastTreeLogStream(FILE *fp) {
++  if (ftLog == NULL)
++    return -1;
++  return fp == stdout ? 0 : (fp == stderr ? 1 : -1);
++}
++
++static int FastTreeVfprintf(FILE *fp, const char *format, va_list args) {
++  int stream = FastTreeLogStream(fp);
++  if (stream < 0)
++    return vfprintf(fp, format, args);
++  char small[1024];
++  va_list copy;
++  va_copy(copy, args);
++  int n = vsnprintf(small, sizeof(small), format, copy);
++  va_end(copy);
++  if (n < 0)
++    return n;
++  if ((size_t)n < sizeof(small)) {
++    FastTreeLogText(stream, small, (size_t)n);
++    return n;
++  }
++  char *big = (char*)malloc((size_t)n + 1);
++  if (big == NULL) {
++    /* keep the start of the text */
++    FastTreeLogText(stream, small, sizeof(small) - 1);
++    return n;
++  }
++  vsnprintf(big, (size_t)n + 1, format, args);
++  FastTreeLogText(stream, big, (size_t)n);
++  free(big);
++  return n;
++}
++
++static int FastTreeFprintf(FILE *fp, const char *format, ...) {
++  va_list args;
++  va_start(args, format);
++  int n = FastTreeVfprintf(fp, format, args);
++  va_end(args);
++  return n;
++}
++
++static int FastTreePrintf(const char *format, ...) {
++  va_list args;
++  va_start(args, format);
++  int n = FastTreeVfprintf(stdout, format, args);
++  va_end(args);
++  return n;
++}
++
++static int FastTreeFputs(const char *text, FILE *fp) {
++  int stream = FastTreeLogStream(fp);
++  if (stream < 0)
++    return fputs(text, fp);
++  FastTreeLogText(stream, text, strlen(text));
++  return 0;
++}
++
++static int FastTreeFflush(FILE *fp) {
++  return FastTreeLogStream(fp) < 0 ? fflush(fp) : 0;
++}
++
++#define fprintf FastTreeFprintf
++#define printf FastTreePrintf
++#define fputs FastTreeFputs
++#define fflush FastTreeFflush
++
+ /* As of version 2.2.0, use double-precision by default. On modern x86
+    machines (after ~2016), this no longer has much performance
+    penalty, as the compiler will use AVX2 instructions. But it does
+@@ -2545,6 +2675,18 @@ void ProgressReport(char *format, int i1, int i2, int i3, int i4) {
+   
+   if (elapsed.tv_sec > 1 || elapsed.tv_usec > 100*1000 || verbose > 1) {
+     timeval_subtract(&elapsed,&time_now,&time_begin);
++    if (ftLog != NULL) {
++      /* one line at the debug level */
++      char line[512];
++      int n = snprintf(line, sizeof(line), "%7i.%2.2i seconds: ", (int)elapsed.tv_sec, (int)(elapsed.tv_usec/10000));
++      snprintf(line + n, sizeof(line) - n, format, i1, i2, i3, i4);
++#ifdef OPENMP
++      #pragma omp critical (FastTreeLog)
++#endif
++      FastTreeLogLine(FT_LOG_DEBUG, line, strlen(line));
++      time_last = time_now;
++      return;
++    }
+     fprintf(stderr, "%7i.%2.2i seconds: ", (int)elapsed.tv_sec, (int)(elapsed.tv_usec/10000));
+     fprintf(stderr, format, i1, i2, i3, i4);
+     if (verbose > 1 || !isatty(STDERR_FILENO)) {

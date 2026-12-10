@@ -1,0 +1,452 @@
+An error inside an OpenMP parallel region ends the call after the region.
+
+A longjmp out of a parallel region leaves its threads and the OpenMP runtime
+behind, and an error there (a failed allocation or check, or a cancel) must
+not end the program either. Each iteration and section of the parallel regions
+of FastTree runs inside REGION_TRY, whose setjmp an error of its thread
+returns to; the error sets ftStop with its status, every thread of the region
+skips its remaining iterations, and RaiseStop() after the region passes the
+error on to the enclosing region or ends the call. The first error of a call
+is its result. SortSaveBestHits allocates before it takes the lock of a top
+hits list, so that no error leaves the lock taken.
+
+Upstream: not submitted.
+On a version bump: check that every "#pragma omp parallel" region has
+REGION_TRY in each iteration or section and RaiseStop() after it, and that no
+error can happen while a lock is taken.
+
+diff --git a/FastTree.c b/FastTree.c
+index 30fbeb3..34bc368 100644
+--- a/FastTree.c
++++ b/FastTree.c
+@@ -439,41 +439,115 @@ static int FastTreeFflush(FILE *fp) {
+ 
+ /* Library mode: an error of FastTree ends the call of the library with a
+    status and a message, where the program prints the message and exits. A
+-   failed check (assert) is an error of status FASTTREE_INTERNAL. */
++   failed check (assert) is an error of status FASTTREE_INTERNAL.
++
++   An error inside a parallel region returns to the start of the iteration or
++   section of its thread (REGION_TRY), whose remaining code it skips, and sets
++   ftStop, which makes every thread of the region skip its remaining
++   iterations; RaiseStop() after the region passes the error on to the
++   enclosing region or ends the call. No error leaves a parallel region
++   directly, because a jump out of a region would leave its threads and the
++   OpenMP runtime behind. */
+ #include <setjmp.h>
+ 
++/* setjmp without saving the signal mask, which the region of each iteration
++   would pay for with a system call on macOS */
++#ifdef __APPLE__
++#define FT_SETJMP(buf) _setjmp(buf)
++#define FT_LONGJMP(buf) _longjmp(buf, 1)
++#else
++#define FT_SETJMP(buf) setjmp(buf)
++#define FT_LONGJMP(buf) longjmp(buf, 1)
++#endif
++
+ /* Where an error returns to: the call of the library, NULL in the program */
+ static jmp_buf *ftJump = NULL;
+-static fasttree_status ftStatus = FASTTREE_OK;
++/* The status of the first error of the call, which stops every thread */
++static volatile int ftStop = FASTTREE_OK;
+ #define FT_MESSAGE_SIZE 1024
+ static char ftMessage[FT_MESSAGE_SIZE];
+ 
++#ifdef OPENMP
++/* Where an error of this thread returns to inside the innermost parallel
++   region */
++static jmp_buf *ftRegionJump = NULL;
++#pragma omp threadprivate(ftRegionJump)
++
++/* Run the body of a loop iteration or section of a parallel region, unless an
++   error stopped the call, so that an error inside returns to its end. The body
++   may continue its loop. */
++#define REGION_TRY { \
++    jmp_buf regionJump; \
++    jmp_buf *outerJump = ftRegionJump; \
++    if (ftStop == FASTTREE_OK) { \
++      if (FT_SETJMP(regionJump) == 0) { \
++        ftRegionJump = &regionJump; \
++        do {
++#define REGION_END } while (0); \
++      } \
++    } \
++    ftRegionJump = outerJump; \
++  }
++#else
++#define REGION_TRY
++#define REGION_END
++#endif
++
++/* End the work of the current thread in the innermost parallel region, or the
++   call, when an error stopped the call. */
++static void RaiseStop(void) {
++  if (ftStop == FASTTREE_OK)
++    return;
++#ifdef OPENMP
++  if (omp_get_level() > 0)
++    FT_LONGJMP(*ftRegionJump);
++#endif
++  FT_LONGJMP(*ftJump);
++}
++
+ static _Noreturn void FastTreeError(fasttree_status status, const char *format, ...) {
++  char message[FT_MESSAGE_SIZE];
+   va_list args;
+   va_start(args, format);
+-  vsnprintf(ftMessage, sizeof(ftMessage), format, args);
++  vsnprintf(message, sizeof(message), format, args);
+   va_end(args);
+-  size_t len = strlen(ftMessage);
+-  while (len > 0 && (ftMessage[len-1] == '\n' || ftMessage[len-1] == '\r'))
+-    ftMessage[--len] = '\0';
++  size_t len = strlen(message);
++  while (len > 0 && (message[len-1] == '\n' || message[len-1] == '\r'))
++    message[--len] = '\0';
+   if (ftJump == NULL) {
+-    fprintf(stderr, "%s\n", ftMessage);
++    fprintf(stderr, "%s\n", message);
+     exit(1);
+   }
++  /* The first error of the call is its result; a later error of another
++     thread of the same region only ends that thread's work */
++  bool first = false;
+ #ifdef OPENMP
+-  #pragma omp critical (FastTreeLog)
++  #pragma omp critical (FastTreeStop)
+ #endif
+-  if (status != FASTTREE_CANCELLED) {
+-    const char *line = ftMessage;
+-    while (*line != '\0') {
+-      const char *end = strchr(line, '\n');
+-      size_t n = end != NULL ? (size_t)(end - line) : strlen(line);
+-      ftLog(ftLogCtx, FT_LOG_ERROR, line, n);
+-      line += n + (end != NULL ? 1 : 0);
++  if (ftStop == FASTTREE_OK) {
++    memcpy(ftMessage, message, len + 1);
++    first = true;
++    ftStop = status;
++  }
++  if (first && status != FASTTREE_CANCELLED) {
++#ifdef OPENMP
++    #pragma omp critical (FastTreeLog)
++#endif
++    {
++      const char *line = ftMessage;
++      while (*line != '\0') {
++	const char *end = strchr(line, '\n');
++	size_t n = end != NULL ? (size_t)(end - line) : strlen(line);
++	ftLog(ftLogCtx, FT_LOG_ERROR, line, n);
++	line += n + (end != NULL ? 1 : 0);
++      }
+     }
+   }
+-  ftStatus = status;
+-  longjmp(*ftJump, 1);
++#ifdef OPENMP
++  if (omp_get_level() > 0)
++    FT_LONGJMP(*ftRegionJump);
++#endif
++  FT_LONGJMP(*ftJump);
+ }
+ 
+ static _Noreturn void FastTreeAssertFailed(const char *check, int line) {
+@@ -525,14 +599,12 @@ static void CloseFiles(void) {
+    phases (ProgressPhase), and the loops of each phase report the part of the
+    phase that they finished (ProgressCheckpoint) or only ask whether to stop
+    (CancelPoint). Only the thread of the call asks: in a parallel region,
+-   thread 0 of each enclosing team. A stop in a parallel region sets ftStop,
+-   which makes the threads of the region skip their remaining iterations;
+-   RaiseStop() after the region ends the call. */
++   thread 0 of each enclosing team. A stop is an error of status
++   FASTTREE_CANCELLED. */
+ static int (*ftCheckpoint)(void *ctx, double fraction) = NULL;
+ static double ftPhaseStart = 0.0;
+ static double ftPhaseEnd = 0.0;
+ static double ftFraction = 0.0;
+-static volatile int ftStop = FASTTREE_OK;
+ 
+ /* Whether this is the thread of the call: outside of parallel regions, or
+    thread 0 of every enclosing team. */
+@@ -547,14 +619,6 @@ static bool IsCallThread(void) {
+   return(true);
+ }
+ 
+-static bool InParallelRegion(void) {
+-#ifdef OPENMP
+-  return(omp_get_level() > 0);
+-#else
+-  return(false);
+-#endif
+-}
+-
+ /* The fractions of the whole call that the next phase takes */
+ static void ProgressPhase(double start, double end) {
+   ftPhaseStart = start;
+@@ -565,12 +629,8 @@ static void ProgressPhase(double start, double end) {
+ static void CancelPoint(void) {
+   if (ftCheckpoint == NULL || ftStop != FASTTREE_OK || !IsCallThread())
+     return;
+-  if (ftCheckpoint(ftLogCtx, ftFraction) != 0) {
+-    if (InParallelRegion())
+-      ftStop = FASTTREE_CANCELLED;
+-    else
+-      FastTreeError(FASTTREE_CANCELLED, "The tree build was cancelled");
+-  }
++  if (ftCheckpoint(ftLogCtx, ftFraction) != 0)
++    FastTreeError(FASTTREE_CANCELLED, "The tree build was cancelled");
+ }
+ 
+ /* Report that done of total parts of the phase are finished, and ask the
+@@ -588,13 +648,6 @@ static void ProgressCheckpoint(double done, double total) {
+   CancelPoint();
+ }
+ 
+-/* After a parallel region: end the call when a thread of the region stopped
+-   it. */
+-static void RaiseStop(void) {
+-  if (ftStop == FASTTREE_CANCELLED)
+-    FastTreeError(FASTTREE_CANCELLED, "The tree build was cancelled");
+-}
+-
+ /* As of version 2.2.0, use double-precision by default. On modern x86
+    machines (after ~2016), this no longer has much performance
+    penalty, as the compiler will use AVX2 instructions. But it does
+@@ -5034,7 +5087,7 @@ void SetBestHit(int node, NJ_t *NJ, int nActive,
+   /* Note -- if we are already in a parallel region, this will be ignored */
+   #pragma omp parallel for schedule(dynamic, 50)
+ #endif
+-  for (j = 0; j < NJ->maxnode; j++) {
++  for (j = 0; j < NJ->maxnode; j++) { REGION_TRY
+     besthit_t *sv = allhits != NULL ? &allhits[j] : &tmp;
+     sv->i = node;
+     sv->j = j;
+@@ -5051,7 +5104,9 @@ void SetBestHit(int node, NJ_t *NJ, int nActive,
+     SetDistCriterion(NJ, nActive, /*IN/OUT*/sv);
+     if (sv->criterion < bestjoin->criterion && node != j)
+       *bestjoin = *sv;
++  REGION_END
+   }
++  RaiseStop();
+   if (verbose>5) {
+     fprintf(stderr, "SetBestHit %d %d %f %f\n", bestjoin->i, bestjoin->j, bestjoin->dist, bestjoin->criterion);
+   }
+@@ -6055,14 +6110,14 @@ nni_t MLQuartetNNI(profile_t *profiles[4],
+ #ifdef OPENMP
+         #pragma omp section
+ #endif
+-	{
++	{ REGION_TRY
+ 	  criteria[ABvsCD] = MLQuartetOptimize(profiles[0], profiles[1], profiles[2], profiles[3],
+ 					       nPos, transmat, rates,
+ 					       /*IN/OUT*/lenABvsCD,
+ 					       bFast ? &bStarTest : NULL,
+ 					       /*site_likelihoods*/NULL)
+ 	    - penalty[ABvsCD];	/* subtract penalty b/c we are trying to maximize log lk */
+-	}
++	REGION_END }
+ 
+ #ifdef OPENMP
+         #pragma omp section
+@@ -6075,25 +6130,26 @@ nni_t MLQuartetNNI(profile_t *profiles[4],
+ 	  return(ABvsCD);
+ 	}
+ #endif
+-	{
++	{ REGION_TRY
+ 	  if (bConsiderAC)
+ 	    criteria[ACvsBD] = MLQuartetOptimize(profiles[0], profiles[2], profiles[1], profiles[3],
+ 						 nPos, transmat, rates,
+ 						 /*IN/OUT*/lenACvsBD, NULL, /*site_likelihoods*/NULL)
+ 	      - penalty[ACvsBD];
+-	}
++	REGION_END }
+ 	
+ #ifdef OPENMP
+         #pragma omp section
+ #endif
+-	{
++	{ REGION_TRY
+ 	  if (bConsiderAD)
+ 	    criteria[ADvsBC] = MLQuartetOptimize(profiles[0], profiles[3], profiles[2], profiles[1],
+ 						 nPos, transmat, rates,
+ 						 /*IN/OUT*/lenADvsBC, NULL, /*site_likelihoods*/NULL)
+ 	      - penalty[ADvsBC];
+-	}
++	REGION_END }
+       }
++      RaiseStop();
+     } /* end parallel sections */
+     if (mlAccuracy < 2) {
+       /* If clearly worse then ABvsCD, or have short internal branch length and worse, then
+@@ -7586,31 +7642,32 @@ void TestSplitsML(/*IN/OUT*/NJ_t *NJ, /*OUT*/SplitCount_t *splitcount, int nBoot
+ #ifdef OPENMP
+       #pragma omp section
+ #endif
+-	{
++	{ REGION_TRY
+ 	  /* Lengths are already optimized for ABvsCD */
+ 	  loglk[ABvsCD] = MLQuartetLogLk(profiles[0], profiles[1], profiles[2], profiles[3],
+ 					 NJ->nPos, NJ->transmat, &NJ->rates, /*IN/OUT*/lenABvsCD,
+ 					 /*OUT*/site_likelihoods[ABvsCD]);
+-	}
++	REGION_END }
+ 
+ #ifdef OPENMP
+       #pragma omp section
+ #endif
+-	{
++	{ REGION_TRY
+ 	  loglk[ACvsBD] = MLQuartetOptimize(profiles[0], profiles[2], profiles[1], profiles[3],
+ 					    NJ->nPos, NJ->transmat, &NJ->rates, /*IN/OUT*/lenACvsBD, /*pStarTest*/NULL,
+ 					    /*OUT*/site_likelihoods[ACvsBD]);
+-	}
++	REGION_END }
+ 
+ #ifdef OPENMP
+       #pragma omp section
+ #endif
+-	{
++	{ REGION_TRY
+ 	  loglk[ADvsBC] = MLQuartetOptimize(profiles[0], profiles[3], profiles[2], profiles[1],
+ 					    NJ->nPos, NJ->transmat, &NJ->rates, /*IN/OUT*/lenADvsBC, /*pStarTest*/NULL,
+ 					    /*OUT*/site_likelihoods[ADvsBC]);
+-	}
++	REGION_END }
+       }
++      RaiseStop();
+     }
+ 
+     /* do a second pass on the better alternative if it is close */
+@@ -8174,9 +8231,7 @@ void SetAllLeafTopHits(/*IN/UPDATE*/NJ_t *NJ, /*IN/OUT*/top_hits_t *tophits) {
+ #ifdef OPENMP
+   #pragma omp parallel for schedule(dynamic, 50)
+ #endif
+-  for(iSeed=0; iSeed < NJ->nSeq; iSeed++) {
+-    if (ftStop != FASTTREE_OK)
+-      continue;
++  for(iSeed=0; iSeed < NJ->nSeq; iSeed++) { REGION_TRY
+     ProgressCheckpoint(iSeed, NJ->nSeq);
+     int seed = seeds[iSeed];
+     if (iSeed > 0 && (iSeed % 100) == 0) {
+@@ -8298,7 +8353,9 @@ void SetAllLeafTopHits(/*IN/UPDATE*/NJ_t *NJ, /*IN/OUT*/top_hits_t *tophits) {
+     } /* end loop over close candidates */
+     besthitsSeed = myfree(besthitsSeed, sizeof(besthit_t)*NJ->nSeq);
+     besthitsNeighbor = myfree(besthitsNeighbor, sizeof(besthit_t) * 2 * tophits->m);
++  REGION_END
+   } /* end loop over seeds */
++  RaiseStop();
+ 
+   for (iNode=0; iNode<NJ->nSeq; iNode++) {
+     top_hits_list_t *l = &tophits->top_hits_lists[iNode];
+@@ -8309,7 +8366,6 @@ void SetAllLeafTopHits(/*IN/UPDATE*/NJ_t *NJ, /*IN/OUT*/top_hits_t *tophits) {
+     tophits->visible[iNode] = l->hits[0];
+   }
+ 
+-  RaiseStop();
+   if (verbose >= 2) fprintf(stderr, "#Close neighbors among leaves: 1st-level %ld 2nd-level %ld seeds %ld\n",
+ 			    nCloseUsed, nClose2Used, NJ->nSeq-nCloseUsed-nClose2Used);
+   nGaps = myfree(nGaps, sizeof(int)*NJ->nSeq);
+@@ -8498,13 +8554,15 @@ besthit_t *UniqueBestHits(/*IN/UPDATE*/NJ_t *NJ, int nActive,
+ #ifdef OPENMP
+     #pragma omp parallel for schedule(dynamic, 50)
+ #endif
+-  for (iHit = 0; iHit < nUnique; iHit++) {
++  for (iHit = 0; iHit < nUnique; iHit++) { REGION_TRY
+     besthit_t *hit = &uniqueList[iHit];
+     if (hit->dist < 0.0)
+       SetDistCriterion(/*IN/UPDATE*/NJ, nActive, /*IN/OUT*/hit);
+     else
+       SetCriterion(/*IN/UPDATE*/NJ, nActive, /*IN/OUT*/hit);
++  REGION_END
+   }
++  RaiseStop();
+   return(uniqueList);
+ }
+ 
+@@ -8668,7 +8726,7 @@ void TopHitJoin(int newnode,
+ #ifdef OPENMP
+     #pragma omp parallel for schedule(dynamic, 50)
+ #endif
+-    for (iNode = 0; iNode < NJ->maxnode; iNode++) {
++    for (iNode = 0; iNode < NJ->maxnode; iNode++) { REGION_TRY
+       if (NJ->parent[iNode] < 0) {
+ 	if (fastest) {
+ 	  besthit_t bh;
+@@ -8680,7 +8738,9 @@ void TopHitJoin(int newnode,
+ 	  SetOutDistance(/*IN/UDPATE*/NJ, iNode, nActive);
+ 	}
+       }
++    REGION_END
+     }
++    RaiseStop();
+ 
+     /* exhaustively get the best 2*m hits for newnode, set visible, and save the top m */
+     besthit_t *allhits = (besthit_t*)mymalloc(sizeof(besthit_t)*NJ->maxnode);
+@@ -8698,7 +8758,7 @@ void TopHitJoin(int newnode,
+ #ifdef OPENMP
+     #pragma omp parallel for schedule(dynamic, 50)
+ #endif
+-    for (iHit=0; iHit < tophits->m; iHit++) {
++    for (iHit=0; iHit < tophits->m; iHit++) { REGION_TRY
+       if (allhits[iHit].i < 0) continue;
+       int iNode = allhits[iHit].j;
+       assert(iNode>=0);
+@@ -8735,7 +8795,9 @@ void TopHitJoin(int newnode,
+       /* will update topvisible below */
+       tophits->visible[iNode] = tophits->top_hits_lists[iNode].hits[0];
+       uniqueList2 = myfree(uniqueList2, (nHitsOld + 2 * tophits->m) * sizeof(besthit_t));
++    REGION_END
+     }
++    RaiseStop();
+ 
+     ResetTopVisible(/*IN/UPDATE*/NJ, nActive, /*IN/OUT*/tophits); /* outside of the parallel phase */
+     allhits = myfree(allhits,sizeof(besthit_t)*NJ->maxnode);
+@@ -9087,6 +9149,8 @@ void SortSaveBestHits(int iNode, /*IN/SORT*/besthit_t *besthits,
+ 
+   assert(nSave > 0);
+ 
++  /* allocate before the lock, which an error would leave locked */
++  hit_t *hits = mymalloc(sizeof(hit_t) * nSave);
+ #ifdef OPENMP
+   omp_set_lock(&tophits->locks[iNode]);
+ #endif
+@@ -9094,7 +9158,7 @@ void SortSaveBestHits(int iNode, /*IN/SORT*/besthit_t *besthits,
+     l->hits = myfree(l->hits, l->nHits * sizeof(hit_t));
+     l->nHits = 0;
+   }
+-  l->hits = mymalloc(sizeof(hit_t) * nSave);
++  l->hits = hits;
+   l->nHits = nSave;
+   int iSave = 0;
+   jLast = -1;
+@@ -10877,8 +10941,7 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, ch
+   ftArgc = request->num_options + 1;
+   jmp_buf jump;
+   ftJump = &jump;
+-  ftStatus = FASTTREE_OK;
+-  if (setjmp(jump) == 0) {
++  if (FT_SETJMP(jump) == 0) {
+     /* The command line: the program name and the options. FastTree reads its
+        arguments without changing them. */
+     ftArgv = (char**)mymalloc(sizeof(char*) * ftArgc);
+@@ -10899,7 +10962,8 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, ch
+     (*newick)[ftTreeOut.len] = '\0';
+   }
+   ftJump = NULL;
+-  if (ftStatus != FASTTREE_OK) {
++  fasttree_status status = (fasttree_status)ftStop;
++  if (status != FASTTREE_OK) {
+     *message = (char*)malloc(strlen(ftMessage) + 1);
+     if (*message != NULL)
+       strcpy(*message, ftMessage);
+@@ -10920,7 +10984,7 @@ fasttree_status FastTreeBuild(const fasttree_request *request, char **newick, ch
+   ftLog = NULL;
+   ftLogCtx = NULL;
+   ftCheckpoint = NULL;
+-  return(ftStatus);
++  return(status);
+ }
+ 
+ void FastTreeFree(char *text) {
