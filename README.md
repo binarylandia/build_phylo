@@ -67,6 +67,7 @@ CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim wit
 - `0006-no-debug-tree-files.patch`: only the `cmaple` program writes the intermediate debug trees
 - `0007-progress-and-cancel.patch`: the inference reports its progress to a handler that can stop it, per placed sample and per node of each search traversal, and never inside an OpenMP parallel region
 - `0008-parallel-region-exceptions.patch`: an exception inside an OpenMP parallel region or critical construct is caught there and rethrown after the construct, so it reaches the shim instead of ending the program
+- `0009-parallel-spr-order.patch`: the parallel tree search applies SPR moves of the same improvement in node order, so the tree does not depend on the thread timing
 
 ## Checks
 

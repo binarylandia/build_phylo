@@ -1,0 +1,38 @@
+Give the SPR moves of the parallel tree search one order for any thread timing.
+
+improveEntireTreeParallel() collects the SPR moves that the threads find, in
+the order in which the threads finish, and sorts them by likelihood
+improvement with std::sort, which leaves moves of the same improvement in an
+unspecified order. It then applies them in that order, so moves of equal
+improvement (common between identical or nested sequences) made the tree
+depend on the thread timing: two runs with the same seed and thread count
+could give different trees. The sort now orders moves of the same improvement
+by their node index.
+
+Upstream: not submitted.
+On a version bump: check that the sort after the parallel region of
+improveEntireTreeParallel() still is a strict total order.
+
+diff --git a/tree/tree.h b/tree/tree.h
+index 1d3a92c..948f894 100644
+--- a/tree/tree.h
++++ b/tree/tree.h
+@@ -2566,10 +2566,16 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
+         std::cout << "All threads found " << all_SPR_found_vec.size() << " SPR moves." << std::endl;
+     }
+     
+-    // sort all SPRs found in a descending order of the lh improvement
++    // sort all SPRs found in a descending order of the lh improvement, and
++    // SPRs of the same improvement by their node, so that the order does not
++    // depend on the order in which the threads merged their SPRs
+     std::sort(all_SPR_found_vec.begin(), all_SPR_found_vec.end(),
+               [](const auto &a, const auto &b) {
+-                  return a.second > b.second;
++                  if (a.second != b.second)
++                      return a.second > b.second;
++                  if (a.first.getVectorIndex() != b.first.getVectorIndex())
++                      return a.first.getVectorIndex() < b.first.getVectorIndex();
++                  return a.first.getMiniIndex() < b.first.getMiniIndex();
+               });
+     
+     // restore the fixed_blengths
