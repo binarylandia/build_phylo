@@ -147,7 +147,9 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_BAD_MODEL="NOPE"
 -DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
 -DTT_CHECK_REJECTED_MESSAGE="invalid character"
--DTT_CHECK_VERSION_PREFIX="IQ-TREE "'
+-DTT_CHECK_VERSION_PREFIX="IQ-TREE "
+-DTT_CHECK_OPTIONS={"-ninit",6},{"2",1},{"--epsilon",9},{"0.05",4},{"--polytomy",10}
+-DTT_CHECK_REJECTED_OPTION="-wbt"'
 )
 
 # The libraries whose threads change the tree of a request: their OpenMP

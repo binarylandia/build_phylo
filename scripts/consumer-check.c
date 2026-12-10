@@ -27,7 +27,9 @@
 // TT_CHECK_FREE name its functions, TT_CHECK_MODEL a model it accepts,
 // TT_CHECK_BAD_MODEL one it rejects, TT_CHECK_REJECTED_LETTER a letter that it
 // rejects with a message that contains TT_CHECK_REJECTED_MESSAGE, and
-// TT_CHECK_VERSION_PREFIX the start of its version. Every request asks for
+// TT_CHECK_VERSION_PREFIX the start of its version, TT_CHECK_OPTIONS the option
+// tokens of every request (tt_str initializers), and TT_CHECK_REJECTED_OPTION an
+// option that it rejects. Every request asks for
 // TT_CHECK_NUM_THREADS threads (default 1). A single-threaded archive must
 // reject 2 threads, and an OpenMP archive (TT_CHECK_NUM_THREADS above 1) a
 // count above the CPU cores. TT_CHECK_SAME_TREE=0 accepts a different valid
@@ -193,7 +195,7 @@ static alignment *copy_alignment(const alignment *src) {
 static void on_log(void *ctx, tt_log_level level, const char *msg, size_t len) {
   probe *p = ctx;
   p->log_lines++;
-  if (level < TT_LOG_ERROR || level > TT_LOG_DEBUG || (msg == NULL && len != 0) || memchr(msg, '\n', len) != NULL) {
+  if (level < TT_LOG_ERROR || level > TT_LOG_DEBUG || (msg == NULL && len != 0) || (len != 0 && memchr(msg, '\n', len) != NULL)) {
     p->bad_log_lines++;
   }
 }
@@ -216,14 +218,23 @@ static int32_t on_is_cancelled(void *ctx) {
   return p->cancel_at > 0 && p->cancel_questions >= p->cancel_at;
 }
 
+#ifdef TT_CHECK_OPTIONS
+static const tt_str kOptions[] = {TT_CHECK_OPTIONS};
+#define TT_CHECK_NUM_OPTIONS (sizeof(kOptions) / sizeof(kOptions[0]))
+#define TT_CHECK_OPTION_LIST kOptions
+#else
+#define TT_CHECK_NUM_OPTIONS 0
+#define TT_CHECK_OPTION_LIST NULL
+#endif
+
 static tt_build_request make_request(const alignment *aln, probe *p) {
   return (tt_build_request){
       .num_sequences = (size_t)aln->count,
       .names = aln->name_strs,
       .sequences = aln->sequence_strs,
       .model = {TT_CHECK_MODEL, strlen(TT_CHECK_MODEL)},
-      .num_options = 0,
-      .options = NULL,
+      .num_options = TT_CHECK_NUM_OPTIONS,
+      .options = TT_CHECK_OPTION_LIST,
       .seed = 42,
       .num_threads = TT_CHECK_NUM_THREADS,
       .ctx = p,
@@ -406,6 +417,17 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     snprintf(label, sizeof(label), "%s, a model that the library rejects", where);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
   }
+#ifdef TT_CHECK_REJECTED_OPTION
+  {
+    static const tt_str rejected[] = {{TT_CHECK_REJECTED_OPTION, sizeof(TT_CHECK_REJECTED_OPTION) - 1}};
+    probe p = {0};
+    tt_build_request request = make_request(aln, &p);
+    request.num_options = 1;
+    request.options = rejected;
+    snprintf(label, sizeof(label), "%s, an option that the library rejects", where);
+    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
+  }
+#endif
   {
     probe p = {0};
     tt_build_request request = make_request(aln, &p);
@@ -464,6 +486,8 @@ static void run_joint_cmaple_check(void) {
   probe p = {0};
   tt_build_request request = make_request(aln, &p);
   request.model = (tt_str){"GTR", 3};
+  request.num_options = 0;
+  request.options = NULL;
   tt_build_result result;
   const tt_status status = tt_cmaple_build(&request, &result);
   CHECK("CMAPLE in the same program", status == TT_STATUS_OK && starts_with(result.version, "CMAPLE "),

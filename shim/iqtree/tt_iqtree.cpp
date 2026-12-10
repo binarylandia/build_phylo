@@ -53,12 +53,31 @@ constexpr const char* kVersion = "IQ-TREE " TT_EXPAND(iqtree_VERSION_MAJOR) "." 
 // IQ-TREE needs 3 sequences for a tree.
 constexpr size_t kMinSequences = 3;
 
-// The options that the request sets through its own fields: the alignment, the
-// model, the seed, the threads, and the sequence type.
-constexpr std::string_view kRequestOptions[] = {
-    "-s",  "--aln",     "--msa", "-m",     "--model",       "-seed", "--seed",   "-nt",
-    "-T",  "--threads", "-c",    "-ntmax", "--threads-max", "-st",   "--seqtype",
+// The DNA substitution models of IQ-TREE that a request may name.
+constexpr std::string_view kBaseModels[] = {
+    "JC",  "F81",   "K2P",  "HKY",  "TNe",   "TN",  "K3P",   "K3Pu", "TPM2", "TPM2u", "TPM3",
+    "TPM3u", "TIMe", "TIM", "TIM2e", "TIM2", "TIM3e", "TIM3", "TVMe", "TVM",  "SYM",   "GTR",
 };
+
+// The options that a request may pass to IQ-TREE, each at most once: the
+// number of parsimony start trees, the number of search iterations, the
+// likelihood gain that ends the model optimization, and the collapse of
+// near-zero branches. Every other option of IQ-TREE stays out, because some
+// read or write files or end the process.
+enum class OptionValue { kCount, kEpsilon, kNone };
+struct AllowedOption {
+  std::string_view name;
+  OptionValue value;
+};
+constexpr AllowedOption kAllowedOptions[] = {
+    {"-ninit", OptionValue::kCount},
+    {"-n", OptionValue::kCount},
+    {"--epsilon", OptionValue::kEpsilon},
+    {"--polytomy", OptionValue::kNone},
+};
+
+// The largest count of start trees or iterations, which IQ-TREE reads as int.
+constexpr unsigned long kMaxCount = 1000000;
 
 std::atomic<bool> busy{false};
 
@@ -142,53 +161,124 @@ void check_threads(uint32_t threads) {
 #endif
 }
 
-// The model argument of IQ-TREE. "MF" (ModelFinder alone) returns models
-// without a tree.
-std::string model_of(const tt_build_request& request) {
-  const std::string_view model = view_of(request.model);
-  if (model.empty()) {
-    throw Failure(TT_STATUS_INVALID_PARAMETERS, "IQ-TREE needs a model, for example GTR+G4 or MFP");
+// The value of a decimal count without sign or leading zero, or 0 when the text
+// is no such count or exceeds max.
+unsigned long count_of(std::string_view text, unsigned long max) {
+  if (text.empty() || text.size() > 7 || text[0] == '0') {
+    return 0;
   }
-  if (model == "MF") {
-    throw Failure(TT_STATUS_INVALID_PARAMETERS,
-                  "The model MF selects a model without a tree; MFP selects a model and builds the tree");
+  unsigned long value = 0;
+  for (const char c : text) {
+    if (c < '0' || c > '9') {
+      return 0;
+    }
+    value = value * 10 + static_cast<unsigned long>(c - '0');
+  }
+  return value <= max ? value : 0;
+}
+
+// The model argument of IQ-TREE: a DNA substitution model of kBaseModels, then
+// in this order the optional suffixes +F (base frequencies of the alignment),
+// +I (invariable sites), and +G<n> or +R<n> (n rate categories, n >= 2). Model
+// selection (MF, MFP, TEST) and every other model stay out.
+std::string model_of(const tt_build_request& request) {
+  const std::string_view model = parameter_text(request.model, "The model");
+  const auto invalid = [&]() {
+    return Failure(TT_STATUS_INVALID_PARAMETERS,
+                   "IQ-TREE takes a DNA model such as GTR+F+I+G4: one of JC, F81, K2P, HKY, TNe, TN, K3P, K3Pu, TPM2, "
+                   "TPM2u, TPM3, TPM3u, TIMe, TIM, TIM2e, TIM2, TIM3e, TIM3, TVMe, TVM, SYM, GTR, then +F, +I, and +G<n> "
+                   "or +R<n> (n >= 2), in this order; the request names \"" +
+                       std::string(model) + "\"");
+  };
+  std::string_view rest = model;
+  const size_t base_end = rest.find('+');
+  const std::string_view base = rest.substr(0, base_end);
+  if (std::find(std::begin(kBaseModels), std::end(kBaseModels), base) == std::end(kBaseModels)) {
+    throw invalid();
+  }
+  rest.remove_prefix(base.size());
+  for (const std::string_view suffix : {"+F", "+I"}) {
+    if (rest.substr(0, 2) == suffix && (rest.size() == 2 || rest[2] == '+')) {
+      rest.remove_prefix(2);
+    }
+  }
+  if (rest.substr(0, 2) == "+G" || rest.substr(0, 2) == "+R") {
+    if (count_of(rest.substr(2), 1000) < 2) {
+      throw invalid();
+    }
+    rest = {};
+  }
+  if (!rest.empty()) {
+    throw invalid();
   }
   return std::string(model);
 }
 
-// The option string of IQ-TREE: the sequence type DNA and the option tokens of
-// the request, joined with spaces.
+// Fail unless a value of --epsilon is a positive decimal number up to 1, as
+// TreeTime writes it (digits, an optional fraction, no exponent).
+void check_epsilon(std::string_view text, const std::string& label) {
+  const size_t dot = text.find('.');
+  const std::string_view whole = text.substr(0, dot);
+  const std::string_view fraction = dot == std::string_view::npos ? std::string_view{} : text.substr(dot + 1);
+  const auto digits = [](std::string_view part) {
+    return std::all_of(part.begin(), part.end(), [](char c) { return c >= '0' && c <= '9'; });
+  };
+  const auto zeros = [](std::string_view part) {
+    return std::all_of(part.begin(), part.end(), [](char c) { return c == '0'; });
+  };
+  // Compared by its digits, without a parse that depends on the locale
+  const std::string_view units = whole.substr(std::min(whole.find_first_not_of('0'), whole.size()));
+  const bool valid = !whole.empty() && text.size() <= 32 && digits(whole) && digits(fraction) &&
+                     (dot == std::string_view::npos || !fraction.empty()) &&
+                     ((units.empty() && !zeros(fraction)) || (units == "1" && zeros(fraction)));
+  if (!valid) {
+    throw Failure(TT_STATUS_INVALID_PARAMETERS,
+                  label + " needs a decimal number above 0 and up to 1, such as 0.01; the request has \"" +
+                      std::string(text) + "\"");
+  }
+}
+
+// The option string of IQ-TREE: the sequence type DNA and the options of the
+// request from kAllowedOptions with their values, joined with spaces.
 std::string options_of(const tt_build_request& request) {
   if (request.num_options != 0 && request.options == nullptr) {
     throw Failure(TT_STATUS_INVALID_PARAMETERS, "The request has options but no option list");
   }
   std::string options = "-st DNA";
+  std::vector<std::string_view> seen;
   for (size_t i = 0; i < request.num_options; ++i) {
-    const tt_str& token_str = request.options[i];
-    if (token_str.ptr == nullptr && token_str.len != 0) {
-      throw Failure(TT_STATUS_INVALID_PARAMETERS, "Option " + std::to_string(i + 1) + " has a null pointer with a length");
+    const std::string_view token = parameter_text(request.options[i], "Option " + std::to_string(i + 1));
+    const auto* allowed = std::find_if(std::begin(kAllowedOptions), std::end(kAllowedOptions),
+                                       [&](const AllowedOption& option) { return option.name == token; });
+    if (allowed == std::end(kAllowedOptions)) {
+      throw Failure(TT_STATUS_INVALID_PARAMETERS, "IQ-TREE takes only the options -ninit <count>, -n <count>, --epsilon "
+                                                  "<number>, and --polytomy; the request has \"" +
+                                                      std::string(token) + "\"");
     }
-    const std::string_view token = view_of(token_str);
-    const std::string label = "Option " + std::to_string(i + 1);
-    if (token.empty()) {
-      throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " is empty");
+    if (std::find(seen.begin(), seen.end(), allowed->name) != seen.end()) {
+      throw Failure(TT_STATUS_INVALID_PARAMETERS, "The option " + std::string(token) + " occurs twice");
     }
-    for (const char c : token) {
-      const auto byte = static_cast<unsigned char>(c);
-      if (byte <= 0x20 || byte == 0x7F) {
-        throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " has a space or a control character");
-      }
-    }
-    for (const std::string_view reserved : kRequestOptions) {
-      if (token == reserved) {
-        throw Failure(TT_STATUS_INVALID_PARAMETERS,
-                      "The option " + std::string(token) +
-                          " sets what the request sets: the alignment, the model, the seed, the threads, or the "
-                          "sequence type");
-      }
-    }
+    seen.push_back(allowed->name);
     options += ' ';
     options += token;
+    if (allowed->value == OptionValue::kNone) {
+      continue;
+    }
+    if (++i == request.num_options) {
+      throw Failure(TT_STATUS_INVALID_PARAMETERS, "The option " + std::string(token) + " needs a value");
+    }
+    const std::string label = "The value of " + std::string(token);
+    const std::string_view value = parameter_text(request.options[i], label);
+    if (allowed->value == OptionValue::kCount) {
+      if (count_of(value, kMaxCount) == 0) {
+        throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " needs a count from 1 to " + std::to_string(kMaxCount) +
+                                                        "; the request has \"" + std::string(value) + "\"");
+      }
+    } else {
+      check_epsilon(value, label);
+    }
+    options += ' ';
+    options += value;
   }
   return options;
 }

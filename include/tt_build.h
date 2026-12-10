@@ -119,13 +119,18 @@ typedef struct tt_build_request {
   const tt_str *sequences;
   /* The model:
    *   CMAPLE    a DNA model name: JC, GTR, or UNREST
-   *   IQ-TREE   the model string of the model argument of its library entry
+   *   IQ-TREE   a DNA model name (JC, F81, K2P, HKY, TNe, TN, K3P, K3Pu,
+   *             TPM2, TPM2u, TPM3, TPM3u, TIMe, TIM, TIM2e, TIM2, TIM3e, TIM3,
+   *             TVMe, TVM, SYM, GTR), then in this order the optional +F, +I,
+   *             and +G<n> or +R<n> with n >= 2, such as GTR+F+I+G4
    *   FastTree  empty */
   tt_str model;
   /* The options:
    *   CMAPLE    none
-   *   IQ-TREE   the option tokens of its library entry, each one token without
-   *             spaces, in the order of the list
+   *   IQ-TREE   the tokens -ninit <count>, -n <count>, --epsilon <decimal
+   *             number above 0 and up to 1>, and --polytomy, each option at
+   *             most once; any other token returns
+   *             TT_STATUS_INVALID_PARAMETERS
    *   FastTree  the argument list of its callable entry, in the order of the
    *             list */
   size_t num_options;
