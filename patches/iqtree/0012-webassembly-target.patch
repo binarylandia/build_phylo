@@ -87,7 +87,7 @@ index dfbb673..a845ee9 100644
  #endif
  #endif
 diff --git a/vectorclass/instrset_detect.cpp b/vectorclass/instrset_detect.cpp
-index ba714ed..5d18a84 100755
+index dae40bc..8739113 100755
 --- a/vectorclass/instrset_detect.cpp
 +++ b/vectorclass/instrset_detect.cpp
 @@ -20,7 +20,7 @@ namespace VCL_NAMESPACE {

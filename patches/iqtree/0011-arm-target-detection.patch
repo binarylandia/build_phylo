@@ -95,7 +95,7 @@ index 63677fe..8efd448 100644
    *ecx = count;
    asm volatile("cpuid"
 diff --git a/pll/pll.h b/pll/pll.h
-index bb02459..d128893 100644
+index 36ebff9..9278b7e 100644
 --- a/pll/pll.h
 +++ b/pll/pll.h
 @@ -67,7 +67,7 @@ extern "C" {

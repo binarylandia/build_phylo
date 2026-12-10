@@ -1,15 +1,14 @@
 The kernel files share no inline function with the baseline code.
 
 The run-time dispatch compiles each kernel file with the CPU flags of its
-kernel (-mavx, -mfma, -mavx512f -mfma) and everything else with the CPU
-baseline. A function that the kernel files and the baseline files both compile
-from a header (an inline function or a template instance) becomes one COMDAT
-function, and the linker keeps one copy, possibly the VEX-encoded copy of a
-kernel file, which the baseline code then calls on CPUs without AVX. Two such
-functions reach the kernels: std::nth_element on doubles in the robust
-likelihood of phylokernelnew.h, which now calls nthElementOutsideKernel() of
-phylotree.cpp, and the inline _my_assert() of ASSERT, which tools.cpp now
-defines.
+kernel (-mavx, -mfma) and everything else with the CPU baseline. A function
+that the kernel files and the baseline files both compile from a header (an
+inline function or a template instance) becomes one COMDAT function, and the
+linker keeps one copy, possibly the VEX-encoded copy of a kernel file, which
+the baseline code then calls on CPUs without AVX. Two such functions reach the
+kernels: std::nth_element on doubles in the robust likelihood of
+phylokernelnew.h, which now calls nthElementOutsideKernel() of phylotree.cpp,
+and the inline _my_assert() of ASSERT, which tools.cpp now defines.
 
 Upstream: not submitted.
 On a version bump: the AVX check of scripts/checks.sh names every function with
@@ -53,7 +52,7 @@ index 106efa1..47340b9 100644
      reportProgress();
      ASSERT(model);
 diff --git a/tree/phylotree.h b/tree/phylotree.h
-index 53775f7..aa3b23d 100644
+index 53775f7..3f90258 100644
 --- a/tree/phylotree.h
 +++ b/tree/phylotree.h
 @@ -129,6 +129,15 @@ inline T *iqtree_aligned_alloc(size_t size) {
@@ -62,10 +61,10 @@ index 53775f7..aa3b23d 100644
  
 +/**
 +        std::nth_element of doubles, compiled outside the kernel files. A kernel
-+        file compiles with the CPU flags of its kernel (-mavx, -mfma,
-+        -mavx512f), and the linker keeps one copy of each std template that
-+        several files instantiate, possibly the copy of a kernel file, which
-+        then runs on CPUs without these instructions.
++        file compiles with the CPU flags of its kernel (-mavx, -mfma), and the
++        linker keeps one copy of each std template that several files
++        instantiate, possibly the copy of a kernel file, which then runs on
++        CPUs without these instructions.
 + */
 +void nthElementOutsideKernel(double *first, double *nth, double *last);
 +
