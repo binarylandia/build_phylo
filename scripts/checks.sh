@@ -45,6 +45,12 @@ function check_compile_commands() {
     return 1
   fi
   local cxx='select(.file | test("\\.(cpp|cc|cxx)$"))'
+  local openmp
+  openmp="$(jq -r "[.[] | ${cxx} | .command | test(\"(^| )-fopenmp( |$)\")] | unique | map(tostring) | join(\" \")" "${commands}")" || return
+  if [[ "${openmp}" != "true" && "${openmp}" != "false" ]]; then
+    printf 'ERROR: some C++ files of %s compile with -fopenmp and others without\n' "${1}" >&2
+    return 1
+  fi
   if is_wasm; then
     bad="$(jq -r ".[] | ${cxx} | select((.command | test(\"(^| )-fwasm-exceptions( |$)\") | not) or (.command | test(\"WASM_LEGACY_EXCEPTIONS=0\"))) | .file" "${commands}")" || return
     if [[ -n "${bad}" ]]; then

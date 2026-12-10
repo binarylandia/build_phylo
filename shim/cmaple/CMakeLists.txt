@@ -21,6 +21,12 @@ target_link_libraries(tt_cmaple_shim PRIVATE maple)
 # The definitions and include folders that CMAPLE sets for its own directory
 # only: the CMAPLE headers depend on them.
 target_compile_definitions(tt_cmaple_shim PRIVATE CMAPLE "TT_LIBRARY_COMMIT=\"${TT_LIBRARY_COMMIT}\"")
+# CMAPLE adds -fopenmp to the flags of its own directory only; the shim checks
+# _OPENMP for the thread counts that it accepts, so it compiles with the same
+# OpenMP setting.
+if(NOT CMAPLE_FLAGS MATCHES "single")
+  target_compile_options(tt_cmaple_shim PRIVATE -fopenmp)
+endif()
 target_include_directories(tt_cmaple_shim PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
   "${CMAKE_CURRENT_SOURCE_DIR}/../common"
