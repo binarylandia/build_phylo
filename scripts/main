@@ -129,7 +129,7 @@ declare -A LIBRARY_KERNEL_FILES=(
 )
 declare -A LIBRARY_KERNEL_LIBS=(
   [cmaple]=""
-  [iqtree]="iqtree/libkernelavx.a iqtree/libkernelfma.a iqtree/pll/libpllavx.a"
+  [iqtree]="iqtree/libkernelavx.a iqtree/libkernelfma.a iqtree/libkernelavx512.a iqtree/pll/libpllavx.a"
 )
 
 # The consumer check macros of each library beyond the defaults of
@@ -436,14 +436,17 @@ function build_iqtree() {
   local commit
   commit="$(pin iqtree upstream.commit)"
   # IQTREE_FLAGS=single builds without OpenMP; IQ-TREE adds -fopenmp to its C++
-  # flags otherwise. IQTREE_CPU_FLAGS=OFF (patch 0001) leaves the CPU flags
+  # flags otherwise. KNL adds the AVX-512 kernel (libkernelavx512) on x86_64,
+  # which the library selects by the CPU at run time as its AVX and AVX+FMA
+  # kernels (patch 0011). IQTREE_CPU_FLAGS=OFF (patch 0001) leaves the CPU flags
   # outside the kernels to CMAKE_C_FLAGS and CMAKE_CXX_FLAGS.
-  local iqtree_flags="single"
-  local openmp_line="OpenMP        : NONE"
-  if variant_openmp "${variant}"; then
-    iqtree_flags=""
-    openmp_line="OpenMP        : Yes"
+  local iqtree_flags=()
+  local openmp_line="OpenMP        : Yes"
+  if ! variant_openmp "${variant}"; then
+    iqtree_flags+=(single)
+    openmp_line="OpenMP        : NONE"
   fi
+  [[ "${CROSS_TARGET}" == x86_64-* ]] && iqtree_flags+=(KNL)
   ${NICE} cmake -S "${ROOT_DIR}/shim/iqtree" -B "${cmake_dir}" \
     "${target_args[@]}" \
     -DCMAKE_BUILD_TYPE=Release \
@@ -453,7 +456,7 @@ function build_iqtree() {
     -DCMAKE_CXX_FLAGS="${cxxflags}" \
     -DIQTREE_SOURCE_DIR="${src_dir}" \
     -DTT_LIBRARY_COMMIT="${commit:0:7}" \
-    -DIQTREE_FLAGS="${iqtree_flags}" \
+    -DIQTREE_FLAGS="${iqtree_flags[*]}" \
     -DIQTREE_CPU_FLAGS=OFF \
     -DIQTREE_MERGE_LIB=OFF \
     -DBUILD_LIB=ON \
@@ -820,7 +823,7 @@ function library_metadata() {
   done
   local cpu_dispatch=""
   if [[ -n "${LIBRARY_KERNEL_FILES[${library}]}" ]] && ! is_wasm && [[ "${CROSS_TARGET}" == x86_64-* ]]; then
-    cpu_dispatch="AVX and AVX+FMA kernels in their own files, which the library selects by the CPU at run time"
+    cpu_dispatch="AVX, AVX+FMA, and AVX-512 kernels in their own files, which the library selects by the CPU at run time"
   fi
   if variant_openmp "${variant}"; then
     threads="1 to the CPU cores that the OpenMP runtime detects"

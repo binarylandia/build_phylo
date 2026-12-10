@@ -1,0 +1,77 @@
+The AVX-512 kernel compiles, and the library names no Xeon Phi.
+
+IQTREE_FLAGS=KNL compiles tree/phylokernelavx512.cpp, which IQ-TREE selects at
+run time on CPUs with AVX-512 (patch 0011 checks that the operating system
+saves its state). Its kernels of non-reversible models still name the template
+arguments of an older kernel (VectorClass, nstates, FMA), which no longer
+compile against the templates of phylokernelnonrev.h (VectorClass,
+SAFE_NUMERIC, nstates, FMA). They now select the safe and the normal kernels
+with FMA, as tree/phylotreeavx.cpp does with AVX. A KNL build also adds
+"Xeon Phi KNL" to the version line, which the library leaves out: the AVX-512
+kernel runs on every CPU with AVX-512F.
+
+Upstream: not submitted.
+On a version bump: build with IQTREE_FLAGS=KNL and compare the kernel
+selection of tree/phylokernelavx512.cpp with tree/phylotreeavx.cpp.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index 41659c6..dda1b9e 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -122,7 +122,7 @@ void printCopyright(ostream &out) {
+     #ifndef _OPENMP
+     out << " single-core";
+     #endif
+-    #ifdef __AVX512KNL
++    #if defined(__AVX512KNL) && !defined(BUILD_LIB)
+     out << " Xeon Phi KNL";
+     #endif
+      out << " version ";
+diff --git a/tree/phylokernelavx512.cpp b/tree/phylokernelavx512.cpp
+index 8bddf87..7d6b1a1 100644
+--- a/tree/phylokernelavx512.cpp
++++ b/tree/phylokernelavx512.cpp
+@@ -90,17 +90,32 @@ void PhyloTree::setLikelihoodKernelAVX512() {
+ 
+     if ((model_factory && !model_factory->model->isReversible()) || params->kernel_nonrev) {
+         // if nonreversible model
+-        switch (aln->num_states) {
+-        case 4:
+-            computeLikelihoodBranchPointer  = &PhyloTree::computeNonrevLikelihoodBranchSIMD <Vec8d, 4, true>;
+-            computeLikelihoodDervPointer    = &PhyloTree::computeNonrevLikelihoodDervSIMD   <Vec8d, 4, true>;
+-            computePartialLikelihoodPointer = &PhyloTree::computeNonrevPartialLikelihoodSIMD<Vec8d, 4, true>;
+-            break;
+-        default:
+-            computeLikelihoodBranchPointer  = &PhyloTree::computeNonrevLikelihoodBranchGenericSIMD <Vec8d>;
+-            computeLikelihoodDervPointer    = &PhyloTree::computeNonrevLikelihoodDervGenericSIMD   <Vec8d>;
+-            computePartialLikelihoodPointer = &PhyloTree::computeNonrevPartialLikelihoodGenericSIMD<Vec8d>;
+-            break;
++        if (safe_numeric) {
++            switch (aln->num_states) {
++            case 4:
++                computeLikelihoodBranchPointer  = &PhyloTree::computeNonrevLikelihoodBranchSIMD <Vec8d, SAFE_LH, 4, true>;
++                computeLikelihoodDervPointer    = &PhyloTree::computeNonrevLikelihoodDervSIMD   <Vec8d, SAFE_LH, 4, true>;
++                computePartialLikelihoodPointer = &PhyloTree::computeNonrevPartialLikelihoodSIMD<Vec8d, SAFE_LH, 4, true>;
++                break;
++            default:
++                computeLikelihoodBranchPointer  = &PhyloTree::computeNonrevLikelihoodBranchGenericSIMD <Vec8d, SAFE_LH, true>;
++                computeLikelihoodDervPointer    = &PhyloTree::computeNonrevLikelihoodDervGenericSIMD   <Vec8d, SAFE_LH, true>;
++                computePartialLikelihoodPointer = &PhyloTree::computeNonrevPartialLikelihoodGenericSIMD<Vec8d, SAFE_LH, true>;
++                break;
++            }
++        } else {
++            switch (aln->num_states) {
++            case 4:
++                computeLikelihoodBranchPointer  = &PhyloTree::computeNonrevLikelihoodBranchSIMD <Vec8d, NORM_LH, 4, true>;
++                computeLikelihoodDervPointer    = &PhyloTree::computeNonrevLikelihoodDervSIMD   <Vec8d, NORM_LH, 4, true>;
++                computePartialLikelihoodPointer = &PhyloTree::computeNonrevPartialLikelihoodSIMD<Vec8d, NORM_LH, 4, true>;
++                break;
++            default:
++                computeLikelihoodBranchPointer  = &PhyloTree::computeNonrevLikelihoodBranchGenericSIMD <Vec8d, NORM_LH, true>;
++                computeLikelihoodDervPointer    = &PhyloTree::computeNonrevLikelihoodDervGenericSIMD   <Vec8d, NORM_LH, true>;
++                computePartialLikelihoodPointer = &PhyloTree::computeNonrevPartialLikelihoodGenericSIMD<Vec8d, NORM_LH, true>;
++                break;
++            }
+         }
+         computeLikelihoodFromBufferPointer = NULL;
+         return;        
