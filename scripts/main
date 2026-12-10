@@ -38,7 +38,7 @@
 #
 #   variant  flavor   suffix  targets      library threads
 #   plain                     all          1
-#   omp      -omp     _omp    Linux, macOS OpenMP, with libomp of LLVM
+#   omp      -omp     _omp    native       OpenMP, with libomp of LLVM
 #   mt       -mt              WebAssembly  1, in a module with threads
 #   mt-omp   -mt-omp  _omp    WebAssembly  OpenMP, with libopenmp of Emscripten
 #

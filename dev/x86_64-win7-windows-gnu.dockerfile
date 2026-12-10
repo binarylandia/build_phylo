@@ -86,9 +86,21 @@ RUN set -euxo pipefail >/dev/null \
 && rm /tmp/download \
 && "${GCC_DIR}/bin/${TRIPLET}-gcc" -v
 
-# The Windows archives are single-threaded: no OpenMP runtime ships with them.
-ENV OPENMP_RUNTIME=""
-ENV OPENMP_UNAVAILABLE="The Windows archives are single-threaded until they link the static libomp of staticbourg, which the build images do not hold yet"
+# The static OpenMP runtime of LLVM 23.1.4 (libomp) that binarylandia/staticbourg
+# builds with clang with the MinGW GCC 16.2.0 sysroot of this image, for Windows 7 (_WIN32_WINNT=0x0601), and its CPU baseline; staticbourg names this target x86_64-pc-windows-gnu. The OpenMP archives require it through its pkg-config module
+# openmp, and their consumer check links it. Each build_phylo release carries an
+# unchanged copy of it for the programs that link the OpenMP archives.
+ENV OPENMP_RUNTIME="libomp"
+ENV OPENMP_VERSION="23.1.4"
+ENV OPENMP_URL="https://github.com/binarylandia/staticbourg/releases/download/2026-12-10_10-13-21/openmp-23.1.4-static-x86_64-pc-windows-gnu-2026-12-10_10-13-21.tar.xz"
+ENV OPENMP_SHA256="71c8c0b0cad27786da529a5f7dcbe1a021e2a48370a4f5fcaaf56f26cfc54095"
+ENV OPENMP_DIR="/opt/openmp"
+RUN set -euxo pipefail >/dev/null \
+&& mkdir -p "${OPENMP_DIR}" \
+&& fetch "${OPENMP_URL}" "${OPENMP_SHA256}" /tmp/download \
+&& tar -C "${OPENMP_DIR}" -xJf /tmp/download \
+&& rm /tmp/download \
+&& PKG_CONFIG_LIBDIR="${OPENMP_DIR}/lib/pkgconfig" pkg-config --exact-version="${OPENMP_VERSION}" openmp
 
 # The CPU baseline of the programs that link the archives: x86-64-v2 (SSE4.2,
 # POPCNT, CMPXCHG16B; Intel Nehalem, AMD Bulldozer, or newer).

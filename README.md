@@ -54,7 +54,7 @@ The variants, with the flavor of their archive names and the suffix of their lib
 | Variant  | Flavor    | Suffix | Targets      | Runtime archive | Library threads                          |
 | -------- | --------- | ------ | ------------ | --------------- | ---------------------------------------- |
 | `plain`  |           |        | all          | plain           | 1                                        |
-| `omp`    | `-omp`    | `_omp` | Linux, macOS | plain           | OpenMP, with LLVM libomp                 |
+| `omp`    | `-omp`    | `_omp` | native       | plain           | OpenMP, with LLVM libomp                 |
 | `mt`     | `-mt`     |        | WebAssembly  | `-mt`           | 1, in a module with threads              |
 | `mt-omp` | `-mt-omp` | `_omp` | WebAssembly  | `-mt`           | OpenMP, with the libopenmp of Emscripten |
 
@@ -76,8 +76,7 @@ The pkg-config file of a library requires the runtime of the same release, so `p
 
 The OpenMP archives contain no OpenMP runtime; the program links one runtime for all of them:
 
-- Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-12-10_10-13-21`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it. The release carries the same archive, byte for byte, as `openmp-static-23.1.4-<target>-<release version>.tar.xz`, so a program needs no staticbourg download. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked libomp archive
-- Windows (`x86_64-win7-windows-gnu`, `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`): no OpenMP archive, and no OpenMP runtime ships; the archives are single-threaded until the build images link the static libomp of staticbourg (the build record field `openmp_unavailable`)
+- Linux, macOS, and Windows: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-12-10_10-13-21`, archives `openmp-23.1.4-static-<target>-*`; for `x86_64-win7-windows-gnu` the archive of `x86_64-pc-windows-gnu`, built for Windows 7 with the MinGW GCC 16.2.0 sysroot), built with the same clang and sysroot as the archives. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it. The release carries the same archive, byte for byte, as `openmp-static-23.1.4-<target>-<release version>.tar.xz`, so a program needs no staticbourg download. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked libomp archive
 - WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. The pkg-config files `tt_<lib>_omp.pc` name `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop. This runtime passes at most 32 arguments to a parallel region and exits on more; IQ-TREE's patch 0020 keeps its regions below that
 
 ### Exported symbols
