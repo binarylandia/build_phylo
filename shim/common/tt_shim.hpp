@@ -19,6 +19,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <ios>
 #include <iostream>
 #include <mutex>
 #include <new>
@@ -291,9 +292,9 @@ class LogLineBuffer : public std::streambuf {
 
 // While it exists, std::cout and std::clog write to the log callback at the
 // info level and std::cerr at the warning level. The destructor restores the
-// original stream buffers on every exit path, also after an exception, and so
-// also repairs a library that redirects std::cout and does not restore it when
-// it throws.
+// original stream buffers and format settings (flags, precision, width, fill)
+// on every exit path, also after an exception, and so also repairs a library
+// that redirects std::cout or changes its format and does not restore them.
 class StreamCapture {
  public:
   explicit StreamCapture(const Call& call)
@@ -302,12 +303,19 @@ class StreamCapture {
         log_(call, TT_LOG_INFO, mutex_),
         saved_out_(std::cout.rdbuf(&out_)),
         saved_err_(std::cerr.rdbuf(&err_)),
-        saved_log_(std::clog.rdbuf(&log_)) {}
+        saved_log_(std::clog.rdbuf(&log_)) {
+    out_format_.copyfmt(std::cout);
+    err_format_.copyfmt(std::cerr);
+    log_format_.copyfmt(std::clog);
+  }
 
   ~StreamCapture() {
     std::cout.rdbuf(saved_out_);
     std::cerr.rdbuf(saved_err_);
     std::clog.rdbuf(saved_log_);
+    std::cout.copyfmt(out_format_);
+    std::cerr.copyfmt(err_format_);
+    std::clog.copyfmt(log_format_);
     std::cout.clear();
     std::cerr.clear();
     std::clog.clear();
@@ -327,6 +335,10 @@ class StreamCapture {
   std::streambuf* saved_out_;
   std::streambuf* saved_err_;
   std::streambuf* saved_log_;
+  // The format settings of the streams, in streams without a buffer
+  std::ios out_format_{nullptr};
+  std::ios err_format_{nullptr};
+  std::ios log_format_{nullptr};
 };
 
 // Set the message of a result, or leave it empty when the copy fails.
