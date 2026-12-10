@@ -588,6 +588,8 @@ function link_library_archive() {
         print $1, prefix private name
       }' <<<"${symbols}" >"${map}"
     "${OBJCOPY:?}" --redefine-syms="${map}" "${merged}" "${archive}" || return
+    # The checks list the static libraries of the work folder.
+    rm -f "${merged}"
     ;;
   esac
   "${RANLIB}" "${archive}"
