@@ -80,10 +80,9 @@ RUN set -euxo pipefail >/dev/null \
 && ls "${LLVM_DIR}/lib/clang/23/lib/windows/libclang_rt.builtins-aarch64.a" \
 && "${LLVM_DIR}/bin/${TRIPLET}-clang" --version
 
-# No static OpenMP runtime exists for aarch64 Windows, so the libraries of this
-# target are single-threaded only (scripts/main records the reason).
+# The Windows archives are single-threaded: no OpenMP runtime ships with them.
 ENV OPENMP_RUNTIME=""
-ENV OPENMP_UNAVAILABLE="binarylandia has no aarch64 MinGW GCC toolchain, whose static libgomp the OpenMP archives of Windows link, and LLVM builds no static OpenMP runtime (libomp) for Windows"
+ENV OPENMP_UNAVAILABLE="The Windows archives are single-threaded until they link the static libomp of staticbourg, which the build images do not hold yet"
 
 # The CPU baseline of the programs that link the archives: Armv8.0 with the LSE
 # atomics of Armv8.1, which Windows 11 on Arm requires.

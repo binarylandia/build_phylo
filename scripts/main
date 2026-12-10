@@ -38,8 +38,7 @@
 #
 #   variant  flavor   suffix  targets      library threads
 #   plain                     all          1
-#   omp      -omp     _omp    native       OpenMP, with libomp of LLVM, or
-#                                          libgomp of GCC on Windows
+#   omp      -omp     _omp    Linux, macOS OpenMP, with libomp of LLVM
 #   mt       -mt              WebAssembly  1, in a module with threads
 #   mt-omp   -mt-omp  _omp    WebAssembly  OpenMP, with libopenmp of Emscripten
 #
@@ -49,9 +48,6 @@
 #   libomp   the pkg-config file of the OpenMP archive requires the module
 #            openmp, the static libomp of staticbourg that the image holds in
 #            OPENMP_DIR and the consumer check links; the release carries a copy
-#   libgomp  GCC (OPENMP_CC, OPENMP_CXX) compiles the OpenMP archive, and the
-#            runtime archive ships the static libgomp of the GCC toolchain,
-#            because LLVM builds no static libomp for Windows
 # On WebAssembly, the pkg-config file names -fopenmp, with which emcc links its
 # libopenmp.
 #
@@ -667,10 +663,8 @@ function install_runtime() {
     [[ -n "${name}" ]] || continue
     install -D -m 0644 "${file}" "${runtime_dir}/lib/${name}"
     # The license files of the library: share/<license>/<library name>/, or
-    # share/<license>/ for every library of the toolchain; the GCC license for
-    # the static OpenMP runtime of GCC.
+    # share/<license>/ for every library of the toolchain.
     license_dir="${ROOT_DIR}/share/${CXX_RUNTIME_LICENSE:?}"
-    [[ " ${OPENMP_RUNTIME_LIBS:-} " == *" ${name} "* ]] && license_dir="${ROOT_DIR}/share/gcc"
     [[ -d "${license_dir}/$(runtime_library_name "${name}")" ]] && license_dir+="/$(runtime_library_name "${name}")"
     for license in "${license_dir}/"*; do
       [[ -f "${license}" ]] || continue
@@ -680,9 +674,8 @@ function install_runtime() {
 }
 
 # Print "<file name> <path>" for each static runtime library of the toolchain
-# that the runtime archive ships: the C++ runtime (CXX_RUNTIME_LIBS) and, on
-# the libgomp targets, the static OpenMP runtime of GCC (OPENMP_RUNTIME_LIBS),
-# which the OpenMP archives link. WebAssembly has none.
+# that the runtime archive ships: the C++ runtime (CXX_RUNTIME_LIBS).
+# WebAssembly has none.
 function toolchain_runtime_files() {
   is_wasm && return
   local cxx=()
@@ -693,16 +686,6 @@ function toolchain_runtime_files() {
     file="$("${cxx[@]}" -print-file-name="${name}")"
     [[ "${file}" == /* && -f "${file}" ]] || {
       printf 'ERROR: %s finds no %s\n' "${CXX}" "${name}" >&2
-      return 1
-    }
-    printf '%s %s\n' "${name}" "${file}"
-  done
-  [[ "${OPENMP_RUNTIME:-}" == libgomp ]] || return 0
-  read -ra cxx <<<"${OPENMP_CXX:?}"
-  for name in ${OPENMP_RUNTIME_LIBS:?}; do
-    file="$("${cxx[@]}" -print-file-name="${name}")"
-    [[ "${file}" == /* && -f "${file}" ]] || {
-      printf 'ERROR: %s finds no %s\n' "${OPENMP_CXX}" "${name}" >&2
       return 1
     }
     printf '%s %s\n' "${name}" "${file}"
@@ -745,9 +728,8 @@ function runtime_metadata() {
     '[{file: "lib/libz.a", library: "zlib", version: $zlib, source: $zlib_source, source_sha256: $zlib_source_sha256, sha256: $zlib_sha256, cflags: $cflags}]')"
   local name
   local version
-  for name in $(is_wasm || printf '%s %s' "${CXX_RUNTIME_LIBS}" "${OPENMP_RUNTIME_LIBS:-}"); do
+  for name in $(is_wasm || printf '%s' "${CXX_RUNTIME_LIBS}"); do
     version="${CXX_RUNTIME_VERSION:-}"
-    [[ " ${OPENMP_RUNTIME_LIBS:-} " == *" ${name} "* ]] && version="${OPENMP_RUNTIME_VERSION:?}"
     libraries="$(jq \
       --arg file "lib/${name}" \
       --arg library "lib$(runtime_library_name "${name}")" \
@@ -790,19 +772,13 @@ function common_metadata() {
 }
 
 # Print the build record fields of the OpenMP runtime that an OpenMP archive
-# links: libomp of staticbourg, whose copy the release carries, or libgomp of
-# the runtime archive on native targets, libopenmp of Emscripten on
-# WebAssembly.
+# links: libomp of staticbourg, whose copy the release carries, on native
+# targets, libopenmp of Emscripten on WebAssembly.
 function openmp_runtime_metadata() {
   local release="${1}"
   if is_wasm; then
     jq -n --arg emscripten "${EM_VERSION}" \
       '{library: "libopenmp", version: ("Emscripten " + $emscripten), link: "-fopenmp"}'
-    return
-  fi
-  if [[ "${OPENMP_RUNTIME}" == libgomp ]]; then
-    jq -n --arg version "${OPENMP_RUNTIME_VERSION:?}" --arg link "${OPENMP_LIBS:?}" \
-      '{library: "libgomp", version: $version, file: "lib/libgomp.a of the runtime archive", link: $link}'
     return
   fi
   jq -n \
@@ -1081,14 +1057,6 @@ function build_library_variant() {
   local module_name="tt_${library}${suffix}"
   local library_dir="${build_dir}/install/${library}"
   mkdir -p "${build_dir}" "${OUT_DIR}"
-  # The compilers of the variant: GCC for the OpenMP variant of a libgomp target.
-  local CC="${CC}"
-  local CXX="${CXX}"
-  if ! is_wasm && variant_openmp "${variant}" && [[ "${OPENMP_RUNTIME}" == libgomp ]]; then
-    CC="${OPENMP_CC:?}"
-    CXX="${OPENMP_CXX:?}"
-  fi
-
   "build_${library}" "${variant}" "${build_dir}" "${runtime_dir}" "${library_dir}"
   install_library_docs "${library}" "${build_dir}" "${library_dir}"
 
@@ -1118,10 +1086,6 @@ function build_library_variant() {
     if is_wasm; then
       pc_libs+=" -fopenmp"
       expected+=(-fopenmp)
-    elif [[ "${OPENMP_RUNTIME}" == libgomp ]]; then
-      pc_libs_private="${OPENMP_LIBS:?}"
-      # shellcheck disable=SC2206 # the libraries are words
-      expected+=(${OPENMP_LIBS})
     else
       requires+=", openmp >= ${OPENMP_VERSION:?}"
       pc_path+=":${OPENMP_DIR:?}/lib/pkgconfig"
@@ -1152,7 +1116,6 @@ function build_library_variant() {
   local parallel_call=""
   if variant_openmp "${variant}"; then
     parallel_call="__kmpc_fork_call"
-    [[ "${OPENMP_RUNTIME:-}" == libgomp ]] && parallel_call="GOMP_parallel"
   fi
   check_openmp_calls "${lib}" "${parallel_call}"
   if [[ "${CROSS_TARGET}" == x86_64-* ]]; then

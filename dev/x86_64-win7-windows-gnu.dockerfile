@@ -86,19 +86,9 @@ RUN set -euxo pipefail >/dev/null \
 && rm /tmp/download \
 && "${GCC_DIR}/bin/${TRIPLET}-gcc" -v
 
-# The OpenMP variant compiles with the GCC of the toolchain and links its static
-# OpenMP runtime libgomp, which the runtime archive ships, and winpthreads, the
-# thread library of libgomp in the mingw-w64 sysroot, because LLVM builds no
-# static OpenMP runtime (libomp) for Windows.
-ENV OPENMP_RUNTIME="libgomp"
-ENV OPENMP_CC="${GCC_DIR}/bin/${TRIPLET}-gcc"
-ENV OPENMP_CXX="${GCC_DIR}/bin/${TRIPLET}-g++"
-ENV OPENMP_RUNTIME_LIBS="libgomp.a"
-ENV OPENMP_RUNTIME_VERSION="GCC ${GCC_VERSION}"
-ENV OPENMP_LIBS="-lgomp -lpthread"
-# IQ-TREE has no OpenMP archive here: GCC drops its AVX kernels, and its
-# Windows OpenMP archives wait for a static LLVM libomp.
-ENV IQTREE_OPENMP_UNAVAILABLE="GCC, which compiles the libgomp archives of this target, builds IQ-TREE without its AVX kernels; the Windows OpenMP archives of IQ-TREE wait for a static LLVM libomp for Windows"
+# The Windows archives are single-threaded: no OpenMP runtime ships with them.
+ENV OPENMP_RUNTIME=""
+ENV OPENMP_UNAVAILABLE="The Windows archives are single-threaded until they link the static libomp of staticbourg, which the build images do not hold yet"
 
 # The CPU baseline of the programs that link the archives: x86-64-v2 (SSE4.2,
 # POPCNT, CMPXCHG16B; Intel Nehalem, AMD Bulldozer, or newer).

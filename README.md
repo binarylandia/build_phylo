@@ -48,7 +48,7 @@ The variants, with the flavor of their archive names and the suffix of their lib
 | Variant  | Flavor    | Suffix | Targets     | Runtime archive | Library threads                          |
 | -------- | --------- | ------ | ----------- | --------------- | ---------------------------------------- |
 | `plain`  |           |        | all         | plain           | 1                                        |
-| `omp`    | `-omp`    | `_omp` | native      | plain           | OpenMP, with LLVM libomp or GCC libgomp  |
+| `omp`    | `-omp`    | `_omp` | Linux, macOS | plain          | OpenMP, with LLVM libomp                 |
 | `mt`     | `-mt`     |        | WebAssembly | `-mt`           | 1, in a module with threads              |
 | `mt-omp` | `-mt-omp` | `_omp` | WebAssembly | `-mt`           | OpenMP, with the libopenmp of Emscripten |
 
@@ -61,7 +61,7 @@ The runtimes ship once per module beside the library archives and never inside t
 | Linux (gnu and musl)        | `libstdc++.a` of GCC 16.2.0 (crosstool-NG toolchain) and zlib 1.3.2   |
 | macOS                       | zlib 1.3.2; the programs load the libc++ of macOS                     |
 | `*-pc-windows-gnullvm`      | `libc++.a` and `libunwind.a` of llvm-mingw 23.1.4, and zlib 1.3.2     |
-| `x86_64-win7-windows-gnu`   | `libstdc++.a` and `libgomp.a` of MinGW GCC 16.2.0, and zlib 1.3.2     |
+| `x86_64-win7-windows-gnu`   | `libstdc++.a` of MinGW GCC 16.2.0, and zlib 1.3.2                     |
 | `wasm32-unknown-emscripten` | zlib 1.3.2; Emscripten links its own libc++ and libc++abi             |
 
 The pkg-config file of a library requires the runtime of the same release, so `pkg-config --static --libs tt_cmaple` prints both, in link order.
@@ -71,8 +71,7 @@ The pkg-config file of a library requires the runtime of the same release, so `p
 The OpenMP archives contain no OpenMP runtime; the program links one runtime for all of them:
 
 - Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-12-10_10-13-21`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it. The release carries the same archive, byte for byte, as `openmp-static-23.1.4-<target>-<release version>.tar.xz`, so a program needs no staticbourg download. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked libomp archive
-- `x86_64-win7-windows-gnu`: the static libgomp of MinGW GCC 16.2.0, which the runtime archive ships, with the winpthreads library of the mingw-w64 sysroot. LLVM builds no static libomp for Windows, so GCC compiles CMAPLE and its shim for this OpenMP archive, and `tt_cmaple_omp.pc` names `-lgomp -lpthread`. A program never links libomp and libgomp together. IQ-TREE has no OpenMP archive here (`IQTREE_OPENMP_UNAVAILABLE` of the build image), because GCC compiles IQ-TREE without its AVX kernels
-- `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`: no OpenMP archive. No static libomp exists for Windows. The GCC-compiled OpenMP archive of `x86_64-win7-windows-gnu` (msvcrt.dll) links into an llvm-mingw program with only system DLLs, but its consumer check ends with "Windows error: Invalid parameter" (the build record field `openmp_unavailable`); binarylandia has no aarch64 MinGW GCC
+- Windows (`x86_64-win7-windows-gnu`, `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`): no OpenMP archive, and no OpenMP runtime ships; the archives are single-threaded until the build images link the static libomp of staticbourg (the build record field `openmp_unavailable`)
 - WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. `tt_cmaple_omp.pc` names `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop. IQ-TREE has no `mt-omp` archive (`IQTREE_OPENMP_UNAVAILABLE` of the build image): this runtime calls a parallel region with at most 32 arguments and exits on more, and IQ-TREE has a parallel region with 36
 
 ### Exported symbols
@@ -152,7 +151,7 @@ Every build checks each archive:
 - on x86_64, the library code uses no AVX registers outside its run-time dispatched kernels: every function with AVX instructions is defined in a kernel library and in no other library of the archive, whose copy the link could keep for the code without AVX
 - every member of the library archive is an object file of machine code
 - the library archive defines `tt_<lib>_build` and `tt_<lib>_free_result`, no other external symbol beyond the private prefix of Mach-O and COFF (see [Exported symbols](#exported-symbols)), and no zlib function, also as a local symbol
-- an OpenMP archive has parallel regions (calls of `__kmpc_fork_call` for libomp, `GOMP_parallel` for libgomp), and a single-threaded archive calls no OpenMP function
+- an OpenMP archive has parallel regions (calls of `__kmpc_fork_call` of libomp), and a single-threaded archive calls no OpenMP function
 - macOS: no object needs a newer macOS than the deployment target; Windows: no object carries an export directive
 - pkg-config, with the pkg-config files of the library and the runtime as its only search path, prints the release version and the folders and libraries of both archives
 - a C program (`scripts/consumer-check.c`) links the library archive, its runtime archive, and for an OpenMP archive the OpenMP runtime with the flags of their pkg-config files, and checks the interface in one process: a tree for a good alignment; `TT_STATUS_INVALID_INPUT` for a letter that the library rejects, which it raises as a C++ exception inside the archive, and for unequal lengths, bad names, and too few sequences; `TT_STATUS_INVALID_PARAMETERS` for a bad model and thread count (2 for a single-threaded archive, more than the CPU cores for an OpenMP archive); the first tree byte for byte again; `TT_STATUS_CANCELLED` for a cancel during the search and at the first question; the first tree again after the cancels; log lines, a progress that grows to 1, and questions to `is_cancelled`. Its stdout and stderr must stay empty

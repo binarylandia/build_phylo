@@ -82,14 +82,9 @@ RUN set -euxo pipefail >/dev/null \
 && ls "${LLVM_DIR}/lib/clang/23/lib/windows/libclang_rt.builtins-x86_64.a" \
 && "${LLVM_DIR}/bin/${TRIPLET}-clang" --version
 
-# No OpenMP runtime works for this target, so its libraries are
-# single-threaded only (scripts/main records the reason): LLVM builds no static
-# libomp for Windows, and the OpenMP archive that the MinGW GCC of crosstool-NG
-# compiles for msvcrt.dll (x86_64-win7-windows-gnu), linked by llvm-mingw with
-# its libstdc++, libgomp, and winpthreads and with LLVM libunwind, imports only
-# system DLLs, but its consumer check stops at the first call.
+# The Windows archives are single-threaded: no OpenMP runtime ships with them.
 ENV OPENMP_RUNTIME=""
-ENV OPENMP_UNAVAILABLE="LLVM builds no static libomp for Windows; the OpenMP archive of MinGW GCC 16.2.0 (msvcrt.dll), linked by llvm-mingw with its libstdc++, libgomp, and winpthreads and LLVM libunwind, links without duplicate symbols and imports only system DLLs, but its consumer check ends with 'Windows error: Invalid parameter' (exit status 3) in Wine"
+ENV OPENMP_UNAVAILABLE="The Windows archives are single-threaded until they link the static libomp of staticbourg, which the build images do not hold yet"
 
 # The CPU baseline of the programs that link the archives: x86-64-v2 (SSE4.2,
 # POPCNT, CMPXCHG16B; Intel Nehalem, AMD Bulldozer, or newer).

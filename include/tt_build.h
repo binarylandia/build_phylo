@@ -10,11 +10,13 @@
  *   single-threaded  libtt_<lib>.a, pkg-config module tt_<lib>: runs with 1
  *                    thread, on every target
  *   OpenMP           libtt_<lib>_omp.a, pkg-config module tt_<lib>_omp: runs
- *                    with the thread count of the request, on the targets with
- *                    threads (native targets and WebAssembly modules with
- *                    threads), and links an OpenMP runtime: LLVM libomp on
- *                    native targets (pkg-config module openmp), the libopenmp
- *                    of Emscripten on WebAssembly (-fopenmp at the link)
+ *                    with the thread count of the request, on Linux, macOS,
+ *                    and WebAssembly modules with threads (not on Windows, and
+ *                    not for every library: the build record field
+ *                    openmp_unavailable names the reason), and links an
+ *                    OpenMP runtime: LLVM libomp on Linux and macOS
+ *                    (pkg-config module openmp), the libopenmp of Emscripten
+ *                    on WebAssembly (-fopenmp at the link)
  * The archive names mark the OpenMP variant with "-omp"; "-mt" marks the
  * archives of WebAssembly modules with threads, of both variants.
  *
