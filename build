@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+#
+# Usage: CROSS_TARGET=<target> $0 [command]
+#
+# Build the image of a target (dev/<target>.dockerfile) and run a command in it,
+# by default scripts/main, which builds the archives of the target into
+# .out/<build time>/. The checkout is mounted at /workdir, the ccache folder of
+# the image at /compiler-cache, and the verified downloads at /sources, all
+# below the cache root of the checkout (dev/lib/cache.sh).
+#
+# Examples:
+#   CROSS_TARGET=x86_64-unknown-linux-gnu ./build
+#   CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS=mt ./scripts/main'
+#   CROSS_TARGET=x86_64-unknown-linux-gnu ./build bash
+#
+set -euo pipefail
+
+# shellcheck source=dev/lib/cache.sh
+source "${BASH_SOURCE%/*}/dev/lib/cache.sh"
+
+export BUILDKIT_PROGRESS=plain
+export PROGRESS_NO_TRUNC=1
+
+CROSS_TARGET="${CROSS_TARGET:?CROSS_TARGET names the target, for example CROSS_TARGET=x86_64-unknown-linux-gnu}"
+DOCKERFILE="./dev/${CROSS_TARGET}.dockerfile"
+[[ -f "${DOCKERFILE}" ]] || {
+  printf 'ERROR: no build image for %s: %s does not exist\n' "${CROSS_TARGET}" "${DOCKERFILE}" >&2
+  exit 1
+}
+BUILD_TIME="${BUILD_TIME:-"$(date -u '+%Y-%m-%d_%H-%M-%S')"}"
+
+# The commit that the build runs, recorded in the metadata of each archive.
+# scripts/release publishes only archives of a clean, pushed commit.
+BUILD_COMMIT="$(git rev-parse HEAD)"
+BUILD_DIRTY="false"
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  BUILD_DIRTY="true"
+fi
+# The time of the commit, used as the time of every archive entry.
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+DOCKERFILE_SHA256="$(sha256sum "${DOCKERFILE}" | cut -d' ' -f1)"
+DOCKER_REPO="phylo_builder"
+DOCKER_IMAGE_NAME_SAFE="${DOCKER_REPO//\//-}-${CROSS_TARGET}"
+DOCKER_CONTAINER_NAME="${DOCKER_IMAGE_NAME_SAFE}-$(date -u "+%Y-%m-%d_%H-%M-%S_%3NZ")"
+
+USER="user"
+GROUP="user"
+
+build_flags=(
+  --file="${DOCKERFILE}"
+  --network=host
+  --build-arg="UID=$(id -u)"
+  --build-arg="GID=$(id -g)"
+  --build-arg="USER=${USER}"
+  --build-arg="GROUP=${GROUP}"
+)
+
+# An image with ccache has the stage tool-digests-out, which gives the line
+# "ccache <version> <sha256>" of its ccache program; the image carries the
+# values as labels. Both builds share the cached layers of the stages before.
+ccache_version=""
+ccache_sha256=""
+label_flags=()
+if grep -qx 'FROM tool-digests AS tool-digests-out' "${DOCKERFILE}"; then
+  mkdir -p tmp
+  identity_dir="$(mktemp -d ./tmp/image-identity.XXXXXX)"
+  trap 'rm -f -- "${identity_dir}/image"; rmdir -- "${identity_dir}"' EXIT
+  docker build "${build_flags[@]}" --target=tool-digests-out --iidfile="${identity_dir}/image" . >&2
+  identity_image="$(<"${identity_dir}/image")"
+  ccache_identity="$(docker run --rm --entrypoint=cat "${identity_image}" /digests/ccache)"
+  read -r ccache_tool ccache_version ccache_sha256 <<<"${ccache_identity}"
+  if [[ "${ccache_tool}" != "ccache" || -z "${ccache_version}" || ! "${ccache_sha256}" =~ ^[0-9a-f]{64}$ ]]; then
+    printf 'ERROR: the stage tool-digests-out of %s gave no ccache version and sha256\n' "${DOCKERFILE}" >&2
+    exit 1
+  fi
+  label_flags=(
+    --label="binarylandia.ccache.version=${ccache_version}"
+    --label="binarylandia.ccache.sha256=${ccache_sha256}"
+  )
+fi
+docker build "${build_flags[@]}" "${label_flags[@]}" \
+  --tag="$DOCKER_IMAGE_NAME_SAFE" \
+  .
+
+mkdir -p .build .out
+
+# The caches below the cache root of this checkout (see dev/lib/cache.sh): the
+# verified downloads, which scripts/lib.sh checks by sha256, and the ccache
+# folder of the image. The WebAssembly image has no ccache.
+root="$(cache_root "$(pwd)")"
+sources_dir="$(cache_dir "${root}" container sources)"
+cache_flags=(
+  --mount="type=bind,source=${sources_dir},target=/sources"
+)
+if [[ -n "${ccache_version}" ]]; then
+  ccache_dir="$(cache_dir "${root}" container ccache "${ccache_version}" "${ccache_sha256}")"
+  cache_flags+=(
+    --mount="type=bind,source=${ccache_dir},target=/compiler-cache"
+    --env="CCACHE_DIR=/compiler-cache"
+    --env="CCACHE_MAXSIZE=50G"
+    --env="CCACHE_NOCOMPRESS=1"
+    --env="CCACHE_FILECLONE=1"
+    --env="CCACHE_HASHDIR=1"
+  )
+fi
+
+tty_flags=()
+if tty -s; then
+  tty_flags=(--interactive --tty)
+fi
+
+docker run --rm "${tty_flags[@]}" \
+  --init \
+  --name="$DOCKER_CONTAINER_NAME" \
+  --hostname="${DOCKER_IMAGE_NAME_SAFE}" \
+  --user="$(id -u):$(id -g)" \
+  --volume="$(pwd):/workdir" \
+  "${cache_flags[@]}" \
+  --workdir="/workdir" \
+  --env="CROSS_TARGET=${CROSS_TARGET}" \
+  --env="BUILD_TIME=${BUILD_TIME}" \
+  --env="BUILD_COMMIT=${BUILD_COMMIT}" \
+  --env="BUILD_DIRTY=${BUILD_DIRTY}" \
+  --env="SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}" \
+  --env="DOCKERFILE_SHA256=${DOCKERFILE_SHA256}" \
+  --env="UID=$(id -u)" \
+  --env="GID=$(id -g)" \
+  --env="USER=${USER}" \
+  --env="GROUP=${GROUP}" \
+  --env="PS1=\${USER}@\${HOST}" \
+  --env="TZ=Etc/UTC" \
+  --env="LANG=C.UTF-8" \
+  --network="${DOCKER_RUN_NETWORK:-bridge}" \
+  --ulimit core=0 \
+  --cap-drop=ALL \
+  "$DOCKER_IMAGE_NAME_SAFE" \
+  bash -c "${*:-'./scripts/main'}"
