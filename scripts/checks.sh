@@ -154,18 +154,6 @@ function check_system_dependencies() {
   esac
 }
 
-# Run a program of the target on the build machine: in the emulator or loader
-# that TARGET_RUNNER names, or directly when TARGET_RUNNER is empty.
-function run_on_target() {
-  local runner=()
-  read -ra runner <<<"${TARGET_RUNNER?TARGET_RUNNER names the runner of the target, empty when programs run directly}"
-  if ((${#runner[@]} > 0)); then
-    "${runner[@]}" "$@"
-  else
-    "$@"
-  fi
-}
-
 # Run the consumer check program with a command and fail unless it exits with 0
 # and writes nothing to stdout and stderr: the library must send all its output
 # to the log callback.
@@ -242,5 +230,9 @@ function check_consumer() {
     printf 'Linked %s without running it: %s\n' "${program##*/}" "${TARGET_NO_RUN}"
     return
   fi
-  run_consumer_check "${CROSS_TARGET}, main thread and a second thread" run_on_target "${program}" || return
+  # The program runs in the emulator or loader that TARGET_RUNNER names, or
+  # directly when TARGET_RUNNER is empty.
+  local runner=()
+  read -ra runner <<<"${TARGET_RUNNER?TARGET_RUNNER names the runner of the target, empty when programs run directly}"
+  run_consumer_check "${CROSS_TARGET}, main thread and a second thread" ${runner[@]+"${runner[@]}"} "${program}" || return
 }
