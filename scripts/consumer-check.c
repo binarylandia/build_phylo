@@ -122,6 +122,15 @@ static void make_alignment(alignment *aln) {
   }
 }
 
+// Copy an alignment, with its strings pointing into the copy.
+static void copy_alignment(alignment *dst, const alignment *src) {
+  *dst = *src;
+  for (int i = 0; i < kSequences; i++) {
+    dst->name_strs[i].ptr = dst->names[i];
+    dst->sequence_strs[i].ptr = dst->sequences[i];
+  }
+}
+
 static void on_log(void *ctx, tt_log_level level, const char *msg, size_t len) {
   probe *p = ctx;
   p->log_lines++;
@@ -290,7 +299,8 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
   const long questions = expect_tree(label, &aln, first, first_len);
 
   {
-    alignment bad = aln;
+    alignment bad;
+    copy_alignment(&bad, &aln);
     bad.sequences[3][17] = TT_CHECK_REJECTED_LETTER;
     probe p = {0};
     const tt_build_request request = make_request(&bad, &p);
@@ -298,7 +308,8 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, TT_CHECK_REJECTED_MESSAGE);
   }
   {
-    alignment bad = aln;
+    alignment bad;
+    copy_alignment(&bad, &aln);
     bad.sequence_strs[2].len = kSites - 1;
     probe p = {0};
     const tt_build_request request = make_request(&bad, &p);
@@ -306,7 +317,8 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
   }
   {
-    alignment bad = aln;
+    alignment bad;
+    copy_alignment(&bad, &aln);
     bad.name_strs[4] = (tt_str){"s 4", 3};
     probe p = {0};
     const tt_build_request request = make_request(&bad, &p);
@@ -314,7 +326,8 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
   }
   {
-    alignment bad = aln;
+    alignment bad;
+    copy_alignment(&bad, &aln);
     bad.name_strs[6] = bad.name_strs[1];
     probe p = {0};
     const tt_build_request request = make_request(&bad, &p);
