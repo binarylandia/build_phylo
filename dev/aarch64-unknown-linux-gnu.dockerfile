@@ -85,12 +85,12 @@ RUN set -euxo pipefail >/dev/null \
 # The static OpenMP runtime of LLVM 23.1.4 (libomp) that binarylandia/staticbourg
 # builds with the clang, sysroot, and CPU baseline of this image. The OpenMP
 # archives require it through its pkg-config module openmp, and their consumer
-# check links it; programs that link the OpenMP archives install it from the
-# same staticbourg release.
+# check links it. Each build_phylo release carries an unchanged copy of it for
+# the programs that link the OpenMP archives.
 ENV OPENMP_RUNTIME="libomp"
 ENV OPENMP_VERSION="23.1.4"
-ENV OPENMP_URL="https://github.com/binarylandia/staticbourg/releases/download/2026-10-27_19-17-50/openmp-23.1.4-static-aarch64-unknown-linux-gnu-2026-10-27_19-17-50.tar.xz"
-ENV OPENMP_SHA256="fa9916a81993d7c3315c5623fe12447724738ae175b7c5071d480c02f4c583a6"
+ENV OPENMP_URL="https://github.com/binarylandia/staticbourg/releases/download/2026-12-10_10-13-21/openmp-23.1.4-static-aarch64-unknown-linux-gnu-2026-12-10_10-13-21.tar.xz"
+ENV OPENMP_SHA256="d54e7ef162325f04a834594c33af7a0cc27374b148e2c6921e9a5f39159d5f53"
 ENV OPENMP_DIR="/opt/openmp"
 RUN set -euxo pipefail >/dev/null \
 && mkdir -p "${OPENMP_DIR}" \
