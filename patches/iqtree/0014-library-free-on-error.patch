@@ -12,7 +12,8 @@ option tokens live in a string and a vector of the call, and runPhyloAnalysis()
 owns the model checkpoint that it creates with a unique_ptr. The model
 optimization, where a cancel lands on the likelihood computations of its
 function evaluations, owns its buffers too (ModelMarkov::optimizeParameters,
-Optimization::minimizeMultiDimen, Optimization::dfpmin).
+Optimization::minimizeMultiDimen, Optimization::dfpmin,
+Optimization::derivativeFunk).
 
 Upstream: not submitted.
 On a version bump: check that build_phylogenetic() and runPhyloAnalysis()
@@ -221,7 +222,7 @@ index b4bb6c4..0da130e 100644
  	return score;
  }
 diff --git a/utils/optimization.cpp b/utils/optimization.cpp
-index c31f4eb..edb2d37 100644
+index c31f4eb..c24409a 100644
 --- a/utils/optimization.cpp
 +++ b/utils/optimization.cpp
 @@ -753,7 +753,7 @@ bool Optimization::restartParameters(double guess[], int ndim, double lower[], d
@@ -317,4 +318,21 @@ index c31f4eb..edb2d37 100644
 -#undef FREEALL
  #undef FMAX
  
+ 
+@@ -922,7 +931,7 @@ double Optimization::derivativeFunk(double x[], double dfx[]) {
+ 		return INFINITIVE;
+ 	*/
+ 	int ndim = getNDim();
+-	double *h = new double[ndim+1];
++	std::vector<double> h(ndim+1);
+     double temp;
+     int dim;
+ 	double fx = targetFunk(x);
+@@ -937,7 +946,6 @@ double Optimization::derivativeFunk(double x[], double dfx[]) {
+ 	}
+ 	for (dim = 1; dim <= ndim; dim++ )
+         dfx[dim] = (dfx[dim] - fx) / h[dim];
+-    delete [] h;
+ 	return fx;
+ }
  
