@@ -2,9 +2,9 @@
 #
 # Checks of the archives, which scripts/main runs on every build. They read the
 # tools and the target from the environment of the build image: CC, CXX, NM,
-# OBJDUMP, READELF, TARGET_CPU_FLAGS, TARGET_RUNNER, TARGET_NO_RUN,
-# CROSS_TARGET, and CONSUMER_CC, the C compiler that links the consumer check
-# program as consumers of the archives do (default CC).
+# OBJDUMP, READELF, READOBJ, TARGET_CPU_FLAGS, TARGET_RUNNER, TARGET_NO_RUN,
+# MACOSX_DEPLOYMENT_TARGET, CROSS_TARGET, and CONSUMER_CC, the C compiler that
+# links the consumer check program as consumers of the archives do (default CC).
 
 CHECKS_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 
@@ -26,12 +26,42 @@ function is_wasm() {
   [[ "${CROSS_TARGET}" == wasm32-* ]]
 }
 
+# The DLLs that programs of x86_64-win7-windows-gnu may import: the C runtime
+# msvcrt.dll and the system DLLs that the MinGW GCC driver links by default,
+# which every Windows since Windows 7 has.
+WINDOWS7_SYSTEM_DLLS=(advapi32.dll kernel32.dll msvcrt.dll shell32.dll user32.dll)
+
+# Print the object file format of the target: elf, macho, coff, or wasm.
+function object_format() {
+  case "${CROSS_TARGET}" in
+  *-linux-*) printf 'elf\n' ;;
+  *-apple-darwin) printf 'macho\n' ;;
+  *-windows-*) printf 'coff\n' ;;
+  wasm32-*) printf 'wasm\n' ;;
+  *)
+    printf 'ERROR: no object file format for %s\n' "${CROSS_TARGET}" >&2
+    return 1
+    ;;
+  esac
+}
+
+# Print the prefix that the target puts in front of C symbol names: _ on Mach-O,
+# nothing elsewhere.
+function symbol_prefix() {
+  local cc=()
+  read -ra cc <<<"${CC}"
+  "${cc[@]}" -dM -E -x c /dev/null | awk '$2 == "__USER_LABEL_PREFIX__" {print $3}'
+}
+
 # Fail unless every compile command of a CMake build (compile_commands.json)
-# produces machine code (no -flto), and, for each C++ command: on WebAssembly,
-# carries -fwasm-exceptions in the default legacy encoding; on native targets,
-# carries the CPU flags of the target.
+# compiles for a link-time optimization (-flto) when the second argument is
+# true, and to machine code otherwise, and, for each C++ command: on
+# WebAssembly, carries -fwasm-exceptions in the default legacy encoding; on
+# native targets, carries the CPU flags of the target.
+#   check_compile_commands <CMake build folder> <true|false: link-time optimization>
 function check_compile_commands() {
   local commands="${1}/compile_commands.json"
+  local lto="${2}"
   local count
   count="$(jq 'length' "${commands}")" || return
   if ((count == 0)); then
@@ -39,9 +69,9 @@ function check_compile_commands() {
     return 1
   fi
   local bad
-  bad="$(jq -r '.[] | select(.command | test("(^| )-flto")) | .file' "${commands}")" || return
+  bad="$(jq -r --arg lto "${lto}" '.[] | select((.command | test("(^| )-flto")) != ($lto == "true")) | .file' "${commands}")" || return
   if [[ -n "${bad}" ]]; then
-    printf 'ERROR: these files compile to LLVM bitcode (-flto), which only the linker of the same LLVM links:\n%s\n' "${bad}" >&2
+    printf 'ERROR: these files compile %s -flto:\n%s\n' "$([[ "${lto}" == true ]] && printf without || printf with)" "${bad}" >&2
     return 1
   fi
   local cxx='select(.file | test("\\.(cpp|cc|cxx)$"))'
@@ -69,8 +99,28 @@ function check_compile_commands() {
       return 1
     fi
   fi
-  printf 'Compile commands of %s: %s, machine code%s\n' "${1##*/}" "${count}" \
+  printf 'Compile commands of %s: %s, %s%s\n' "${1##*/}" "${count}" \
+    "$([[ "${lto}" == true ]] && printf 'bitcode for the relocatable link' || printf 'machine code')" \
     "$(is_wasm && printf ', -fwasm-exceptions' || printf ', %s' "${TARGET_CPU_FLAGS}")"
+}
+
+# Fail unless every member of an archive is an object file of machine code, not
+# LLVM bitcode, which only the linker of the same LLVM links.
+function check_machine_code() {
+  local lib="${1}"
+  local members
+  members="$("${AR}" t "${lib}" | grep -c .)" || return
+  local headers
+  headers="$("${READOBJ:?}" --file-headers "${lib}" 2>&1)" || {
+    printf 'ERROR: %s holds a member that is no object file of machine code:\n%s\n' "${lib}" "$(grep -iE 'error|not recognized' <<<"${headers}" | head -5)" >&2
+    return 1
+  }
+  local objects
+  objects="$(grep -c '^Format: ' <<<"${headers}")" || return
+  if ((objects != members)); then
+    printf 'ERROR: %s has %s members, of which %s are object files of machine code\n' "${lib}" "${members}" "${objects}" >&2
+    return 1
+  fi
 }
 
 # Fail when the x86_64 code of an archive uses the AVX registers, which CPUs of
@@ -86,30 +136,74 @@ function check_no_avx() {
   fi
 }
 
-# Fail unless an OpenMP archive calls the OpenMP runtime (__kmpc_fork_call,
-# which clang emits for a parallel region), and unless a single-threaded
-# archive calls no OpenMP function.
-#   check_openmp_calls <archive> <true|false: built with OpenMP>
+# Fail unless an OpenMP archive calls the function of its OpenMP runtime that
+# starts a parallel region (__kmpc_fork_call of libomp from clang, GOMP_parallel
+# of libgomp from GCC), and unless a single-threaded archive (no function given)
+# calls no OpenMP function.
+#   check_openmp_calls <archive> [parallel region function]
 function check_openmp_calls() {
   local lib="${1}"
-  local openmp="${2}"
+  local parallel="${2:-}"
   local symbols
-  symbols="$("${NM}" --undefined-only --format=just-symbols "${lib}")" || return
+  symbols="$(archive_symbols "${lib}" --undefined-only)" || return
   local calls
-  calls="$(LC_ALL=C sort -u <<<"${symbols}" | { grep -E '^(__kmpc_|omp_)' || (($? == 1)); })" || return
-  if [[ "${openmp}" == "true" ]] && ! grep -qx '__kmpc_fork_call' <<<"${calls}"; then
-    printf 'ERROR: %s is an OpenMP archive, but has no parallel region (no call of __kmpc_fork_call)\n' "${lib}" >&2
+  calls="$(grep -E '^(__kmpc_|omp_|GOMP_)' <<<"${symbols}" || (($? == 1)))" || return
+  if [[ -n "${parallel}" ]] && ! grep -qxF "${parallel}" <<<"${calls}"; then
+    printf 'ERROR: %s is an OpenMP archive, but has no parallel region (no call of %s)\n' "${lib}" "${parallel}" >&2
     return 1
   fi
-  if [[ "${openmp}" == "false" && -n "${calls}" ]]; then
+  if [[ -z "${parallel}" && -n "${calls}" ]]; then
     printf 'ERROR: %s is a single-threaded archive, but calls OpenMP: %s\n' "${lib}" "$(paste -sd ' ' - <<<"${calls}")" >&2
     return 1
   fi
 }
 
+# Print the names of the defined (--defined-only) or undefined (--undefined-only)
+# external symbols of an archive, or all symbols with --no-extern-only, without
+# the symbol prefix of the target, sorted and without duplicates.
+#   archive_symbols <archive> <--defined-only|--undefined-only> [--no-extern-only]
+function archive_symbols() {
+  local lib="${1}"
+  local selection="${2}"
+  local prefix
+  prefix="$(symbol_prefix)" || return
+  local args=("${selection}" --format=just-symbols)
+  [[ "${3:-}" == --no-extern-only ]] || args+=(--extern-only)
+  local symbols
+  symbols="$("${NM}" "${args[@]}" "${lib}")" || return
+  awk -v prefix="${prefix}" 'NF == 1 && $1 !~ /:$/ {
+    name = $1
+    if (prefix != "" && index(name, prefix) == 1) name = substr(name, length(prefix) + 1)
+    print name
+  }' <<<"${symbols}" | LC_ALL=C sort -u
+}
+
 # Print the names of the defined external symbols of an archive, sorted.
 function defined_symbols() {
-  "${NM}" --defined-only --extern-only --format=just-symbols "${1}" | LC_ALL=C sort -u
+  archive_symbols "${1}" --defined-only
+}
+
+# Fail unless a library archive defines no external symbol beyond its interface
+# (the functions of tt_build.h for the library) and symbols with the private
+# prefix of the library, so that the symbols of two libraries never collide
+# (see link_library_archive of scripts/main).
+#   check_exported_symbols <archive> <private prefix> <interface symbol>...
+function check_exported_symbols() {
+  local lib="${1}"
+  local private_prefix="${2}"
+  shift 2
+  local symbols
+  symbols="$(defined_symbols "${lib}")" || return
+  local others
+  others="$(LC_ALL=C comm -23 <(printf '%s\n' "${symbols}") <(printf '%s\n' "$@" | LC_ALL=C sort -u))"
+  local count
+  count="$(awk -v p="${private_prefix}" 'index($0, p) == 1' <<<"${others}" | grep -c . || (($? == 1)))" || return
+  others="$(awk -v p="${private_prefix}" 'NF && index($0, p) != 1' <<<"${others}")"
+  if [[ -n "${others}" ]]; then
+    printf 'ERROR: %s exports symbols beyond %s:\n%s\n' "${lib}" "$*" "$(head -20 <<<"${others}")" >&2
+    return 1
+  fi
+  printf 'Exported symbols of %s: %s, and %s symbols with the private prefix %s\n' "${lib##*/}" "$*" "${count}" "${private_prefix}"
 }
 
 # Fail unless an archive defines every given symbol.
@@ -127,12 +221,12 @@ function check_defines() {
 }
 
 # Fail when an archive defines any of the given symbols, which belong to the
-# runtime archive.
+# runtime archive, also as a local symbol.
 function check_defines_none() {
   local lib="${1}"
   shift
   local symbols
-  symbols="$(defined_symbols "${lib}")" || return
+  symbols="$(archive_symbols "${lib}" --defined-only --no-extern-only)" || return
   local present
   present="$(LC_ALL=C comm -12 <(printf '%s\n' "$@" | LC_ALL=C sort -u) <(printf '%s\n' "${symbols}"))"
   if [[ -n "${present}" ]]; then
@@ -141,11 +235,29 @@ function check_defines_none() {
   fi
 }
 
-# Fail when a Linux program needs a shared library or a symbol version beyond
-# what the oldest supported system provides: glibc 2.17 and its libraries on
-# glibc targets (no libgcc_s.so.1, no libstdc++.so.6), nothing on musl targets.
+# Fail when a program needs a shared library or a symbol version beyond what
+# the oldest supported system of the target provides: glibc 2.17 and its
+# libraries on glibc targets (no libgcc_s.so.1, no libstdc++.so.6), nothing on
+# musl targets, libSystem and the system libc++ on macOS (with the minimum macOS
+# version MACOSX_DEPLOYMENT_TARGET), the system DLLs and msvcrt.dll of Windows 7
+# on x86_64-win7-windows-gnu, and the system DLLs and the UCRT on the other
+# Windows targets.
 function check_system_dependencies() {
   local program="${1}"
+  case "${CROSS_TARGET}" in
+  *-apple-darwin)
+    check_macos_dependencies "${program}"
+    return
+    ;;
+  *-win7-windows-gnu)
+    check_windows_dependencies "${program}" "${WINDOWS7_SYSTEM_DLLS[@]}"
+    return
+    ;;
+  *-windows-*)
+    check_windows_dependencies "${program}" kernel32.dll 'api-ms-win-crt-*-l1-1-0.dll'
+    return
+    ;;
+  esac
   local dynamic
   dynamic="$("${READELF}" --dynamic "${program}")" || return
   local needed
@@ -179,6 +291,129 @@ function check_system_dependencies() {
     return 1
     ;;
   esac
+}
+
+# Print a macOS version without trailing zero components (11.0.0 -> 11).
+function macos_version_normalized() {
+  local version="${1}"
+  while [[ "${version}" == *.0 ]]; do
+    version="${version%.0}"
+  done
+  printf '%s\n' "${version}"
+}
+
+# Print the distinct minimum macOS versions of the Mach-O files in the given
+# files (objects, archives, executables), without trailing zero components:
+# the version of LC_VERSION_MIN_MACOSX, which the linker writes for deployment
+# targets before 10.14, or the minos of LC_BUILD_VERSION.
+function macos_versions_min() {
+  local versions
+  versions="$("${OBJDUMP}" --macho --private-headers "$@" |
+    awk '$1 == "cmd" {cmd = $2} cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" {print $2} cmd == "LC_BUILD_VERSION" && $1 == "minos" {print $2}')" || return
+  local version
+  for version in ${versions}; do
+    macos_version_normalized "${version}"
+  done | sort -uV
+}
+
+# Fail when an object of an archive needs a newer macOS than
+# MACOSX_DEPLOYMENT_TARGET, which would raise the minimum macOS version of the
+# programs that link it.
+function check_macos_version_min() {
+  local lib="${1}"
+  local versions
+  versions="$(macos_versions_min "${lib}")" || return
+  local target
+  target="$(macos_version_normalized "${MACOSX_DEPLOYMENT_TARGET:?}")"
+  if [[ -z "${versions}" ]]; then
+    printf 'ERROR: %s has no minimum macOS version\n' "${lib}" >&2
+    return 1
+  fi
+  if [[ "$(printf '%s\n%s\n' "${versions}" "${target}" | sort -V | tail -1)" != "${target}" ]]; then
+    printf 'ERROR: %s has objects for macOS %s, newer than the deployment target %s\n' "${lib}" "$(paste -sd ' ' - <<<"${versions}")" "${MACOSX_DEPLOYMENT_TARGET}" >&2
+    return 1
+  fi
+  printf 'Minimum macOS versions of the objects of %s: %s\n' "${lib##*/}" "$(paste -sd ' ' - <<<"${versions}")"
+}
+
+# Fail unless a macOS program loads only libSystem and the libc++ of the system,
+# and has the minimum macOS version MACOSX_DEPLOYMENT_TARGET.
+function check_macos_dependencies() {
+  local program="${1}"
+  local dylibs
+  dylibs="$("${OBJDUMP}" --macho --dylibs-used "${program}")" || return
+  local used
+  used="$(sed -n 's/^[[:space:]]*\(\/[^ ]*\) (.*$/\1/p' <<<"${dylibs}")"
+  local extra
+  extra="$(grep -vxE '/usr/lib/(libSystem\.B|libc\+\+\.1)\.dylib' <<<"${used}" || true)"
+  if [[ -z "${used}" || -n "${extra}" ]]; then
+    printf 'ERROR: %s loads libraries beyond libSystem and libc++: %s\n' "${program}" "$(paste -sd ' ' - <<<"${used}")" >&2
+    return 1
+  fi
+  local versions
+  versions="$(macos_versions_min "${program}")" || return
+  if [[ "${versions}" != "$(macos_version_normalized "${MACOSX_DEPLOYMENT_TARGET:?}")" ]]; then
+    printf 'ERROR: %s has the minimum macOS version "%s", not the deployment target %s\n' "${program}" "$(paste -sd ' ' - <<<"${versions}")" "${MACOSX_DEPLOYMENT_TARGET}" >&2
+    return 1
+  fi
+  printf 'System dependencies of %s: %s, macOS %s or newer\n' "${program##*/}" "$(paste -sd ' ' - <<<"${used}")" "${MACOSX_DEPLOYMENT_TARGET}"
+}
+
+# Fail unless a Windows program imports only DLLs that match the given glob
+# patterns (case-insensitive) and has no export table: a program that links the
+# archives exports none of their symbols.
+#   check_windows_dependencies <program> <DLL pattern>...
+function check_windows_dependencies() {
+  local program="${1}"
+  shift
+  local imports
+  imports="$("${READOBJ:?}" --coff-imports "${program}")" || return
+  local dlls
+  dlls="$(sed -n 's/^[[:space:]]*Name: //p' <<<"${imports}" | tr '[:upper:]' '[:lower:]' | LC_ALL=C sort -u)"
+  local extra=()
+  local dll
+  local pattern
+  local allowed
+  for dll in ${dlls}; do
+    allowed=false
+    for pattern in "$@"; do
+      # shellcheck disable=SC2053 # the pattern is a glob
+      [[ "${dll}" == ${pattern} ]] && allowed=true
+    done
+    "${allowed}" || extra+=("${dll}")
+  done
+  if [[ -z "${dlls}" || ${#extra[@]} -gt 0 ]]; then
+    printf 'ERROR: %s imports DLLs beyond %s: %s\n' "${program}" "$*" "${extra[*]:-none}" >&2
+    return 1
+  fi
+  local exports
+  exports="$("${READOBJ}" --coff-exports "${program}")" || return
+  local names
+  names="$(sed -n 's/^[[:space:]]*Name: //p' <<<"${exports}")"
+  if [[ -n "${names}" ]]; then
+    printf 'ERROR: %s exports symbols: %s\n' "${program}" "$(paste -sd ' ' - <<<"${names}")" >&2
+    return 1
+  fi
+  printf 'System dependencies of %s: %s, no exports\n' "${program##*/}" "$(paste -sd ' ' - <<<"${dlls}")"
+}
+
+# Fail when an object of a Windows archive carries an export directive
+# (-export:<symbol> in its .drectve section). The linker adds each such symbol
+# to the export table of every program and DLL that links the archive, and no
+# linker option of the consumer removes it. The linker reads the directives
+# case-insensitively, with - or / in front.
+function check_archive_exports() {
+  local lib="${1}"
+  local directives
+  directives="$("${READOBJ:?}" --coff-directives "${lib}")" || return
+  local exports
+  exports="$(awk '/^File: / {member = $2} {
+    for (i = 1; i <= NF; i++) if (tolower($i) ~ /^[-\/]export:/) print member " " $i
+  }' <<<"${directives}")" || return
+  if [[ -n "${exports}" ]]; then
+    printf 'ERROR: %s has %s export directives, which make consumers export its symbols:\n%s\n' "${lib}" "$(wc -l <<<"${exports}")" "${exports}" >&2
+    return 1
+  fi
 }
 
 # Run the consumer check program with a command and fail unless it exits with 0
@@ -252,9 +487,14 @@ function check_consumer() {
 
   local program="${work_dir}/consumer-check"
   local link=(-O2 -pthread)
-  if [[ "${CROSS_TARGET}" == *-linux-gnu ]]; then
-    link+=("-L${STATIC_UNWINDER_DIR}")
-  fi
+  case "${CROSS_TARGET}" in
+  *-linux-gnu) link+=("-L${STATIC_UNWINDER_DIR}") ;;
+  # Static programs, as TreeTime links them: musl, and on Windows everything
+  # but the C runtime and the system DLLs (also the winpthreads of the check's
+  # second thread).
+  *-linux-musl | *-windows-*) link+=(-static) ;;
+  esac
+  [[ "${CROSS_TARGET}" == *-windows-* ]] && program+=".exe"
   local consumer_cc
   read -ra consumer_cc <<<"${CONSUMER_CC:-${CC}}"
   "${consumer_cc[@]}" "${link[@]}" -DTT_CHECK_SECOND_THREAD ${macros[@]+"${macros[@]}"} -o "${program}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
@@ -267,5 +507,16 @@ function check_consumer() {
   # directly when TARGET_RUNNER is empty.
   local runner=()
   read -ra runner <<<"${TARGET_RUNNER?TARGET_RUNNER names the runner of the target, empty when programs run directly}"
+  # A runner that prepares its state on the first run (the Wine prefix) does
+  # that before the check, which must find stdout and stderr empty.
+  if [[ -n "${TARGET_RUNNER_INIT:-}" ]]; then
+    local init=()
+    read -ra init <<<"${TARGET_RUNNER_INIT}"
+    local init_log
+    init_log="$("${init[@]}" 2>&1)" || {
+      printf 'ERROR: %s failed:\n%s\n' "${TARGET_RUNNER_INIT}" "${init_log}" >&2
+      return 1
+    }
+  fi
   run_consumer_check "${CROSS_TARGET}, main thread and a second thread" ${runner[@]+"${runner[@]}"} "${program}" || return
 }

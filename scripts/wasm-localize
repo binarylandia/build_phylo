@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+#
+# Usage: $0 --keep <symbol> [--keep <symbol>...] <object.o>
+#
+# Make every defined symbol of a WebAssembly object file local, except the
+# symbols given with --keep, and drop its COMDAT groups. The object is the
+# output of one relocatable link (wasm-ld -r), in which the linker already
+# chose one copy of each COMDAT group, so no other object of a later link can
+# replace a function of this object or collide with one of its names.
+#
+# llvm-objcopy edits only the sections of WebAssembly objects, and wasm-ld has no
+# option that localizes symbols, so this script rewrites the symbol flags of the
+# "linking" section (WebAssembly Object File Linking, tool-conventions
+# Linking.md) and keeps every other section byte for byte. Symbol indices do not
+# change, so the relocations stay valid. A symbol that the object exports
+# (WASM_SYM_EXPORTED) stops the script, because a local symbol cannot be
+# exported.
+#
+# Example:
+#   $0 --keep tt_cmaple_build --keep tt_cmaple_free_result libtt_cmaple.o
+#
+import argparse
+import logging
+import sys
+from dataclasses import dataclass
+from enum import IntEnum, IntFlag
+from pathlib import Path
+
+WASM_HEADER = b"\0asm\x01\0\0\0"
+SECTION_CUSTOM = 0
+LINKING_SECTION = b"linking"
+LINKING_VERSION = 2
+
+
+def main() -> None:
+    logging.basicConfig(format="%(message)s", level=logging.INFO)
+    parser = argparse.ArgumentParser(description="Make the symbols of a WebAssembly object local")
+    parser.add_argument("--keep", action="append", required=True, help="a symbol that stays global")
+    parser.add_argument("object", type=Path, help="the object file, rewritten in place")
+    args = parser.parse_args()
+    keep = frozenset(args.keep)
+    try:
+        result = localize_object(args.object.read_bytes(), keep)
+    except (ValueError, IndexError, UnicodeDecodeError) as error:
+        sys.exit(f"ERROR: {args.object}: {error}")
+    if missing := sorted(keep - result.kept):
+        sys.exit(f"ERROR: {args.object} defines no global symbol {' '.join(missing)}")
+    args.object.write_bytes(result.data)
+    logging.info(
+        "Localized %d symbols and dropped %d COMDAT groups of %s", result.localized, result.comdats, args.object.name
+    )
+
+
+def localize_object(data: bytes, keep: frozenset[str]) -> "Localized":
+    """Return the object with every defined symbol local except those in keep."""
+    if data[: len(WASM_HEADER)] != WASM_HEADER:
+        raise ValueError("not a WebAssembly module")
+    reader = _Reader(data, len(WASM_HEADER))
+    out = bytearray(WASM_HEADER)
+    linking: Localized | None = None
+    while not reader.done():
+        section_id = reader.byte()
+        payload = reader.bytes(reader.uleb())
+        if section_id == SECTION_CUSTOM:
+            section = _Reader(payload)
+            if section.name() == LINKING_SECTION:
+                if linking is not None:
+                    raise ValueError("more than one linking section")
+                linking = _localize_linking(payload[section.pos :], keep)
+                payload = _name(LINKING_SECTION) + linking.data
+        out += bytes([section_id]) + _uleb(len(payload)) + payload
+    if linking is None:
+        raise ValueError("no linking section: not a relocatable object")
+    return Localized(bytes(out), linking.localized, linking.kept, linking.comdats)
+
+
+@dataclass(frozen=True)
+class Localized:
+    data: bytes
+    localized: int
+    kept: frozenset[str]
+    comdats: int
+
+
+class Subsection(IntEnum):
+    COMDAT_INFO = 7
+    SYMBOL_TABLE = 8
+
+
+class SymbolKind(IntEnum):
+    FUNCTION = 0
+    DATA = 1
+    GLOBAL = 2
+    SECTION = 3
+    TAG = 4
+    TABLE = 5
+
+
+class SymbolFlags(IntFlag):
+    BINDING_WEAK = 0x1
+    BINDING_LOCAL = 0x2
+    UNDEFINED = 0x10
+    EXPORTED = 0x20
+    EXPLICIT_NAME = 0x40
+
+
+def _localize_linking(payload: bytes, keep: frozenset[str]) -> Localized:
+    reader = _Reader(payload)
+    if (version := reader.uleb()) != LINKING_VERSION:
+        raise ValueError(f"linking section version {version}, expected {LINKING_VERSION}")
+    out = bytearray(_uleb(version))
+    symbols: Localized | None = None
+    comdats = 0
+    while not reader.done():
+        kind = reader.byte()
+        body = reader.bytes(reader.uleb())
+        if kind == Subsection.COMDAT_INFO:
+            comdats += _Reader(body).uleb()
+            continue
+        if kind == Subsection.SYMBOL_TABLE:
+            symbols = _localize_symbols(body, keep)
+            body = symbols.data
+        out += bytes([kind]) + _uleb(len(body)) + body
+    if symbols is None:
+        raise ValueError("no symbol table")
+    return Localized(bytes(out), symbols.localized, symbols.kept, comdats)
+
+
+def _localize_symbols(payload: bytes, keep: frozenset[str]) -> Localized:
+    reader = _Reader(payload)
+    count = reader.uleb()
+    entries = [_read_symbol(reader) for _ in range(count)]
+    if not reader.done():
+        raise ValueError("trailing bytes after the symbol table")
+    entries = [_localize_symbol(entry, keep) for entry in entries]
+    localized = sum(entry.localized for entry in entries)
+    kept = frozenset(entry.name for entry in entries if entry.kept)
+    data = _uleb(count) + b"".join(bytes([entry.kind]) + _uleb(entry.flags) + entry.fields for entry in entries)
+    return Localized(data, localized, kept, 0)
+
+
+@dataclass(frozen=True)
+class _Symbol:
+    kind: SymbolKind
+    flags: SymbolFlags
+    name: str | None
+    fields: bytes
+    localized: bool = False
+    kept: bool = False
+
+
+def _read_symbol(reader: "_Reader") -> _Symbol:
+    kind = SymbolKind(reader.byte())
+    flags = SymbolFlags(reader.uleb())
+    defined = not flags & SymbolFlags.UNDEFINED
+    start = reader.pos
+    name = None
+    if kind == SymbolKind.SECTION:
+        reader.uleb()
+    elif kind == SymbolKind.DATA:
+        name = reader.name()
+        if defined:
+            _ = [reader.uleb() for _ in range(3)]
+    else:
+        reader.uleb()
+        if defined or flags & SymbolFlags.EXPLICIT_NAME:
+            name = reader.name()
+    return _Symbol(kind, flags, name.decode() if name is not None else None, reader.data[start : reader.pos])
+
+
+def _localize_symbol(symbol: _Symbol, keep: frozenset[str]) -> _Symbol:
+    flags = symbol.flags
+    if symbol.name is None or symbol.kind == SymbolKind.SECTION or flags & (SymbolFlags.UNDEFINED | SymbolFlags.BINDING_LOCAL):
+        return symbol
+    if symbol.name in keep:
+        return _Symbol(symbol.kind, flags, symbol.name, symbol.fields, kept=True)
+    if flags & SymbolFlags.EXPORTED:
+        raise ValueError(f"cannot make the exported symbol {symbol.name} local")
+    flags = (flags & ~SymbolFlags.BINDING_WEAK) | SymbolFlags.BINDING_LOCAL
+    return _Symbol(symbol.kind, flags, symbol.name, symbol.fields, localized=True)
+
+
+def _uleb(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | 0x80 if value else byte)
+        if not value:
+            return bytes(out)
+
+
+def _name(value: bytes) -> bytes:
+    return _uleb(len(value)) + value
+
+
+class _Reader:
+    def __init__(self, data: bytes, pos: int = 0) -> None:
+        self.data = data
+        self.pos = pos
+
+    def byte(self) -> int:
+        value = self.data[self.pos]
+        self.pos += 1
+        return value
+
+    def uleb(self) -> int:
+        result = 0
+        shift = 0
+        while True:
+            value = self.byte()
+            result |= (value & 0x7F) << shift
+            shift += 7
+            if not value & 0x80:
+                return result
+
+    def bytes(self, count: int) -> bytes:
+        value = self.data[self.pos : self.pos + count]
+        if len(value) != count:
+            raise ValueError("unexpected end of data")
+        self.pos += count
+        return value
+
+    def name(self) -> bytes:
+        return self.bytes(self.uleb())
+
+    def done(self) -> bool:
+        return self.pos >= len(self.data)
+
+
+if __name__ == "__main__":
+    main()

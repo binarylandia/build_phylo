@@ -86,6 +86,7 @@ RUN set -euxo pipefail >/dev/null \
 # archives require it through its pkg-config module openmp, and their consumer
 # check links it; programs that link the OpenMP archives install it from the
 # same staticbourg release.
+ENV OPENMP_RUNTIME="libomp"
 ENV OPENMP_VERSION="23.1.4"
 ENV OPENMP_URL="https://github.com/binarylandia/staticbourg/releases/download/2026-10-27_19-17-50/openmp-23.1.4-static-x86_64-unknown-linux-gnu-2026-10-27_19-17-50.tar.xz"
 ENV OPENMP_SHA256="10e623d1ac9898f951b76a5a1bd61669d3ef310651d4611431d6c13995685309"
@@ -112,13 +113,25 @@ RUN set -euxo pipefail >/dev/null \
   >"${LLVM_DIR}/bin/${TRIPLET}.cfg" \
 && "${LLVM_DIR}/bin/clang++" --target="${TRIPLET}" -print-file-name=libstdc++.a | grep -q '^/'
 
+ENV CMAKE_SYSTEM_NAME="Linux"
 ENV CC="${LLVM_DIR}/bin/clang --target=${TRIPLET}"
 ENV CXX="${LLVM_DIR}/bin/clang++ --target=${TRIPLET}"
 ENV AR="${LLVM_DIR}/bin/llvm-ar"
+ENV LD="${LLVM_DIR}/bin/ld.lld"
 ENV NM="${LLVM_DIR}/bin/llvm-nm"
+ENV OBJCOPY="${LLVM_DIR}/bin/llvm-objcopy"
 ENV OBJDUMP="${LLVM_DIR}/bin/llvm-objdump"
 ENV RANLIB="${LLVM_DIR}/bin/llvm-ranlib"
 ENV READELF="${LLVM_DIR}/bin/llvm-readelf"
+ENV READOBJ="${LLVM_DIR}/bin/llvm-readobj"
+
+# The C++ runtime of the runtime archive (scripts/main): the static libstdc++ of
+# the GCC toolchain, with the GCC license (share/gcc/), and the system libraries
+# that it and zlib need.
+ENV CXX_RUNTIME_LIBS="libstdc++.a"
+ENV CXX_RUNTIME_LICENSE="gcc"
+ENV CXX_RUNTIME_VERSION="GCC ${GCC_VERSION}"
+ENV SYSTEM_LIBS="-lm -lpthread"
 ENV TARGET_RUNNER=""
 
 

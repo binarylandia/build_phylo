@@ -7,7 +7,12 @@
 // duplicate symbols.
 #pragma once
 
+// The libraries compile with hidden symbols (scripts/main); the functions of
+// tt_build.h are the only ones with default visibility, which the archive keeps
+// external.
+#pragma GCC visibility push(default)
 #include <tt_build.h>
+#pragma GCC visibility pop
 
 #include <algorithm>
 #include <atomic>

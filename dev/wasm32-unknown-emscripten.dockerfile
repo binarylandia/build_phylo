@@ -89,6 +89,10 @@ ENV CC="emcc"
 ENV CXX="em++"
 ENV AR="emar"
 ENV NM="emnm"
+# wasm-ld for the relocatable link of each library archive, and llvm-readobj
+# for its checks, from the LLVM of Emscripten.
+ENV LD="/opt/emscripten/bin/wasm-ld"
+ENV READOBJ="/opt/emscripten/bin/llvm-readobj"
 ENV RANLIB="emranlib"
 ENV TARGET_CPU_FLAGS=""
 ENV TARGET_RUNNER="node"
