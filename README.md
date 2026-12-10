@@ -4,7 +4,7 @@
 
 Builds the tree inference libraries [CMAPLE](https://github.com/iqtree/cmaple), IQ-TREE, and FastTree as patched static archives with one C interface, `include/tt_build.h`, for programs that call them in-process, such as [TreeTime](https://github.com/neherlab/treetime). Each archive holds the library and a C++ shim that catches every exception and reports a status, so a program in C or Rust links it without a C++ toolchain and no exception crosses into the caller.
 
-This release line has CMAPLE for `x86_64-unknown-linux-gnu` and `wasm32-unknown-emscripten`.
+This release line has CMAPLE for Linux (`x86_64` and `aarch64`, glibc and musl), macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), Windows (`x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`, `x86_64-win7-windows-gnu`), and `wasm32-unknown-emscripten`.
 
 ## Release versions
 
@@ -30,7 +30,7 @@ The interface version is `TT_BUILD_INTERFACE_VERSION` of `tt_build.h`; the build
 Each library has two variants with the same functions, and a program links one of them:
 
 - **Single-threaded**: `libtt_<lib>.a` with the pkg-config module `tt_<lib>`, on every target. It accepts only 1 thread
-- **OpenMP**: `libtt_<lib>_omp.a` with the pkg-config module `tt_<lib>_omp`, on the native targets and for WebAssembly modules with threads. It runs the library with the thread count of the request, from 1 to the CPU cores that the OpenMP runtime detects
+- **OpenMP**: `libtt_<lib>_omp.a` with the pkg-config module `tt_<lib>_omp`, on the native targets with a static OpenMP runtime (see [OpenMP runtime](#openmp-runtime)) and for WebAssembly modules with threads. It runs the library with the thread count of the request, from 1 to the CPU cores that the OpenMP runtime detects
 
 The CMAPLE archives read the model name (`JC`, `GTR`, or `UNREST`) and no options, and build the tree with the defaults of the `cmaple` program (normal tree search, no shallow search, bifurcating tree). The OpenMP archive gives the thread count to the parallel placement and to the parallel tree search, as `cmaple -nt <threads>` does, so its tree can differ from the tree of 1 thread.
 
@@ -46,7 +46,7 @@ The variants, with the flavor of their archive names and the suffix of their lib
 | Variant  | Flavor    | Suffix | Targets     | Runtime archive | Library threads                          |
 | -------- | --------- | ------ | ----------- | --------------- | ---------------------------------------- |
 | `plain`  |           |        | all         | plain           | 1                                        |
-| `omp`    | `-omp`    | `_omp` | native      | plain           | OpenMP, with LLVM libomp                 |
+| `omp`    | `-omp`    | `_omp` | native      | plain           | OpenMP, with LLVM libomp or GCC libgomp  |
 | `mt`     | `-mt`     |        | WebAssembly | `-mt`           | 1, in a module with threads              |
 | `mt-omp` | `-mt-omp` | `_omp` | WebAssembly | `-mt`           | OpenMP, with the libopenmp of Emscripten |
 
@@ -56,7 +56,10 @@ The runtimes ship once per module beside the library archives and never inside t
 
 | Target                      | Runtime archive                                                       |
 | --------------------------- | --------------------------------------------------------------------- |
-| `x86_64-unknown-linux-gnu`  | `libstdc++.a` of GCC 16.2.0 (crosstool-NG toolchain) and zlib 1.3.2   |
+| Linux (gnu and musl)        | `libstdc++.a` of GCC 16.2.0 (crosstool-NG toolchain) and zlib 1.3.2   |
+| macOS                       | zlib 1.3.2; the programs load the libc++ of macOS                     |
+| `*-pc-windows-gnullvm`      | `libc++.a` and `libunwind.a` of llvm-mingw 23.1.4, and zlib 1.3.2     |
+| `x86_64-win7-windows-gnu`   | `libstdc++.a` and `libgomp.a` of MinGW GCC 16.2.0, and zlib 1.3.2     |
 | `wasm32-unknown-emscripten` | zlib 1.3.2; Emscripten links its own libc++ and libc++abi             |
 
 The pkg-config file of a library requires the runtime of the same release, so `pkg-config --static --libs tt_cmaple` prints both, in link order.
@@ -65,8 +68,19 @@ The pkg-config file of a library requires the runtime of the same release, so `p
 
 The OpenMP archives contain no OpenMP runtime; the program links one runtime for all of them:
 
-- Native targets: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-10-27_19-17-50`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked staticbourg archive. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it
+- Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-10-27_19-17-50`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked staticbourg archive. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it
+- `x86_64-win7-windows-gnu`: the static libgomp of MinGW GCC 16.2.0, which the runtime archive ships, with the winpthreads library of the mingw-w64 sysroot. LLVM builds no static libomp for Windows, so GCC compiles CMAPLE and its shim for this OpenMP archive, and `tt_cmaple_omp.pc` names `-lgomp -lpthread`. A program never links libomp and libgomp together
+- `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`: no OpenMP archive. No static libomp exists for Windows. The GCC-compiled OpenMP archive of `x86_64-win7-windows-gnu` (msvcrt.dll) links into an llvm-mingw program with only system DLLs, but its consumer check ends with "Windows error: Invalid parameter" (the build record field `openmp_unavailable`); binarylandia has no aarch64 MinGW GCC
 - WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. `tt_cmaple_omp.pc` names `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop
+
+### Exported symbols
+
+Each library archive defines no external symbol beyond `tt_<lib>_build` and `tt_<lib>_free_result`, so that the archives of several libraries link into one program although they bundle the same code (CMAPLE and IQ-TREE both carry NCL, and share helper functions). The libraries compile with `-fvisibility=hidden`, and the shim declares the functions of `tt_build.h` with default visibility. Then `scripts/main` (`link_library_archive`) makes every other symbol private:
+
+- ELF (Linux) and WebAssembly: one relocatable link (`ld.lld -r`, `wasm-ld -r`) merges the library into one object, which resolves its COMDAT groups. Then every other defined symbol becomes local (`llvm-objcopy --localize-symbols`, `scripts/wasm-localize`, which rewrites the symbol flags of the WebAssembly linking section because `llvm-objcopy` edits only the sections there). Weak undefined references stay global, because libstdc++ detects threads through them. An ELF common symbol (the lock of an unnamed OpenMP critical construct) cannot be local in a relocatable object, so it gets the prefix of the Mach-O and COFF archives. The archive holds this one object; the program link drops the code that it does not call (`-ffunction-sections -fdata-sections`)
+- Mach-O and COFF (macOS, Windows): lld has no relocatable link for them, so every other external symbol of the library objects gets the prefix `__phylo_<lib>_` (`llvm-objcopy --redefine-syms`), in its definition and in every reference
+
+Every build checks this with `llvm-nm`. On Windows it also checks that no object carries an export directive.
 
 ### Linking
 
@@ -75,9 +89,18 @@ The OpenMP archives contain no OpenMP runtime; the program links one runtime for
 
 ## Compilation
 
-- `x86_64-unknown-linux-gnu`: clang of LLVM 23.1.4 ([binarylandia/build_llvm](https://github.com/binarylandia/build_llvm), release `llvm-23.1.4-2026-10-27_17-07-15`) on the glibc 2.17 sysroot and the GCC 16.2.0 runtime of [binarylandia/build_crosstool-ng](https://github.com/binarylandia/build_crosstool-ng), with `-march=x86-64-v2`, the CPU baseline of the programs that link the archives
+Every native target compiles with clang of LLVM 23.1.4 ([binarylandia/build_llvm](https://github.com/binarylandia/build_llvm), release `llvm-23.1.4-2026-10-27_17-07-15`), with the CPU baseline of TreeTime's shipped programs (`dev/lib/dist-flags.sh` of TreeTime):
+
+- Linux: the glibc 2.17 or musl sysroot and the GCC 16.2.0 runtime of [binarylandia/build_crosstool-ng](https://github.com/binarylandia/build_crosstool-ng); `-march=x86-64-v2`, or `-march=armv8-a -moutline-atomics` on aarch64. The aarch64 checks run in `qemu-aarch64`
+- macOS: the SDK 11.1 and wrappers of [binarylandia/build_osxcross](https://github.com/binarylandia/build_osxcross), for macOS 10.12 (x86_64, `-march=x86-64-v2`) and 11.0 (aarch64, `-mcpu=apple-m1`). The consumer check links and is not run
+- `*-pc-windows-gnullvm`: the llvm-mingw of the same LLVM release (UCRT, libc++, libunwind); `-march=x86-64-v2`, or `-march=armv8-a+lse` on aarch64. The x86_64 check runs in Wine; the aarch64 check links only
+- `x86_64-win7-windows-gnu`: the sysroot (msvcrt.dll, Windows 7) and libstdc++ of the MinGW GCC 16.2.0 of build_crosstool-ng, `-march=x86-64-v2`; the OpenMP archive compiles with that GCC. The consumer check links with the GCC driver and runs in Wine
 - `wasm32-unknown-emscripten`: Emscripten 6.0.13, the version of TreeTime's tool pins
-- Flags: `-g0 -O3 -ftree-vectorize -funroll-loops`, plus `-fPIC` on native targets; no LTO, because the objects of an archive must be machine code that any linker links
+- Flags: `-g0 -O3 -ftree-vectorize -funroll-loops -fvisibility=hidden`, plus `-fPIC -ffunction-sections -fdata-sections` on native targets
+
+### Link-time optimization
+
+On Linux, the libraries compile with `-flto`, and the relocatable link of each archive (`ld.lld -r --lto-O3`) optimizes the whole library and writes machine code. The archives never hold bitcode, which only the linker of the same LLVM links, while TreeTime links them with rustc and Emscripten. The `cmaple` program of the patched CMAPLE, built for `x86_64-unknown-linux-gnu` with OpenMP, took 746.6 s without and 598.3 s with LTO on the 2000 RSV-A sequences of TreeTime's `data/rsv/a/2000` with 4 threads (one run each, on a shared build machine under load, with the same tree), so LTO stays on where the archive has a relocatable link with LTO. Mach-O and COFF have no relocatable link in lld, so the macOS and Windows archives hold the objects of each source file. WebAssembly stays without LTO, because no timing covers it.
 
 CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim with the same flags) from the commit of `pins/cmaple.yaml`, with zlib of the runtime archive in place of its bundled zlib 1.2.7, and the patches of `patches/cmaple/`, applied in file name order with `patch --fuzz=0`. Each patch has one purpose, its reason, its upstream status, and the check to repeat on a version bump in its header:
 
@@ -90,19 +113,24 @@ CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim wit
 - `0007-progress-and-cancel.patch`: the inference reports its progress to a handler that can stop it, per placed sample and per node of each search traversal, and never inside an OpenMP parallel region
 - `0008-parallel-region-exceptions.patch`: an exception inside an OpenMP parallel region or critical construct is caught there and rethrown after the construct, so it reaches the shim instead of ending the program
 - `0009-parallel-spr-order.patch`: the parallel tree search applies SPR moves of the same improvement in node order, so the tree does not depend on the thread timing
+- `0010-windows-header-case.patch`: the Windows header is included as `windows.h`, the file name of the mingw-w64 sysroots, so the Windows targets compile on a case-sensitive file system
 
 ## Checks
 
 Every build checks each archive:
 
-- the compile commands of the library and the shim produce machine code (no `-flto`), carry the CPU flags of the target and none beyond it, and on WebAssembly carry `-fwasm-exceptions` in the legacy encoding
+- the compile commands of the library and the shim compile with `-flto` exactly on the targets with link-time optimization, carry the CPU flags of the target and none beyond it, and on WebAssembly carry `-fwasm-exceptions` in the legacy encoding
 - on x86_64, the library code uses no AVX registers
-- the library archive defines `tt_<lib>_build` and `tt_<lib>_free_result`, and no zlib function
-- an OpenMP archive has parallel regions (calls of `__kmpc_fork_call`), and a single-threaded archive calls no OpenMP function
+- every member of the library archive is an object file of machine code
+- the library archive defines `tt_<lib>_build` and `tt_<lib>_free_result`, no other external symbol beyond the private prefix of Mach-O and COFF (see [Exported symbols](#exported-symbols)), and no zlib function, also as a local symbol
+- an OpenMP archive has parallel regions (calls of `__kmpc_fork_call` for libomp, `GOMP_parallel` for libgomp), and a single-threaded archive calls no OpenMP function
+- macOS: no object needs a newer macOS than the deployment target; Windows: no object carries an export directive
 - pkg-config, with the pkg-config files of the library and the runtime as its only search path, prints the release version and the folders and libraries of both archives
 - a C program (`scripts/consumer-check.c`) links the library archive, its runtime archive, and for an OpenMP archive the OpenMP runtime with the flags of their pkg-config files, and checks the interface in one process: a tree for a good alignment; `TT_STATUS_INVALID_INPUT` for a letter that the library rejects, which it raises as a C++ exception inside the archive, and for unequal lengths, bad names, and too few sequences; `TT_STATUS_INVALID_PARAMETERS` for a bad model and thread count (2 for a single-threaded archive, more than the CPU cores for an OpenMP archive); the first tree byte for byte again; `TT_STATUS_CANCELLED` for a cancel during the search and at the first question; the first tree again after the cancels; log lines, a progress that grows to 1, and questions to `is_cancelled`. Its stdout and stderr must stay empty
 - an OpenMP archive runs every request of the program with 4 threads, and also builds the tree of a 1200-sequence alignment twice, whose sequences after the first 1000 CMAPLE places in parallel: both trees must be the same
-- Linux: the program links with the static unwinder, needs no shared library beyond glibc 2.17 (no `libgcc_s.so.1`, no `libstdc++.so.6`), and runs the checks on the main thread and on a second thread
+- Linux: the glibc program links with the static unwinder and needs no shared library beyond glibc 2.17 (no `libgcc_s.so.1`, no `libstdc++.so.6`), the musl program links statically; both run the checks on the main thread and on a second thread
+- macOS: the program loads only `libSystem` and the `libc++` of the system, with the deployment target as its minimum macOS version
+- Windows: the program links statically and imports only system DLLs: `KERNEL32.dll` and the UCRT on the gnullvm targets, the DLLs of Windows 7 with `msvcrt.dll` on `x86_64-win7-windows-gnu`, and exports nothing
 - WebAssembly: the program links as a module of each variant and runs in Node; the modules with threads run the checks on the main thread and on a pthread, and the single-threaded module also runs in Bun
 
 ## Building and releasing
@@ -110,6 +138,7 @@ Every build checks each archive:
 ```bash
 CROSS_TARGET=x86_64-unknown-linux-gnu ./build
 CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'VARIANTS=omp ./scripts/main'
+CROSS_TARGET=aarch64-apple-darwin ./build
 CROSS_TARGET=wasm32-unknown-emscripten ./build
 CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/main'
 
@@ -118,7 +147,7 @@ CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/m
 ./scripts/release <build time>
 ```
 
-- Native and WebAssembly archives build with different build times and become different releases
+- Native and WebAssembly archives build with different build times and become different releases; the native targets (one image per target in `dev/<target>.dockerfile`) share one build time through `BUILD_TIME`
 - The base images are pinned by digest, and every download by sha256: the sources of `pins/*.yaml`, and the toolchains, the libomp of staticbourg, Node, Bun, and yq of the build images. `scripts/check-downloads` fails for a file that downloads without such a check. The Debian packages of the images come from the Debian mirrors, signed by the Debian archive keys, and are not pinned
 - `share/gcc/` holds the license of the GCC runtime libraries (GPL-3.0 with the GCC Runtime Library Exception 3.1) from the `releases/gcc-16.2.0` tag of GCC, which the runtime archives carry for `libstdc++.a`
 - Archives list their files in sorted order with one owner and the commit time, so the same files give the same archive
