@@ -1,0 +1,72 @@
+The kernel files instantiate no std::nth_element that other files share.
+
+The run-time dispatch compiles each kernel file with the CPU flags of its
+kernel (-mavx, -mfma, -mavx512f -mfma) and everything else with the CPU
+baseline. The robust likelihood of phylokernelnew.h calls std::nth_element on
+doubles, which every kernel file and the baseline files instantiate as the same
+COMDAT function; the linker keeps one copy, possibly the VEX-encoded copy of a
+kernel file, which the baseline code then calls on CPUs without AVX. The kernel
+now calls nthElementOutsideKernel(), which phylotree.cpp defines with the
+baseline flags.
+
+Upstream: not submitted.
+On a version bump: the AVX check of scripts/checks.sh names every function with
+AVX instructions that a library without AVX also defines.
+
+diff --git a/tree/phylokernelnew.h b/tree/phylokernelnew.h
+index ade8fb5..384873f 100644
+--- a/tree/phylokernelnew.h
++++ b/tree/phylokernelnew.h
+@@ -3229,7 +3229,7 @@ double PhyloTree::computeLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_branch,
+             }
+         }
+         ASSERT(site == sites);
+-        nth_element(_site_lh, _site_lh + sites_drop, _site_lh + sites);
++        nthElementOutsideKernel(_site_lh, _site_lh + sites_drop, _site_lh + sites);
+         tree_lh = 0.0;
+         for (size_t i = sites_drop; i < sites; i++) {
+             tree_lh += _site_lh[i];
+@@ -3246,7 +3246,7 @@ double PhyloTree::computeLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_branch,
+             }
+         }
+         ASSERT(site == sites);
+-        nth_element(_site_lh, _site_lh + sites/2, _site_lh + sites);
++        nthElementOutsideKernel(_site_lh, _site_lh + sites/2, _site_lh + sites);
+         if ((sites & 1) == 1) {
+             // odd number of sites
+             tree_lh = _site_lh[sites/2];
+diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
+index 106efa1..47340b9 100644
+--- a/tree/phylotree.cpp
++++ b/tree/phylotree.cpp
+@@ -1287,6 +1287,10 @@ Node *findFirstFarLeaf(Node *node, Node *dad = nullptr) {
+     
+ }
+ 
++void nthElementOutsideKernel(double *first, double *nth, double *last) {
++    nth_element(first, nth, last);
++}
++
+ double PhyloTree::computeLikelihood(double *pattern_lh, bool save_log_value) {
+     reportProgress();
+     ASSERT(model);
+diff --git a/tree/phylotree.h b/tree/phylotree.h
+index 53775f7..aa3b23d 100644
+--- a/tree/phylotree.h
++++ b/tree/phylotree.h
+@@ -129,6 +129,15 @@ inline T *iqtree_aligned_alloc(size_t size) {
+     return (T*)mem;
+ }
+ 
++/**
++        std::nth_element of doubles, compiled outside the kernel files. A kernel
++        file compiles with the CPU flags of its kernel (-mavx, -mfma,
++        -mavx512f), and the linker keeps one copy of each std template that
++        several files instantiate, possibly the copy of a kernel file, which
++        then runs on CPUs without these instructions.
++ */
++void nthElementOutsideKernel(double *first, double *nth, double *last);
++
+ template <class T> T* ensure_aligned_allocated(T* & ptr, long long int size) {
+     if (ptr == nullptr) {
+         ptr = iqtree_aligned_alloc<T>(size);
