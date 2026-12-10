@@ -1,0 +1,309 @@
+A progress handler sees the stage and the progress of an analysis and can stop
+it.
+
+The library entry runs for minutes on large alignments, and its caller must show
+the progress and stop a run within about 2 s, which IQ-TREE offers only through
+its console progress display. setProgressHandler() installs a handler that the
+analysis calls with its stage (options, alignment, model, start trees, search)
+and the fraction of the stage done: per parsimony tree, initial tree, and
+NNI-optimized tree of the candidate set, per search iteration, NNI round,
+evaluated NNI branch, optimized branch, and model optimization round. The
+handler may throw to stop the analysis; the exception reaches the caller of the
+library entry, and the stage tells the caller which part of the request failed.
+The handler is never called inside an OpenMP parallel region, from which no
+exception may escape.
+
+Upstream: not submitted.
+On a version bump: check that the hooks still sit in the loops of
+initCandidateTreeSet, doTreeSearch, optimizeNNI, evaluateNNIs,
+optimizeOneBranch, and ModelFactory::optimizeParameters, and that the stage
+markers of build_phylogenetic and runTreeReconstruction still precede the
+alignment, the model, and the start trees.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index d89810b..54f2db6 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -3398,6 +3398,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     
+     extern VerboseMode verbose_mode;
+     progress_display::setProgressDisplay(false);
++    startStage(STAGE_OPTIONS);
+ 
+     string out_prefix_str = prog + "_" + convertIntToString(rand_seed);
+     Params::getInstance().out_prefix = (char *) out_prefix_str.c_str();
+@@ -3598,6 +3599,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     
+     Params params = Params::getInstance();
+     IQTree *tree;
++    startStage(STAGE_ALIGNMENT);
+     Alignment *alignment = new Alignment(names, seqs, params.sequence_type, params.model_name);
+     bool align_is_given = true;
+     ModelCheckpoint* model_info = NULL;
+diff --git a/main/phyloanalysis.cpp b/main/phyloanalysis.cpp
+index 6e8c6a3..02b6c69 100644
+--- a/main/phyloanalysis.cpp
++++ b/main/phyloanalysis.cpp
+@@ -3582,10 +3582,12 @@ void runTreeReconstruction(Params &params, IQTree* &iqtree) {
+ 
+     /*********************** INITIAL MODEL OPTIMIZATION *****************/
+     if (!iqtree->getModelFactory()) {
++        startStage(STAGE_MODEL);
+         ModelsBlock *models_block = readModelsDefinition(params);
+         iqtree->initializeModel(params, iqtree->aln->model_name, models_block);
+         delete models_block;
+     }
++    startStage(STAGE_START_TREES);
+ 
+ //    iqtree.restoreCheckpoint();
+ 
+diff --git a/model/modelfactory.cpp b/model/modelfactory.cpp
+index 56b20f1..15cbdc2 100644
+--- a/model/modelfactory.cpp
++++ b/model/modelfactory.cpp
+@@ -1634,6 +1634,7 @@ double ModelFactory::optimizeParameters(int fixed_len, bool write_info,
+ #endif
+     
+     for (i = 2; i < tree->params->num_param_iterations; i++) {
++        reportProgress();
+         double new_lh;
+ 
+         // changed to opimise edge length first, and then Q,W,R inside the loop
+diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
+index 69d1562..1a35ab3 100644
+--- a/tree/iqtree.cpp
++++ b/tree/iqtree.cpp
+@@ -830,6 +830,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+ 
+ //    unsigned long curNumTrees = candidateTrees.size();
+     for (int treeNr = 1; treeNr <= nParTrees; treeNr++) {
++        reportProgress(0.2 * (treeNr - 1) / nParTrees);
+         int parRandSeed = Params::getInstance().ran_seed + processID * nParTrees + treeNr;
+         string curParsTree;
+ 
+@@ -900,6 +901,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+     startTime = getRealTime();
+ 
+     for (vector<string>::iterator it = initTreeStrings.begin(); it != initTreeStrings.end(); ++it) {
++        reportProgress(0.2 + 0.3 * (it - initTreeStrings.begin()) / initTreeStrings.size());
+         string treeString;
+         double score;
+         readTreeString(*it);
+@@ -944,6 +946,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+     vector<string>::iterator it;
+ 
+     for (it = bestInitTrees.begin(); it != bestInitTrees.end(); it++) {
++        reportProgress(0.5 + 0.5 * (it - bestInitTrees.begin()) / bestInitTrees.size());
+         readTreeString(*it);
+ //        optimizeBranches();
+ //        cout << "curScore: " << curScore << "  Tree before NNI: " << getTreeString() << endl;
+@@ -2485,6 +2488,7 @@ double IQTree::doTreeSearch() {
+     }
+     ASSERT(candidateTrees.size() != 0);
+     cout << "Finish initializing candidate tree set (" << candidateTrees.size() << ")" << endl;
++    startStage(STAGE_SEARCH);
+ 
+ 
+     cout << "Current best tree score: " << candidateTrees.getBestScore() << " / CPU time: " <<
+@@ -2544,6 +2548,7 @@ double IQTree::doTreeSearch() {
+     stop_rule.getUFBootCountCheck(ufboot_count, ufboot_count_check);
+ 
+     while (!stop_rule.meetStopCondition(stop_rule.getCurIt(), cur_correlation)) {
++        reportProgress(stop_rule.getProgress(stop_rule.getCurIt()));
+ 
+         searchinfo.curIter = stop_rule.getCurIt();
+         // estimate logl_cutoff for bootstrap
+@@ -3290,6 +3295,7 @@ pair<int, int> IQTree::optimizeNNI(bool speedNNI) {
+     initProgress(MAXSTEPS, "Optimizing NNI", "done", "step");
+     double originalScore = curScore;
+     for (numSteps = 1; numSteps <= MAXSTEPS; numSteps++) {
++        reportProgress();
+ 
+ //        cout << "numSteps = " << numSteps << endl;
+         double oldScore = curScore;
+@@ -3720,6 +3726,7 @@ int IQTree::getDelete() const {
+ 
+ void IQTree::evaluateNNIs(Branches &nniBranches, vector<NNIMove>  &positiveNNIs) {
+     for (Branches::iterator it = nniBranches.begin(); it != nniBranches.end(); it++) {
++        reportProgress();
+         NNIMove nni = getBestNNIForBran((PhyloNode*) it->second.first, (PhyloNode*) it->second.second, nullptr);
+         if (nni.newloglh > curScore) {
+             positiveNNIs.push_back(nni);
+diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
+index 7d97ee1..0ad8660 100644
+--- a/tree/phylotree.cpp
++++ b/tree/phylotree.cpp
+@@ -2639,6 +2639,7 @@ int PhyloTree::getNBranchParameters(int brlen_type) {
+ }
+ 
+ void PhyloTree::optimizeOneBranch(PhyloNode *node1, PhyloNode *node2, bool clearLH, int maxNRStep) {
++    reportProgress();
+ 
+     if (rooted && (node1 == root || node2 == root))
+         return; // does not optimize virtual branch from root
+diff --git a/utils/stoprule.cpp b/utils/stoprule.cpp
+index 569e1f3..c893e84 100644
+--- a/utils/stoprule.cpp
++++ b/utils/stoprule.cpp
+@@ -111,6 +111,29 @@ void StopRule::restoreCheckpoint() {
+ //	}
+ //}
+ 
++double StopRule::getProgress(int cur_iteration) {
++	double fraction = 0.0;
++	switch (stop_condition) {
++		case SC_FIXED_ITERATION:
++			fraction = (min_iteration > 0) ? double(cur_iteration) / min_iteration : 1.0;
++			break;
++		case SC_WEIBULL:
++			fraction = double(cur_iteration) / max(1, predicted_iteration > 0 ? predicted_iteration : min_iteration);
++			break;
++		case SC_UNSUCCESS_ITERATION:
++			fraction = double(cur_iteration - getLastImprovedIteration()) / max(1, unsuccess_iteration);
++			break;
++		case SC_BOOTSTRAP_CORRELATION:
++			fraction = max(double(cur_iteration - getLastImprovedIteration()) / max(1, unsuccess_iteration),
++			               double(cur_iteration) / max(1, max_iteration));
++			break;
++		case SC_REAL_TIME:
++			fraction = (max_run_time > 0) ? (getRealTime() - start_real_time) / max_run_time : 1.0;
++			break;
++	}
++	return min(max(fraction, 0.0), 1.0);
++}
++
+ bool StopRule::meetStopCondition(int cur_iteration, double cur_correlation) {
+ 	if (should_stop) {
+ 		return true;
+diff --git a/utils/stoprule.h b/utils/stoprule.h
+index 7cb9ea5..ed4d286 100644
+--- a/utils/stoprule.h
++++ b/utils/stoprule.h
+@@ -72,6 +72,14 @@ public:
+ 	*/
+ 	int getLastImprovedIteration();
+ 
++	/**
++		Estimate the fraction of the search done, for a progress report
++		@param cur_iteration current iteration number
++		@return the fraction (0 to 1): of the iterations for a fixed count, of
++		the unsuccessful iterations that stop the search, or of the run time
++	*/
++	double getProgress(int cur_iteration);
++
+ 	/**
+ 		main function to check the stop condition
+ 		@param current_iteration current iteration number
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index 6eb0cd3..309f163 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -38,6 +38,9 @@
+     #endif
+ #endif
+ #include <thread>
++#ifdef _OPENMP
++#include <omp.h>
++#endif
+ 
+ 
+ #if defined(Backtrace_FOUND)
+@@ -7640,6 +7643,43 @@ void Params::setDefault() {
+     cmaple_output_MAT = false;
+ }
+ 
++namespace {
++ProgressHandler progress_handler = nullptr;
++void *progress_ctx = nullptr;
++AnalysisStage progress_stage = STAGE_OPTIONS;
++double progress_fraction = 0.0;
++}
++
++void setProgressHandler(ProgressHandler handler, void *ctx) {
++    progress_handler = handler;
++    progress_ctx = ctx;
++    progress_stage = STAGE_OPTIONS;
++    progress_fraction = 0.0;
++}
++
++void startStage(AnalysisStage stage) {
++    progress_stage = stage;
++    progress_fraction = 0.0;
++    reportProgress();
++}
++
++void reportProgress(double fraction) {
++    if (fraction > progress_fraction)
++        progress_fraction = min(fraction, 1.0);
++    reportProgress();
++}
++
++void reportProgress() {
++    if (progress_handler == nullptr)
++        return;
++#ifdef _OPENMP
++    // also inside an inactive parallel region (one thread)
++    if (omp_get_level() > 0)
++        return;
++#endif
++    progress_handler(progress_ctx, progress_stage, progress_fraction);
++}
++
+ int countPhysicalCPUCores() {
+     #ifdef _OPENMP
+     return omp_get_num_procs();
+diff --git a/utils/tools.h b/utils/tools.h
+index 5704080..ca0e9e7 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -3064,6 +3064,50 @@ void outError(const char *error, string msg, bool quit = true);
+ void outWarning(const char *warn);
+ void outWarning(string warn);
+ 
++/**
++        The stages of an analysis, in their order, as a progress handler sees them
++ */
++enum AnalysisStage {
++    STAGE_OPTIONS,     // reading the options
++    STAGE_ALIGNMENT,   // reading and checking the alignment
++    STAGE_MODEL,       // building the substitution model
++    STAGE_START_TREES, // distances, start trees, initial model parameters
++    STAGE_SEARCH       // the tree search
++};
++
++/**
++        A handler of the progress of an analysis. It receives the stage and the
++        fraction of the stage done (0 to 1), and may throw an exception to stop
++        the analysis: the exception reaches the caller of the analysis.
++ */
++typedef void (*ProgressHandler)(void *ctx, AnalysisStage stage, double fraction);
++
++/**
++        Set the progress handler of the analyses of this process
++        @param handler the handler, or nullptr for none
++        @param ctx the context passed to each call of the handler
++ */
++void setProgressHandler(ProgressHandler handler, void *ctx);
++
++/**
++        Start a stage of the analysis with the fraction 0 and report it
++ */
++void startStage(AnalysisStage stage);
++
++/**
++        Report the fraction of the current stage done, when it grew, and give the
++        progress handler a point to stop the analysis. Does nothing inside an
++        OpenMP parallel region, from which no exception may escape.
++        @param fraction the fraction done (0 to 1)
++ */
++void reportProgress(double fraction);
++
++/**
++        Give the progress handler a point to stop the analysis, with the fraction
++        of the last report. Does nothing inside an OpenMP parallel region.
++ */
++void reportProgress();
++
+ 
+ /** safe version of std::getline to deal with files from different platforms */ 
+ std::istream& safeGetline(std::istream& is, std::string& t);

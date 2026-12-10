@@ -1,0 +1,51 @@
+The library entry leaves signal handlers and the network library to the caller.
+
+build_phylogenetic() installed process-wide handlers for SIGABRT, SIGFPE,
+SIGILL, SIGSEGV, and SIGBUS, which replace the caller's handlers (Rust's stack
+overflow handler), and called WSAStartup()/gethostname() on Windows, which links
+ws2_32. The library prints the CPU line without the host name.
+
+Upstream: not submitted.
+On a version bump: grep build_phylogenetic() for signal( and WSAStartup.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index ab38b78..d89810b 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -3477,25 +3477,10 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+ 
+     MPIHelper::getInstance().syncRandomSeed();
+ 
+-    signal(SIGABRT, &funcAbort);
+-    signal(SIGFPE, &funcAbort);
+-    signal(SIGILL, &funcAbort);
+-    signal(SIGSEGV, &funcAbort);
+-#if !defined WIN32 && !defined _WIN32 && !defined __WIN32__ && !defined WIN64
+-    signal(SIGBUS, &funcAbort);
+-#endif
++    // The library leaves the signal handlers and the network library of the
++    // process to the caller.
+     printCopyright(cout);
+ 
+-    char hostname[100];
+-#if defined WIN32 || defined _WIN32 || defined __WIN32__ || defined WIN64
+-    WSADATA wsaData;
+-    WSAStartup(MAKEWORD(2, 2), &wsaData);
+-    gethostname(hostname, sizeof(hostname));
+-    WSACleanup();
+-#else
+-    gethostname(hostname, sizeof(hostname));
+-#endif
+-
+     instruction_set = instrset_detect();
+ #if defined(BINARY32) || defined(__NOAVX__)
+     instruction_set = min(instruction_set, (int)LK_SSE42);
+@@ -3510,7 +3495,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     }
+ #endif
+ 
+-    cout << "Host:    " << hostname << " (";
++    cout << "Host:    (";
+     switch (instruction_set) {
+     case 0: cout << "x86, "; break;
+     case 1: cout << "SSE, "; break;

@@ -1,0 +1,106 @@
+IQ-TREE builds for WebAssembly with the SSE emulation of Emscripten.
+
+vectorclass needs SSE2 or higher, and both vectorclass/instrset_detect.cpp and
+pll/hardware.c read the CPU features with the x86 instructions CPUID and XGETBV
+in inline assembly, which the WebAssembly backend cannot assemble. On
+Emscripten, the build now compiles with the SIMD instructions of WebAssembly and
+the SSE4.2 emulation of Emscripten (-msimd128 -msse4.2), without the AVX
+kernels, and the detection reports SSE4.2 without CPUID, as it already does for
+sse2neon.h on Arm.
+
+Upstream: not submitted.
+On a version bump: grep vectorclass/instrset_detect.cpp and pll/hardware.c for
+inline assembly and __ARM_NEON guards.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 900d059..b3de836 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -232,6 +232,14 @@ if (IQTREE_TARGET_ARM64)
+     set (__ARM_NEON "TRUE")
+     set (NEON 1)
+ endif()
++# WebAssembly has no CPU to detect: the SSE4.2 code runs through the SSE
++# emulation of Emscripten, which needs the SIMD instructions of WebAssembly, and
++# no AVX kernel is built.
++if (EMSCRIPTEN)
++    message("WebAssembly target: SSE4.2 through the SSE emulation of Emscripten")
++    set(IQTREE_FLAGS "${IQTREE_FLAGS} novx")
++    add_compile_options(-msimd128 -msse4.2)
++endif()
+ if (APPLE)
+     execute_process(
+       COMMAND sw_vers -productVersion
+diff --git a/pll/hardware.c b/pll/hardware.c
+index 8efd448..56c51c4 100644
+--- a/pll/hardware.c
++++ b/pll/hardware.c
+@@ -23,8 +23,8 @@ static __inline void cpuid(unsigned int op, int count,
+                          unsigned int *eax, unsigned int *ebx,
+                          unsigned int *ecx, unsigned int *edx)
+ {
+-#if defined (__ARM_NEON)
+-	/* no CPUID on Arm: pll_probe_hardware() sets the features of sse2neon.h */
++#if defined (__ARM_NEON) || defined (__EMSCRIPTEN__)
++	/* no CPUID on Arm and WebAssembly: pll_probe_hardware() sets the features */
+ 	*eax = *ebx = *ecx = *edx = 0;
+ #elif defined(WIN32) || defined(WIN64)
+ 	__int32 regs[4];
+@@ -112,7 +112,7 @@ static int pll_probe_cpu (pllHardwareInfo * hw)
+ 
+ static void pll_probe_hardware (pllHardwareInfo * hw)
+ {
+-#if defined ( __ARM_NEON )               // SSE4.2 for "sse2neon.h"
++#if defined ( __ARM_NEON ) || defined ( __EMSCRIPTEN__ ) // SSE4.2 for "sse2neon.h" or the SSE emulation of Emscripten
+   hw->vendor[12] = 0;
+   hw->has_mmx    = 1;
+   hw->has_sse    = 1;
+diff --git a/vectorclass/instrset_detect.cpp b/vectorclass/instrset_detect.cpp
+index ba714ed..5d18a84 100755
+--- a/vectorclass/instrset_detect.cpp
++++ b/vectorclass/instrset_detect.cpp
+@@ -20,7 +20,7 @@ namespace VCL_NAMESPACE {
+ // input:  eax = functionnumber, ecx = 0
+ // output: eax = output[0], ebx = output[1], ecx = output[2], edx = output[3]
+ static inline void cpuid (int output[4], int functionnumber) {	
+-#if defined(__GNUC__) && !defined ( __ARM_NEON ) || defined(__clang__) && !defined ( __ARM_NEON )             // use inline assembly, Gnu/AT&T syntax
++#if defined(__GNUC__) && !defined ( __ARM_NEON ) && !defined ( __EMSCRIPTEN__ ) || defined(__clang__) && !defined ( __ARM_NEON ) && !defined ( __EMSCRIPTEN__ )             // use inline assembly, Gnu/AT&T syntax
+ 
+    int a, b, c, d;
+    __asm("cpuid" : "=a"(a),"=b"(b),"=c"(c),"=d"(d) : "a"(functionnumber),"c"(0) : );
+@@ -33,7 +33,7 @@ static inline void cpuid (int output[4], int functionnumber) {
+ 
+     __cpuidex(output, functionnumber, 0);                  // intrinsic function for CPUID
+ 
+-#elif !defined ( __ARM_NEON )                                                      // unknown platform. try inline assembly with masm/intel syntax
++#elif !defined ( __ARM_NEON ) && !defined ( __EMSCRIPTEN__ )                                                      // unknown platform. try inline assembly with masm/intel syntax
+ 
+     __asm {
+         mov eax, functionnumber
+@@ -55,13 +55,13 @@ static inline int64_t xgetbv (int ctr) {
+ 
+     return _xgetbv(ctr);                                   // intrinsic function for XGETBV
+ 
+-#elif defined(__GNUC__) && !defined ( __ARM_NEON )                                   // use inline assembly, Gnu/AT&T syntax
++#elif defined(__GNUC__) && !defined ( __ARM_NEON ) && !defined ( __EMSCRIPTEN__ )                                   // use inline assembly, Gnu/AT&T syntax
+ 
+    uint32_t a, d;
+    __asm("xgetbv" : "=a"(a),"=d"(d) : "c"(ctr) : );
+    return a | (uint64_t(d) << 32);
+ 
+-#elif !defined ( __ARM_NEON ) // #elif defined (_WIN32)                           // other compiler. try inline assembly with masm/intel/MS syntax
++#elif !defined ( __ARM_NEON ) && !defined ( __EMSCRIPTEN__ ) // #elif defined (_WIN32)                           // other compiler. try inline assembly with masm/intel/MS syntax
+ 
+    uint32_t a, d;
+     __asm {
+@@ -100,8 +100,8 @@ int instrset_detect(void) {
+     if (iset >= 0) {
+         return iset;                                       // called before
+     }
+-#if defined( __ARM_NEON )
+-    iset = 6;                                              // no SSE4.2 for sse2neon.h
++#if defined( __ARM_NEON ) || defined( __EMSCRIPTEN__ )
++    iset = 6;                                              // SSE4.2 through sse2neon.h, or the SSE emulation of Emscripten
+ #else
+     iset = 0;                                              // default value
+     int abcd[4] = {0,0,0,0};                               // cpuid results

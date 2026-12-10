@@ -1,0 +1,41 @@
+IQTREE_CPU_FLAGS=OFF leaves the CPU flags of the files without a kernel to the
+build.
+
+CMakeLists.txt adds -msse3 (x86) or -march=armv8-a+fp+simd+crypto+crc (Arm) to
+every file. The archives must run on the CPU baseline of their consumers
+(x86-64-v2; armv8-a with -moutline-atomics on Linux, armv8-a+lse on Windows),
+which the build passes in CMAKE_C_FLAGS and CMAKE_CXX_FLAGS. The kernel files of
+the run-time dispatch (AVX_FLAGS, FMA_FLAGS) keep -mavx and -mfma. -D__SSE3
+stays: the code selects its SSE paths with it.
+
+Upstream: not submitted.
+On a version bump: check that no other set_target_properties or
+add_compile_options adds CPU flags.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index a8cade3..5d88818 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -685,6 +685,12 @@ endif()
+ # configure SSE/AVX/FMA instructions
+ ##################################################################
+ 
++# IQTREE_CPU_FLAGS=OFF leaves the CPU flags of the files without a kernel to the
++# build (its CMAKE_C_FLAGS and CMAKE_CXX_FLAGS), in place of -msse3 on x86 and
++# -march=armv8-a+fp+simd+crypto+crc on Arm. The kernel files of the run-time
++# dispatch (AVX_FLAGS, FMA_FLAGS, AVX512_FLAGS) keep their flags.
++option(IQTREE_CPU_FLAGS "Add the CPU flags of IQ-TREE to the files without a kernel" ON)
++
+ SET(AVX_FLAGS "-D__SSE3 -D__AVX")
+ if (VCC)
+     set(AVX_FLAGS "${AVX_FLAGS} /arch:AVX")
+@@ -709,7 +715,8 @@ elseif (ICC)
+ endif()
+ 
+ SET(SSE_FLAGS "-D__SSE3")
+-if (VCC)
++if (NOT IQTREE_CPU_FLAGS)
++elseif (VCC)
+     set(SSE_FLAGS "${SSE_FLAGS} /arch:SSE2 -D__SSE3__")
+ elseif (GCC OR CLANG)
+     if (__ARM_NEON)

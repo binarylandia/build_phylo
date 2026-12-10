@@ -1,0 +1,96 @@
+The library writes its log only to cout and cerr.
+
+The log tee of IQ-TREE (outstreambuf) replaces the buffer of std::cout for the
+whole process and writes a .log file; in library mode it also drops the console
+side (VB_QUIET). The library now writes to cout and cerr, which the caller
+redirects; cmust and cscreen follow cout; the verbosity is the default of the
+iqtree program (VB_MIN), so the caller's log gets the program's console output.
+outstreambuf and errstreambuf restore cout and cerr only after they replaced
+them: before, their destructors at process exit set the buffers of cout and cerr
+to null or to a buffer of an earlier call.
+
+Upstream: not submitted.
+On a version bump: grep for startLogFile, _out_buf, _err_buf, cmust, and
+cscreen.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index ee4403d..a006cbf 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -1710,7 +1710,10 @@ bool outstreambuf::is_open() {
+ }
+ 
+ outstreambuf* outstreambuf::close() {
+-    cout.rdbuf(cout_buf);
++    if (cout_buf) {
++        cout.rdbuf(cout_buf);
++        cout_buf = nullptr;
++    }
+     if ( fout.is_open()) {
+         sync();
+         fout.close();
+@@ -1750,15 +1753,19 @@ public:
+     }
+     
+     void reset() {
+-        cerr.rdbuf(cerr_buf);
++        if (cerr_buf) {
++            cerr.rdbuf(cerr_buf);
++            cerr_buf = nullptr;
++        }
+     }
+     
+     ~errstreambuf() {
+-        cerr.rdbuf(cerr_buf);
++        reset();
+     }
+     
+ protected:
+-    streambuf *cerr_buf;
++    // the buffer of cerr that init() replaced, nullptr while reset
++    streambuf *cerr_buf = nullptr;
+     streambuf *fout_buf;
+     bool new_line;
+     
+@@ -3399,11 +3406,10 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     // and no file of an earlier run resumes or refuses this run.
+     Checkpoint *checkpoint = new Checkpoint;
+ 
+-    bool append_log = false;
+-
+-    _log_file = Params::getInstance().out_prefix;
+-    _log_file += ".log";
+-    startLogFile(append_log);
++    // The library writes its log only to cout and cerr, which the caller can
++    // redirect: no log file, and cmust and cscreen write to cout.
++    cmust.rdbuf(cout.rdbuf());
++    cscreen.rdbuf(cout.rdbuf());
+     
+     char* oprefix = Params::getInstance().out_prefix;
+     
+@@ -3438,7 +3444,8 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     } else {
+         Params::getInstance().setDefault();
+     }
+-    verbose_mode = VB_QUIET; // (quiet mode)
++    // the log of the iqtree program
++    verbose_mode = VB_MIN;
+ 
+     Params::getInstance().aln_file = (char*) "";
+     Params::getInstance().model_name = model;
+diff --git a/main/outstreambuf.h b/main/outstreambuf.h
+index d94acd0..5c917e5 100644
+--- a/main/outstreambuf.h
++++ b/main/outstreambuf.h
+@@ -24,8 +24,9 @@ public:
+     
+ protected:
+     std::ofstream fout;
+-    std::streambuf *cout_buf;
+-    std::streambuf *fout_buf;
++    // the buffer of cout that open() replaced, nullptr while closed
++    std::streambuf *cout_buf = nullptr;
++    std::streambuf *fout_buf = nullptr;
+     virtual int     overflow( int c = EOF);
+     virtual int     sync();
+ };

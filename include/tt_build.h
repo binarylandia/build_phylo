@@ -45,7 +45,9 @@
  *     stdout and stderr of the process
  *   - The archive calls the callbacks one at a time, from the thread of the
  *     call or, for the log callback, from any thread of the library
- *   - The same request with the same thread count gives the same tree
+ *   - The same request with 1 thread gives the same tree. With more threads,
+ *     CMAPLE gives the same tree for the same thread count, and IQ-TREE can
+ *     give another tree on each call
  */
 #ifndef TT_BUILD_H
 #define TT_BUILD_H
@@ -128,8 +130,8 @@ typedef struct tt_build_request {
    *             list */
   size_t num_options;
   const tt_str *options;
-  /* The seed of every random choice of the library. A library with a smaller
-   * seed type takes the seed modulo its range (IQ-TREE: modulo 2^31). */
+  /* The seed of every random choice of the library. IQ-TREE takes seeds below
+   * 2^31: a seed of 2^31 or more returns TT_STATUS_INVALID_PARAMETERS. */
   uint64_t seed;
   /* The number of threads, at least 1. The single-threaded archives accept
    * only 1; the OpenMP archives accept 1 to the CPU cores that the OpenMP

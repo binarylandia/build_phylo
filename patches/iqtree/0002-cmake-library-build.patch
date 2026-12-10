@@ -1,0 +1,70 @@
+The library build (BUILD_LIB) runs no program-only step.
+
+With BUILD_LIB, CMakeLists.txt still requires lld for clang on Linux, links the
+bundled lib/libiomp5md.dll on Windows (also into decentTree), strips the static
+library, and merges the component libraries with the host scripts
+unify-static-libs.sh or the Windows .bat files. A build that merges the
+libraries itself (IQTREE_MERGE_LIB=OFF) needs none of this, and the bundled
+OpenMP DLL would add a second OpenMP runtime.
+
+Upstream: not submitted.
+On a version bump: grep CMakeLists.txt and utils/CMakeLists.txt for POST_BUILD,
+strip, libiomp5md, and find_program.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5d88818..d68ccfa 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -448,7 +448,8 @@ else()
+ endif()
+ message("Compiler version: ${CMAKE_CXX_COMPILER_VERSION}")
+ 
+-if (CLANG AND UNIX AND NOT APPLE AND NOT __ARM_NEON)
++# The library build links no program, so it needs no linker.
++if (CLANG AND UNIX AND NOT APPLE AND NOT __ARM_NEON AND NOT BUILD_LIB)
+     find_program(LLD_EXECUTABLE NAMES ld.lld lld)
+     if (LLD_EXECUTABLE)
+         message("Linker        : lld (${LLD_EXECUTABLE})")
+@@ -1036,7 +1037,7 @@ if (NOT IQTREE_FLAGS MATCHES "single")
+     if (MSVC)
+         set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /LIBPATH:${PROJECT_SOURCE_DIR}/lib")
+         set(THREAD_LIB "pthreadVC2")
+-    elseif(CLANG AND WIN32)
++    elseif(CLANG AND WIN32 AND NOT BUILD_LIB)
+         if (BINARY32)
+             target_link_libraries(iqtree3 ${PROJECT_SOURCE_DIR}/lib32/libiomp5md.dll)
+             LIST(APPEND STATIC_LIBS "${PROJECT_SOURCE_DIR}/lib32/libiomp5md.dll")
+@@ -1153,7 +1154,7 @@ if (USE_CMAPLE_AA STREQUAL "ON")
+ endif()
+ 
+ # strip the release build
+-if (NOT IQTREE_FLAGS MATCHES "nostrip" AND CMAKE_BUILD_TYPE STREQUAL "Release" AND (GCC OR CLANG) AND NOT APPLE) # strip is not necessary for MSVC
++if (NOT IQTREE_FLAGS MATCHES "nostrip" AND CMAKE_BUILD_TYPE STREQUAL "Release" AND (GCC OR CLANG) AND NOT APPLE AND NOT BUILD_LIB) # strip is not necessary for MSVC
+     if (WIN32)
+         ADD_CUSTOM_COMMAND(TARGET iqtree3 POST_BUILD COMMAND strip $<TARGET_FILE:iqtree3>)
+         if (USE_CMAPLE_AA STREQUAL "ON")
+@@ -1198,7 +1199,10 @@ endif()
+ # CREATE A STATIC LIBRARY
+ ##############################################################
+ 
+-if (BUILD_LIB)
++# IQTREE_MERGE_LIB=OFF leaves the static libraries of the library build as they
++# are, for a build that merges them itself.
++option(IQTREE_MERGE_LIB "Merge the static libraries of the library build into libiqtree.a" ON)
++if (BUILD_LIB AND IQTREE_MERGE_LIB)
+     if(APPLE)
+         add_custom_command(
+             TARGET iqtree3 POST_BUILD
+diff --git a/utils/CMakeLists.txt b/utils/CMakeLists.txt
+index 209e9ba..3f2c46e 100644
+--- a/utils/CMakeLists.txt
++++ b/utils/CMakeLists.txt
+@@ -50,7 +50,7 @@ else(ZLIB_FOUND)
+   target_link_libraries(decentTree zlibstatic)
+ endif(ZLIB_FOUND)
+ 
+-if(CLANG AND WIN32)
++if(CLANG AND WIN32 AND NOT BUILD_LIB)
+   target_link_libraries(decentTree ${PROJECT_SOURCE_DIR}/lib/libiomp5md.dll)
+ endif()
+ 

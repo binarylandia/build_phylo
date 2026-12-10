@@ -1,0 +1,234 @@
+Every exit() and abort() that the library entry reaches returns an error.
+
+In BUILD_LIB: ASSERT throws std::logic_error; the help and version options raise
+an error before they print and exit; the numerical halts (stopping rule, eigen
+decomposition, nrerror, L-BFGS-B, eigenvector check), the candidate split
+lookup, the "Tree logl gets worse" check (which also wrote debug.tree), and
+--symtest-only call outError(). The program keeps its behaviour.
+
+Not converted, with reason: C assert() of PLL, NCL, and IQ-TREE (internal
+invariants, active because IQ-TREE's release flags define no NDEBUG); exits
+reachable only in other run modes (-pll model init in pll/utils.c, PLL
+checkpoint restart, MPI, WH test -w, terrace analysis, MyReader for NEXUS files,
+mutsel); bionj.cpp (BioNj reads its input file; the default BIONJ is StartTree
+from utils/starttree).
+
+Upstream: not submitted.
+On a version bump: grep the library code for exit( and abort( and compare with
+the lists above.
+
+diff --git a/lbfgsb/lbfgsb_new.cpp b/lbfgsb/lbfgsb_new.cpp
+index a8fe1a8..b9f1102 100644
+--- a/lbfgsb/lbfgsb_new.cpp
++++ b/lbfgsb/lbfgsb_new.cpp
+@@ -54,6 +54,7 @@
+ 
+ #include "lbfgsb_new.h"
+ #include <algorithm>
++#include <stdexcept>
+ //using namespace std;
+ 
+ static int c__1 = 1;
+@@ -191,6 +192,9 @@ void lbfgsb(int n, int m, double *x, double *l, double *u, int *nbd,
+ 		return;
+ 	}
+ 	if (nREPORT <= 0) {
++#ifdef BUILD_LIB
++		throw std::runtime_error("REPORT must be > 0 (method = \"L-BFGS-B\")");
++#endif
+ 		cerr << "REPORT must be > 0 (method = \"L-BFGS-B\")" << endl;
+ 		exit(1);
+ 	}
+@@ -217,6 +221,9 @@ void lbfgsb(int n, int m, double *x, double *l, double *u, int *nbd,
+ 		if (strncmp(task, "FG", 2) == 0) {
+ 			f = fminfn(n, x, ex);
+ 			if (!isfinite(f)) {
++#ifdef BUILD_LIB
++				throw std::runtime_error("L-BFGS-B needs finite values of 'fn'");
++#endif
+ 				cerr << "L-BFGS-B needs finite values of 'fn'" << endl;
+ 				exit(1);
+ 			}
+diff --git a/main/phyloanalysis.cpp b/main/phyloanalysis.cpp
+index 8b6cce9..6e8c6a3 100644
+--- a/main/phyloanalysis.cpp
++++ b/main/phyloanalysis.cpp
+@@ -5165,8 +5165,12 @@ void doSymTest(Alignment *alignment, Params &params) {
+             }
+         }
+     }
+-    if (params.symtest_only)
++    if (params.symtest_only) {
++#ifdef BUILD_LIB
++        outError("--symtest-only stops before the tree, which the library returns");
++#endif
+         exit(EXIT_SUCCESS);
++    }
+ }
+ 
+ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Alignment *&alignment, bool align_is_given, ModelCheckpoint *model_info)
+diff --git a/model/modelgtr.cpp b/model/modelgtr.cpp
+index 8ed9525..c30dc8e 100644
+--- a/model/modelgtr.cpp
++++ b/model/modelgtr.cpp
+@@ -647,6 +647,9 @@ void ModelGTR::decomposeRateMatrix(){
+ 				zero -= eigenvalues[j] * eigenvectors[i*num_states+j];
+ 				if (fabs(zero) > 1.0e-5) {
+ 					cout << "\nERROR: Eigenvector doesn't satisfy eigenvalue equation! (gap=" << fabs(zero) << ")" << endl;
++#ifdef BUILD_LIB
++					outError("Eigenvector doesn't satisfy eigenvalue equation!");
++#endif
+ 					abort();
+ 				}
+ 			}
+diff --git a/model/modelmarkov.cpp b/model/modelmarkov.cpp
+index c1cb4df..b4bb6c4 100644
+--- a/model/modelmarkov.cpp
++++ b/model/modelmarkov.cpp
+@@ -1440,6 +1440,9 @@ void ModelMarkov::decomposeRateMatrix(){
+ 				zero -= eigenvalues[j] * eigenvectors[i*num_states+j];
+ 				if (fabs(zero) > 1.0e-5) {
+ 					cout << "\nERROR: Eigenvector doesn't satisfy eigenvalue equation! (gap=" << fabs(zero) << ")" << endl;
++#ifdef BUILD_LIB
++					outError("Eigenvector doesn't satisfy eigenvalue equation!");
++#endif
+ 					abort();
+ 				}
+ 			}
+diff --git a/tree/candidateset.cpp b/tree/candidateset.cpp
+index 2e64342..c8bfc31 100644
+--- a/tree/candidateset.cpp
++++ b/tree/candidateset.cpp
+@@ -199,6 +199,9 @@ bool CandidateSet::replaceTree(string tree, double score) {
+         if (value == 0) {
+             cout << "Cannot find split: ";
+             (*splitIt)->report(cout);
++#ifdef BUILD_LIB
++            outError("Cannot find a split of the candidate trees");
++#endif
+             exit(1);
+         } else {
+             ASSERT(sp->getWeight() >= 1);
+diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
+index 93817ee..69d1562 100644
+--- a/tree/iqtree.cpp
++++ b/tree/iqtree.cpp
+@@ -2347,6 +2347,9 @@ string IQTree::optimizeModelParameters(bool printInfo, double logl_epsilon) {
+         if (modOptScore < curScore - 1.0 && params->partition_type != TOPO_UNLINKED) {
+             cout << "  BUG: Tree logl gets worse after model optimization!" << endl;
+             cout << "  Old logl: " << curScore << " / " << "new logl: " << modOptScore << endl;
++#ifdef BUILD_LIB
++            outError("BUG: Tree logl gets worse after model optimization!");
++#endif
+             printTree("debug.tree");
+             abort();
+         } else {
+diff --git a/utils/eigendecomposition.cpp b/utils/eigendecomposition.cpp
+index b811cfd..52d6a7f 100644
+--- a/utils/eigendecomposition.cpp
++++ b/utils/eigendecomposition.cpp
+@@ -856,6 +856,9 @@ void EigenDecomposition::hqr2(int n, int low, int hgh, double **h,
+ 				break;
+ 			if (itn == 0) {
+ 				/* all eigenvalues have not converged */
++#ifdef BUILD_LIB
++				outError("The eigenvalues did not converge; please report error B to the developers");
++#endif
+ 				cout << "\n\n\nHALT: PLEASE REPORT ERROR B TO DEVELOPERS\n\n\n";
+ 				exit(1);
+ 			}
+diff --git a/utils/optimization.cpp b/utils/optimization.cpp
+index 93fb24c..c31f4eb 100644
+--- a/utils/optimization.cpp
++++ b/utils/optimization.cpp
+@@ -93,6 +93,9 @@ double tt;
+ void nrerror(const char *error_text)
+ /* Numerical Recipes standard error handler */
+ {
++#ifdef BUILD_LIB
++	outError("NUMERICAL ERROR: ", error_text);
++#endif
+ 	cerr << "NUMERICAL ERROR: " << error_text << endl;
+ 	//exit(1);
+ 	abort();
+@@ -1191,6 +1194,9 @@ void Optimization::lbfgsb(int n, int m, double *x, double *l, double *u, int *nb
+ 		return;
+ 	}
+ 	if (nREPORT <= 0) {
++#ifdef BUILD_LIB
++		outError("REPORT must be > 0 (method = \"L-BFGS-B\")");
++#endif
+ 		cerr << "REPORT must be > 0 (method = \"L-BFGS-B\")" << endl;
+ 		exit(1);
+ 	}
+@@ -1217,6 +1223,9 @@ void Optimization::lbfgsb(int n, int m, double *x, double *l, double *u, int *nb
+ 		if (strncmp(task, "FG", 2) == 0) {
+ 			f = optimGradient(n, x, g);
+ 			if (!isfinite(f)) {
++#ifdef BUILD_LIB
++				outError("L-BFGS-B needs finite values of 'fn'");
++#endif
+ 				cerr << "L-BFGS-B needs finite values of 'fn'" << endl;
+ 				exit(1);
+ 			}
+diff --git a/utils/stoprule.cpp b/utils/stoprule.cpp
+index cd8536c..569e1f3 100644
+--- a/utils/stoprule.cpp
++++ b/utils/stoprule.cpp
+@@ -248,6 +248,9 @@ void StopRule::cmpInvMat (DoubleMatrix &oriMat, DoubleMatrix &invMat, int size)
+ 		}
+ 		if (maxb == 0.0) {
+ 			/* Singular matrix */
++#ifdef BUILD_LIB
++			outError("Singular matrix in the stopping rule; please report error D to the developers");
++#endif
+ 			cout << "\n\n\nHALT: PLEASE REPORT ERROR D TO DEVELOPERS\n\n\n";
+ 			//OutStream::write(oriMat, cout);
+ 			exit(1);
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index 10f1898..6eb0cd3 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -1108,6 +1108,17 @@ void parseArg(int argc, char *argv[], Params &params) {
+     for (cnt = 1; cnt < argc; cnt++) {
+         try {
+ 
++#ifdef BUILD_LIB
++            // the library has no usage text or version option to print and exit
++            if (strcmp(argv[cnt], "-h") == 0 || strcmp(argv[cnt], "--help") == 0 || strcmp(argv[cnt], "-ho") == 0 ||
++                strcmp(argv[cnt], "-?") == 0 || strcmp(argv[cnt], "-hh") == 0 || strcmp(argv[cnt], "-hhh") == 0 ||
++                strcmp(argv[cnt], "-V") == 0 || strcmp(argv[cnt], "-version") == 0 || strcmp(argv[cnt], "--version") == 0) {
++                string err = "The \"";
++                err += argv[cnt];
++                err += "\" option prints the usage or the version of the iqtree program, which the library has not";
++                throw err;
++            }
++#endif
+             if (strcmp(argv[cnt], "-h") == 0 || strcmp(argv[cnt], "--help") == 0) {
+ #ifdef IQ_TREE
+                 usage_iqtree(argv, strcmp(argv[cnt], "--help") == 0);
+diff --git a/utils/tools.h b/utils/tools.h
+index f0050b9..5704080 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -36,6 +36,7 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <sstream>
++#include <stdexcept>
+ #include <random>
+ 
+ //#include <sys/time.h>
+@@ -54,7 +55,12 @@ inline void _my_assert(const char* expression, const char *func, const char* fil
+     char *sfile = (char*)strrchr(file, '/');
+     if (!sfile) sfile = (char*)file; else sfile++;
+     cerr << sfile << ":" << line << ": " << func << ": Assertion `" << expression << "' failed." << endl;
++#ifdef BUILD_LIB
++    // a library reports the failed assertion to its caller
++    throw std::logic_error(string(sfile) + ":" + std::to_string(line) + ": " + func + ": Assertion `" + expression + "' failed.");
++#else
+     abort();
++#endif
+ }
+  
+ #ifdef NDEBUG

@@ -1,0 +1,243 @@
+The C stdio output of the library goes to std::cout and std::cerr.
+
+PLL, the WH test, SPRNG, BIONJ, and parts of IQ-TREE write with printf, fprintf,
+puts, and putchar to stdout and stderr, which the caller of the library cannot
+redirect for one call, while all other output of IQ-TREE goes to std::cout and
+std::cerr. The library build includes utils/libconsole.h first in every file;
+its macros send the writes to stdout and stderr to the C++ streams and pass
+other files to the C stdio functions.
+
+Upstream: not submitted.
+On a version bump: check that no new C stdio function (for example vfprintf
+through a wrapper) writes to stdout or stderr: run a library call with stdout
+and stderr captured.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index d68ccfa..bff53c8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -329,6 +329,8 @@ option(BUILD_LIB "Build IQTREE library" OFF)
+ if (BUILD_LIB)
+     message("Build IQTREE library: ON")
+     add_definitions(-DBUILD_LIB)
++    # The C stdio output to stdout and stderr goes to std::cout and std::cerr.
++    add_compile_options("SHELL:-include ${PROJECT_SOURCE_DIR}/utils/libconsole.h")
+ else()
+     message("Build IQTREE library: OFF")
+ endif()
+diff --git a/utils/CMakeLists.txt b/utils/CMakeLists.txt
+index 3f2c46e..81ae047 100644
+--- a/utils/CMakeLists.txt
++++ b/utils/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(utils
++$<$<BOOL:${BUILD_LIB}>:${CMAKE_CURRENT_SOURCE_DIR}/libconsole.cpp>
+ eigendecomposition.cpp eigendecomposition.h
+ gzstream.cpp gzstream.h
+ optimization.cpp optimization.h
+diff --git a/utils/libconsole.cpp b/utils/libconsole.cpp
+new file mode 100644
+index 0000000..11fc7ec
+--- /dev/null
++++ b/utils/libconsole.cpp
+@@ -0,0 +1,117 @@
++/*
++ * The functions of libconsole.h: the C stdio output to stdout and stderr goes
++ * to std::cout and std::cerr, other files to the C stdio functions.
++ */
++#include "libconsole.h"
++
++#include <cerrno>
++#include <cstring>
++#include <iostream>
++#include <string>
++
++// The C stdio functions themselves, which libconsole.h replaces in every
++// other file.
++#undef fprintf
++#undef fputc
++#undef fputs
++#undef fwrite
++#undef perror
++#undef printf
++#undef putc
++#undef putchar
++#undef puts
++#undef vfprintf
++#undef vprintf
++
++namespace {
++
++// The C++ stream of a C stdio stream: std::cout for stdout, std::cerr for
++// stderr, nullptr for other files.
++std::ostream *console_of(FILE *stream) {
++    if (stream == stdout)
++        return &std::cout;
++    if (stream == stderr)
++        return &std::cerr;
++    return nullptr;
++}
++
++int write_text(std::ostream &out, const char *text, size_t length) {
++    out.write(text, static_cast<std::streamsize>(length));
++    return out ? static_cast<int>(length) : EOF;
++}
++
++}  // namespace
++
++extern "C" int iqtree_console_vfprintf(FILE *stream, const char *format, va_list args) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return vfprintf(stream, format, args);
++    va_list size_args;
++    va_copy(size_args, args);
++    const int length = vsnprintf(nullptr, 0, format, size_args);
++    va_end(size_args);
++    if (length < 0)
++        return length;
++    std::string text(static_cast<size_t>(length) + 1, '\0');
++    vsnprintf(&text[0], text.size(), format, args);
++    return write_text(*out, text.data(), static_cast<size_t>(length));
++}
++
++extern "C" int iqtree_console_fprintf(FILE *stream, const char *format, ...) {
++    va_list args;
++    va_start(args, format);
++    const int result = iqtree_console_vfprintf(stream, format, args);
++    va_end(args);
++    return result;
++}
++
++extern "C" int iqtree_console_vprintf(const char *format, va_list args) {
++    return iqtree_console_vfprintf(stdout, format, args);
++}
++
++extern "C" int iqtree_console_printf(const char *format, ...) {
++    va_list args;
++    va_start(args, format);
++    const int result = iqtree_console_vfprintf(stdout, format, args);
++    va_end(args);
++    return result;
++}
++
++extern "C" int iqtree_console_fputs(const char *text, FILE *stream) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return fputs(text, stream);
++    return write_text(*out, text, strlen(text)) == EOF ? EOF : 0;
++}
++
++extern "C" int iqtree_console_puts(const char *text) {
++    if (iqtree_console_fputs(text, stdout) == EOF)
++        return EOF;
++    return iqtree_console_fputc('\n', stdout) == EOF ? EOF : 0;
++}
++
++extern "C" int iqtree_console_fputc(int c, FILE *stream) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return fputc(c, stream);
++    const char ch = static_cast<char>(c);
++    return write_text(*out, &ch, 1) == EOF ? EOF : static_cast<unsigned char>(ch);
++}
++
++extern "C" int iqtree_console_putchar(int c) {
++    return iqtree_console_fputc(c, stdout);
++}
++
++extern "C" size_t iqtree_console_fwrite(const void *data, size_t size, size_t count, FILE *stream) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return fwrite(data, size, count, stream);
++    return write_text(*out, static_cast<const char *>(data), size * count) == EOF ? 0 : count;
++}
++
++extern "C" void iqtree_console_perror(const char *text) {
++    const char *reason = strerror(errno);
++    if (text != nullptr && text[0] != '\0')
++        std::cerr << text << ": ";
++    std::cerr << reason << '\n';
++}
+diff --git a/utils/libconsole.h b/utils/libconsole.h
+new file mode 100644
+index 0000000..0367bd4
+--- /dev/null
++++ b/utils/libconsole.h
+@@ -0,0 +1,77 @@
++/*
++ * The console output of the C stdio functions in the library build.
++ *
++ * The library build (BUILD_LIB) includes this header first in every source
++ * file. Its macros send what the code writes with the C stdio functions to
++ * stdout and stderr to std::cout and std::cerr instead, where all other output
++ * of IQ-TREE goes, so a caller that redirects the C++ standard streams receives
++ * all of it. Writes to other files reach the C stdio functions unchanged.
++ */
++#ifndef IQTREE_LIBCONSOLE_H
++#define IQTREE_LIBCONSOLE_H
++
++/* The C++ <cstdio> undefines macros of these names when it is included first,
++ * so it is included before the macros below, and its later inclusions keep
++ * them. */
++#ifdef __cplusplus
++#include <cstdarg>
++#include <cstddef>
++#include <cstdio>
++extern "C" {
++#else
++#include <stdarg.h>
++#include <stddef.h>
++#include <stdio.h>
++#endif
++
++int iqtree_console_vfprintf(FILE *stream, const char *format, va_list args);
++int iqtree_console_fprintf(FILE *stream, const char *format, ...);
++int iqtree_console_vprintf(const char *format, va_list args);
++int iqtree_console_printf(const char *format, ...);
++int iqtree_console_fputs(const char *text, FILE *stream);
++int iqtree_console_puts(const char *text);
++int iqtree_console_fputc(int c, FILE *stream);
++int iqtree_console_putchar(int c);
++size_t iqtree_console_fwrite(const void *data, size_t size, size_t count, FILE *stream);
++void iqtree_console_perror(const char *text);
++
++#ifdef __cplusplus
++}
++namespace std {
++using ::iqtree_console_fprintf;
++using ::iqtree_console_fputc;
++using ::iqtree_console_fputs;
++using ::iqtree_console_fwrite;
++using ::iqtree_console_perror;
++using ::iqtree_console_printf;
++using ::iqtree_console_putchar;
++using ::iqtree_console_puts;
++using ::iqtree_console_vfprintf;
++using ::iqtree_console_vprintf;
++}
++#endif
++
++#undef fprintf
++#undef fputc
++#undef fputs
++#undef fwrite
++#undef perror
++#undef printf
++#undef putc
++#undef putchar
++#undef puts
++#undef vfprintf
++#undef vprintf
++#define fprintf iqtree_console_fprintf
++#define fputc iqtree_console_fputc
++#define fputs iqtree_console_fputs
++#define fwrite iqtree_console_fwrite
++#define perror iqtree_console_perror
++#define printf iqtree_console_printf
++#define putc iqtree_console_fputc
++#define putchar iqtree_console_putchar
++#define puts iqtree_console_puts
++#define vfprintf iqtree_console_vfprintf
++#define vprintf iqtree_console_vprintf
++
++#endif /* IQTREE_LIBCONSOLE_H */

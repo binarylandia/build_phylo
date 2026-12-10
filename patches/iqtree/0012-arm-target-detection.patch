@@ -1,0 +1,109 @@
+Arm comes from the compiler target, also on Windows.
+
+CMakeLists.txt detects Arm with `uname -m` of the build machine, and only under
+APPLE and UNIX: a cross build to aarch64 (Linux, macOS, Windows) compiles the
+AVX kernels with -mavx, and a Windows build on Arm never sees Arm. The detection
+now compiles a probe for the target of the compiler. On Windows on Arm,
+pll/hardware.c called the x86 __cpuid() before its Arm check, and pll/pll.h
+included sse2neon.h without its folder utils/.
+
+Upstream: not submitted.
+On a version bump: grep CMakeLists.txt for uname and __ARM_NEON, and pll/ for
+__cpuid and sse2neon.h.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index bff53c8..900d059 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -215,18 +215,24 @@ endif()
+ #include(cmake_utls/check_neon_exists.cmake)
+ set (__ARM_NEON "FALSE")
+ set (NEON 0)
++# Arm comes from the target of the compiler, not from the build machine, so a
++# cross build to Arm (also to Windows on Arm) and a cross build from Arm get the
++# code of their target.
++include(CheckCSourceCompiles)
++set(IQTREE_SAVED_TRY_COMPILE_TARGET_TYPE "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
++set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
++check_c_source_compiles("
++#if !defined(__aarch64__) && !defined(_M_ARM64)
++#error not a 64-bit Arm target
++#endif
++int main(void) { return 0; }" IQTREE_TARGET_ARM64)
++set(CMAKE_TRY_COMPILE_TARGET_TYPE "${IQTREE_SAVED_TRY_COMPILE_TARGET_TYPE}")
++if (IQTREE_TARGET_ARM64)
++    message("ARM64 target DETECTED!")
++    set (__ARM_NEON "TRUE")
++    set (NEON 1)
++endif()
+ if (APPLE)
+-	execute_process(
+-      COMMAND uname -m
+-      RESULT_VARIABLE result
+-      OUTPUT_VARIABLE OSX_NATIVE_ARCHITECTURE
+-      OUTPUT_STRIP_TRAILING_WHITESPACE
+-	)
+-	if(OSX_NATIVE_ARCHITECTURE STREQUAL "arm64")
+-		message("APPLE SILICON (M1/M2/M3) DETECTED!")
+-        set (__ARM_NEON "TRUE")
+-        set (NEON 1)
+-    endif()
+     execute_process(
+       COMMAND sw_vers -productVersion
+       OUTPUT_VARIABLE MACOS_VERSION
+@@ -234,18 +240,6 @@ if (APPLE)
+     )
+     string(REGEX MATCH "^([0-9]+)" MACOS_MAJOR_VERSION "${MACOS_VERSION}")
+     message("macOS version: ${MACOS_VERSION} (major: ${MACOS_MAJOR_VERSION})")
+-elseif (UNIX AND NOT APPLE)  # Unix and Linux
+-    execute_process(
+-      COMMAND uname -m
+-      RESULT_VARIABLE result
+-      OUTPUT_VARIABLE OS_NATIVE_ARCHITECTURE
+-      OUTPUT_STRIP_TRAILING_WHITESPACE
+-    )
+-    if(OS_NATIVE_ARCHITECTURE STREQUAL "aarch64")
+-        message("Unix/Linux ARM64 DETECTED!")
+-	    set (__ARM_NEON "TRUE")
+-		set (NEON 1)
+-	endif()
+ endif()
+ 
+ ##################################################################
+diff --git a/pll/hardware.c b/pll/hardware.c
+index 63677fe..8efd448 100644
+--- a/pll/hardware.c
++++ b/pll/hardware.c
+@@ -23,14 +23,17 @@ static __inline void cpuid(unsigned int op, int count,
+                          unsigned int *eax, unsigned int *ebx,
+                          unsigned int *ecx, unsigned int *edx)
+ {
+-#if defined(WIN32) || defined(WIN64)
++#if defined (__ARM_NEON)
++	/* no CPUID on Arm: pll_probe_hardware() sets the features of sse2neon.h */
++	*eax = *ebx = *ecx = *edx = 0;
++#elif defined(WIN32) || defined(WIN64)
+ 	__int32 regs[4];
+ 	__cpuid((int*)regs, (int)op);
+ 	*eax = regs[0];
+ 	*ebx = regs[1];
+ 	*ecx = regs[2];
+ 	*edx = regs[3];
+-#elif !defined (__ARM_NEON)
++#else
+ 	*eax = op;
+   *ecx = count;
+   asm volatile("cpuid"
+diff --git a/pll/pll.h b/pll/pll.h
+index 1b00330..bd8961f 100644
+--- a/pll/pll.h
++++ b/pll/pll.h
+@@ -67,7 +67,7 @@ extern "C" {
+ #elif defined (__AVX)
+ 
+ #if defined(__ARM_NEON)
+-#include "sse2neon.h"
++#include "utils/sse2neon.h"
+ #else
+ #include <xmmintrin.h>
+ #include <immintrin.h>

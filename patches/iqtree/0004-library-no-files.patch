@@ -1,0 +1,159 @@
+The library entry writes no files.
+
+build_phylogenetic() writes a checkpoint file and a log file named after the
+seed into the current folder, loads the checkpoint of an earlier run with the
+same seed, and refuses to run again when that run finished; computeBioNJ()
+writes the distance matrix and the distance tree into files and reads the tree
+back, and runPhyloAnalysis() writes the result files. In the library the
+checkpoint, the distance matrix, and the distance tree (BIONJ) stay in memory,
+and the result files are suppressed (OUT_LOG, OUT_TREEFILE, OUT_IQTREE,
+OUT_UNIQUESEQ).
+
+Upstream: not submitted.
+On a version bump: run the consumer check under strace -f -e
+trace=openat,creat,rename,unlink,mkdir and check that no file opens for writing.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index cabbee4..ee4403d 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -3395,44 +3395,12 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     string out_prefix_str = prog + "_" + convertIntToString(rand_seed);
+     Params::getInstance().out_prefix = (char *) out_prefix_str.c_str();
+ 
++    // The library keeps its checkpoint in memory: it writes no checkpoint file,
++    // and no file of an earlier run resumes or refuses this run.
+     Checkpoint *checkpoint = new Checkpoint;
+-    string filename = (string)Params::getInstance().out_prefix +".ckp.gz";
+-    checkpoint->setFileName(filename);
+ 
+     bool append_log = false;
+ 
+-    if (!Params::getInstance().ignore_checkpoint && fileExists(filename)) {
+-        checkpoint->load();
+-        if (checkpoint->hasKey("finished")) {
+-            if (checkpoint->getBool("finished")) {
+-                if (Params::getInstance().force_unfinished) {
+-                    if (MPIHelper::getInstance().isMaster())
+-                        cout << "NOTE: Continue analysis although a previous run already finished" << endl;
+-                } else {
+-                    delete checkpoint;
+-                    if (MPIHelper::getInstance().isMaster())
+-                        outError("Checkpoint (" + filename + ") indicates that a previous run successfully finished\n" +
+-                            "Use `-redo` option if you really want to redo the analysis and overwrite all output files.\n" +
+-                            "Use `--redo-tree` option if you want to restore ModelFinder and only redo tree search.\n" +
+-                            "Use `--undo` option if you want to continue previous run when changing/adding options."
+-                        );
+-                    else
+-                        exit(EXIT_SUCCESS);
+-                    exit(EXIT_FAILURE);
+-                }
+-            } else {
+-                append_log = true;
+-            }
+-        } else {
+-            if (MPIHelper::getInstance().isMaster())
+-                outWarning("Ignore invalid checkpoint file " + filename);
+-            checkpoint->clear();
+-        }
+-    }
+-
+-    if (MPIHelper::getInstance().isWorker())
+-        checkpoint->setFileName("");
+-
+     _log_file = Params::getInstance().out_prefix;
+     _log_file += ".log";
+     startLogFile(append_log);
+@@ -3490,14 +3458,11 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     }
+     
+     Params::getInstance().out_prefix = oprefix;
++    // The library writes no result files: the results are its return value.
++    Params::getInstance().suppress_output_flags |= OUT_LOG | OUT_TREEFILE | OUT_IQTREE | OUT_UNIQUESEQ;
+ 
+     time_t start_time;
+ 
+-    if (append_log) {
+-        cout << endl << "******************************************************"
+-             << endl << "CHECKPOINT: Resuming analysis from " << filename << endl << endl;
+-    }
+-
+     MPIHelper::getInstance().syncRandomSeed();
+ 
+     signal(SIGABRT, &funcAbort);
+diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
+index 47f422b..7d97ee1 100644
+--- a/tree/phylotree.cpp
++++ b/tree/phylotree.cpp
+@@ -588,6 +588,11 @@ void PhyloTree::pllReadNewick(string newickTree) {
+ void PhyloTree::readTreeFile(const string &file_name) {
+     ifstream str;
+     str.open(file_name.c_str());
++    readTreeStream(str);
++    str.close();
++}
++
++void PhyloTree::readTreeStream(istream &str) {
+     freeNode();
+     if (rooted) {
+         rooted = false;
+@@ -603,7 +608,6 @@ void PhyloTree::readTreeFile(const string &file_name) {
+     } else {
+         clearAllPartialLH();
+     }
+-    str.close();
+     current_it = current_it_back = nullptr;
+ }
+ 
+@@ -3770,8 +3774,10 @@ double PhyloTree::computeDist(Params &params, Alignment *alignment, double* &dis
+ }
+ 
+ void PhyloTree::printDistanceFile() {
++#ifndef BUILD_LIB
+     aln->printDist(dist_file.c_str(), dist_matrix);
+     distanceFileWritten = dist_file.c_str();
++#endif
+ }
+ 
+ double PhyloTree::computeObsDist(double *dist_mat) {
+@@ -3835,6 +3841,23 @@ void PhyloTree::computeBioNJ(Params &params) {
+     auto treeBuilder
+         = StartTree::Factory::getTreeBuilderByName
+             ( params.start_tree_subtype_name);
++#ifdef BUILD_LIB
++    // The library builds the tree from the distance matrix in memory, without
++    // the distance file and the tree file.
++    if (treeBuilder == nullptr)
++        outError("Unknown distance tree method " + params.start_tree_subtype_name);
++    if (dist_matrix == nullptr)
++        outError("No distance matrix for the " + treeBuilder->getName() + " tree");
++    stringstream newick;
++    if (!treeBuilder->constructTreeInMemory2(aln->getSeqNames(), dist_matrix, newick))
++        outError("The " + treeBuilder->getName() + " tree could not be built from the distance matrix");
++    bool had_tree = (root != nullptr);
++    readTreeStream(newick);
++    if (had_tree) {
++        initializeAllPartialLh();
++    }
++    return;
++#endif
+     bool wasDoneInMemory = false;
+ #ifdef _OPENMP
+     // omp_set_nested(true);
+diff --git a/tree/phylotree.h b/tree/phylotree.h
+index e096445..30a71b9 100644
+--- a/tree/phylotree.h
++++ b/tree/phylotree.h
+@@ -1245,6 +1245,12 @@ public:
+             @param tree_string tree string to read from
+      */
+     void readTreeFile(const string &file_name);
++
++    /**
++            Read the tree of readTreeFile() from a stream.
++            @param in the stream of the tree
++     */
++    void readTreeStream(istream &in);
+     
+     /*
+             refactored 2015-12-22: Taxon IDs instead of Taxon names to save space!

@@ -1,0 +1,26 @@
+The AVX-512 kernels run only where the operating system saves the AVX-512 state.
+
+instrset_detect() takes AVX-512 from CPUID leaf 0xD, which reports the state
+components that the CPU supports, not the ones that the operating system enabled
+in XCR0. On a system or virtual machine that does not save the AVX-512 state,
+the AVX-512 kernels then fault. The check now reads XCR0 with XGETBV, as it
+already does for AVX, and requires the opmask, ZMM_Hi256, and Hi16_ZMM states
+(bits 5 to 7), as later versions of vectorclass do.
+
+Upstream: not submitted.
+On a version bump: check instrset_detect() in vectorclass/instrset_detect.cpp.
+
+diff --git a/vectorclass/instrset_detect.cpp b/vectorclass/instrset_detect.cpp
+index dae40bc..ba714ed 100755
+--- a/vectorclass/instrset_detect.cpp
++++ b/vectorclass/instrset_detect.cpp
+@@ -133,8 +133,7 @@ int instrset_detect(void) {
+     if ((abcd[1] & (1 <<  5)) == 0) return iset;           // no AVX2
+     iset = 8;
+     if ((abcd[1] & (1 << 16)) == 0) return iset;           // no AVX512
+-    cpuid(abcd, 0xD);                                      // call cpuid leaf 0xD for feature flags
+-    if ((abcd[0] & 0x60) != 0x60)   return iset;           // no AVX512
++    if ((xgetbv(0) & 0xE0) != 0xE0) return iset;           // AVX512 state (opmask, ZMM_Hi256, Hi16_ZMM) not enabled in O.S.
+     iset = 9; 
+     cpuid(abcd, 7);                                        // call cpuid leaf 7 for feature flags
+     if ((abcd[1] & (1 << 31)) == 0) return iset;           // no AVX512VL

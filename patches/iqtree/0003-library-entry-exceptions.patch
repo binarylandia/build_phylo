@@ -1,0 +1,120 @@
+Build_tree_with_exceptions() runs the analysis of build_tree() and throws its
+errors.
+
+build_tree() turns every exception into a message string, so a C++ caller cannot
+tell an out-of-memory error or its own exception (a cancel from a progress
+handler) from an error of IQ-TREE. It also leaves its result value uninitialized
+on failure and frees with free() what it allocated with new[]. The new C++ entry
+takes the same arguments, returns the YAML result as a std::string, and rethrows
+after resetting the output streams; build_tree() calls it. In BUILD_LIB,
+outError() throws std::bad_alloc for ERR_NO_MEMORY instead of a runtime_error,
+and prints no stack trace.
+
+Upstream: not submitted.
+On a version bump: diff build_tree(), build_phylogenetic(), and outError()
+against this patch.
+
+diff --git a/main/libiqtree_fun.h b/main/libiqtree_fun.h
+index abb4825..5250752 100644
+--- a/main/libiqtree_fun.h
++++ b/main/libiqtree_fun.h
+@@ -72,6 +72,15 @@ extern "C" StringResult random_tree(int num_taxa, const char* tree_gen_mode, int
+  */
+ extern "C" StringResult build_tree(StringArray& names, StringArray& seqs, const char* model, int rand_seed = 0, int bootstrap_rep = 0, int num_thres = 1, const char* other_options = NULL);
+ 
++/*
++ * Perform the analysis of build_tree() for C++ callers
++ * output: results in YAML format
++ * Throws the error of a failed analysis: std::bad_alloc when memory runs out,
++ * std::runtime_error for the errors of IQ-TREE, and every exception that a
++ * callback of the analysis throws, so the caller can tell them apart.
++ */
++string build_tree_with_exceptions(StringArray& names, StringArray& seqs, const char* model, int rand_seed = 0, int bootstrap_rep = 0, int num_thres = 1, const char* other_options = NULL);
++
+ /*
+  * Perform phylogenetic analysis on the input alignment
+  * With restriction to the input toplogy
+diff --git a/main/main.cpp b/main/main.cpp
+index 784f2c6..cabbee4 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -2795,31 +2795,41 @@ extern "C" StringResult random_tree(int num_taxa, const char* tree_gen_mode, int
+ // num_thres -- number of cpu threads to be used, default: 1; 0 - auto detection of the optimal number of cpu threads
+ extern "C" StringResult build_tree(StringArray& names, StringArray& seqs, const char* model, int rand_seed, int bootstrap_rep, int num_thres, const char* other_options) {
+     StringResult output;
++    output.value = NULL;
+     output.errorStr = strdup("");
+     
+     try {
+-        const char* intree = "";
+-        input_options* in_options = NULL;
+-        if (bootstrap_rep > 0 || num_thres >= 0) {
+-            in_options = new input_options();
+-            if (bootstrap_rep > 0)
+-                in_options->insert("-bb", convertIntToString(bootstrap_rep));
+-            if (num_thres >= 0)
+-                in_options->insert("-nt", convertIntToString(num_thres));
+-        }
+-        string prog = "build_tree";
+-        output.value = build_phylogenetic(names, seqs, model, intree, rand_seed, prog, in_options, other_options);
+-        if (in_options != NULL)
+-            delete in_options;
++        string result = build_tree_with_exceptions(names, seqs, model, rand_seed, bootstrap_rep, num_thres, other_options);
++        output.value = new char[result.length()+1];
++        strcpy(output.value, result.c_str());
+     } catch (const exception& e) {
+         if (strlen(e.what()) > 0) {
+             output.errorStr = new char[strlen(e.what())+1];
+             strcpy(output.errorStr, e.what());
+         }
++    }
++    return output;
++}
++
++string build_tree_with_exceptions(StringArray& names, StringArray& seqs, const char* model, int rand_seed, int bootstrap_rep, int num_thres, const char* other_options) {
++    input_options in_options;
++    if (bootstrap_rep > 0)
++        in_options.insert("-bb", convertIntToString(bootstrap_rep));
++    if (num_thres >= 0)
++        in_options.insert("-nt", convertIntToString(num_thres));
++    string prog = "build_tree";
++    char* output;
++    try {
++        output = build_phylogenetic(names, seqs, model, "", rand_seed, prog, &in_options, other_options);
++    } catch (...) {
+         // reset the output and error buffers
+         funcExit();
++        throw;
+     }
+-    return output;
++    string result(output);
++    if (output[0] != '\0')
++        delete[] output;
++    return result;
+ }
+ 
+ // Perform phylogenetic analysis on the input alignment (in string format)
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index a3376ff..10f1898 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -69,16 +69,18 @@ extern void printCopyright(ostream &out);
+         @param error error message
+  */
+ void outError(const char *error, bool quit) {
++#ifndef BUILD_LIB
+ 	if (error == ERR_NO_MEMORY) {
+         print_stacktrace(cerr);
+ 	}
+-#ifndef BUILD_LIB
+ 	cerr << error << endl;
+ #endif
+     if (quit) {
+ #ifndef BUILD_LIB
+         exit(2);
+ #else
++        if (strcmp(error, ERR_NO_MEMORY) == 0)
++            throw bad_alloc();
+         throw runtime_error(error);
+ #endif
+     }

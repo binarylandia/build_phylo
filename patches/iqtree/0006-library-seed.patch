@@ -1,0 +1,82 @@
+The seed of the library call reaches every random choice.
+
+build_phylogenetic() initialized the generator with the seed of the call and
+then parsed the options, whose Params::setDefault() sets ran_seed from the clock
+(tv_usec); the tree search seeds PLL, the parsimony trees, and the per-thread
+streams from ran_seed, so two calls with one seed gave different trees unless
+the options held -seed. The seed is now set after the options, and 0 is a seed
+like any other; the C entries build_tree(), fit_tree(), and modelfinder() keep
+their documented "0: new seed".
+
+Upstream: not submitted.
+On a version bump: grep for ran_seed in main/main.cpp and check the order
+against the option parsing.
+
+diff --git a/main/libiqtree_fun.h b/main/libiqtree_fun.h
+index 5250752..9302547 100644
+--- a/main/libiqtree_fun.h
++++ b/main/libiqtree_fun.h
+@@ -74,6 +74,7 @@ extern "C" StringResult build_tree(StringArray& names, StringArray& seqs, const
+ 
+ /*
+  * Perform the analysis of build_tree() for C++ callers
++ * rand_seed -- the seed of every random choice, also 0
+  * output: results in YAML format
+  * Throws the error of a failed analysis: std::bad_alloc when memory runs out,
+  * std::runtime_error for the errors of IQ-TREE, and every exception that a
+diff --git a/main/main.cpp b/main/main.cpp
+index a006cbf..ab38b78 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -2804,6 +2804,8 @@ extern "C" StringResult build_tree(StringArray& names, StringArray& seqs, const
+     StringResult output;
+     output.value = NULL;
+     output.errorStr = strdup("");
++    if (rand_seed == 0)
++        rand_seed = make_new_seed();
+     
+     try {
+         string result = build_tree_with_exceptions(names, seqs, model, rand_seed, bootstrap_rep, num_thres, other_options);
+@@ -2857,6 +2859,8 @@ extern "C" StringResult fit_tree(StringArray& names, StringArray& seqs, const ch
+                 in_options->insert("-blfix", "");
+         }
+         string prog = "fit_tree";
++        if (rand_seed == 0)
++            rand_seed = make_new_seed();
+         output.value = build_phylogenetic(names, seqs, model, intree, rand_seed, prog, in_options, other_options);
+         if (in_options != NULL)
+             delete in_options;
+@@ -2897,6 +2901,8 @@ extern "C" StringResult modelfinder(StringArray& names, StringArray& seqs, int r
+         if (num_thres >= 0)
+             in_options->insert("-nt", convertIntToString(num_thres));
+         string prog = "modelfinder";
++        if (rand_seed == 0)
++            rand_seed = make_new_seed();
+         output.value = build_phylogenetic(names, seqs, model, intree, rand_seed, prog, in_options, other_options);
+         
+         delete in_options;
+@@ -3393,12 +3399,6 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     extern VerboseMode verbose_mode;
+     progress_display::setProgressDisplay(false);
+ 
+-    if (rand_seed == 0)
+-        rand_seed = make_new_seed();
+-    Params::getInstance().ran_seed = rand_seed;
+-    // cout << "Seed: " << Params::getInstance().ran_seed << endl << flush;
+-    init_random(Params::getInstance().ran_seed);
+-
+     string out_prefix_str = prog + "_" + convertIntToString(rand_seed);
+     Params::getInstance().out_prefix = (char *) out_prefix_str.c_str();
+ 
+@@ -3463,6 +3463,11 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+         // assign the input options to Params
+         in_options->set_params(Params::getInstance());
+     }
++
++    // The seed of the call reaches every random choice, after the options have
++    // reset Params, whose default seed comes from the clock.
++    Params::getInstance().ran_seed = rand_seed;
++    init_random(rand_seed);
+     
+     Params::getInstance().out_prefix = oprefix;
+     // The library writes no result files: the results are its return value.
