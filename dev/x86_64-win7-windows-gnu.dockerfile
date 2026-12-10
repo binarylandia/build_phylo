@@ -96,6 +96,9 @@ ENV OPENMP_CXX="${GCC_DIR}/bin/${TRIPLET}-g++"
 ENV OPENMP_RUNTIME_LIBS="libgomp.a"
 ENV OPENMP_RUNTIME_VERSION="GCC ${GCC_VERSION}"
 ENV OPENMP_LIBS="-lgomp -lpthread"
+# IQ-TREE has no OpenMP archive here: GCC drops its AVX kernels, and its
+# Windows OpenMP archives wait for a static LLVM libomp.
+ENV IQTREE_OPENMP_UNAVAILABLE="GCC, which compiles the libgomp archives of this target, builds IQ-TREE without its AVX kernels; the Windows OpenMP archives of IQ-TREE wait for a static LLVM libomp for Windows"
 
 # The CPU baseline of the programs that link the archives: x86-64-v2 (SSE4.2,
 # POPCNT, CMPXCHG16B; Intel Nehalem, AMD Bulldozer, or newer).

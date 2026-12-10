@@ -24,6 +24,7 @@ RUN set -euxo pipefail >/dev/null \
   make \
   patch \
   pkg-config \
+  qemu-user \
   sudo \
   tar \
   xz-utils \
@@ -133,6 +134,10 @@ ENV CXX_RUNTIME_LICENSE="gcc"
 ENV CXX_RUNTIME_VERSION="GCC ${GCC_VERSION}"
 ENV SYSTEM_LIBS="-lm -lpthread"
 ENV TARGET_RUNNER=""
+# The consumer check runs again on the oldest CPU of the baseline
+# x86-64-v2 (SSE4.2, no AVX), so a run-time dispatch that picks an AVX kernel
+# there, or AVX code outside the kernels, fails.
+ENV TARGET_BASELINE_RUNNER="qemu-x86_64 -cpu Nehalem"
 
 
 ARG USER=user

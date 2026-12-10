@@ -57,11 +57,14 @@ function symbol_prefix() {
 # compiles for a link-time optimization (-flto) when the second argument is
 # true, and to machine code otherwise, and, for each C++ command: on
 # WebAssembly, carries -fwasm-exceptions in the default legacy encoding; on
-# native targets, carries the CPU flags of the target.
-#   check_compile_commands <CMake build folder> <true|false: link-time optimization>
+# native targets, carries the CPU flags of the target, and no CPU flags beyond
+# them, except the kernel files that the library selects by the CPU at run time
+# (an extended regular expression of their paths).
+#   check_compile_commands <CMake build folder> <true|false: link-time optimization> [kernel files]
 function check_compile_commands() {
   local commands="${1}/compile_commands.json"
   local lto="${2}"
+  local kernels="${3:-}"
   local count
   count="$(jq 'length' "${commands}")" || return
   if ((count == 0)); then
@@ -93,7 +96,7 @@ function check_compile_commands() {
       printf 'ERROR: these files compile without the CPU flags %s:\n%s\n' "${TARGET_CPU_FLAGS}" "${bad}" >&2
       return 1
     fi
-    bad="$(jq -r ".[] | select(.command | test(\"(^| )-m(avx|fma|sse4a|march=native)\")) | .file" "${commands}")" || return
+    bad="$(jq -r --arg kernels "${kernels}" ".[] | select(.command | test(\"(^| )-m(avx|fma|sse4a|march=native)\")) | select(\$kernels == \"\" or (.file | test(\$kernels) | not)) | .file" "${commands}")" || return
     if [[ -n "${bad}" ]]; then
       printf 'ERROR: these files compile with CPU flags beyond the target baseline:\n%s\n' "${bad}" >&2
       return 1
@@ -124,16 +127,54 @@ function check_machine_code() {
 }
 
 # Fail when the x86_64 code of an archive uses the AVX registers, which CPUs of
-# the x86-64-v2 baseline lack.
+# the x86-64-v2 baseline lack, outside the kernels that the library selects by
+# the CPU at run time. Every function with AVX instructions must be defined in a
+# kernel library, and no other library of the archive may define it, because
+# the link could keep that copy for the code that runs without AVX. Names
+# compare without the suffix of a compiler clone (.cold, .llvm.<n>).
+#   check_no_avx <archive> [<kernel static library>... -- <other static library>...]
 function check_no_avx() {
   local lib="${1}"
+  shift
+  local kernels=()
+  while (($# > 0)) && [[ "${1}" != -- ]]; do
+    kernels+=("${1}")
+    shift
+  done
+  (($# == 0)) || shift
+  local others=("$@")
   [[ "${CROSS_TARGET}" == x86_64-* ]] || return 0
-  local count
-  count="$("${OBJDUMP}" -d --no-show-raw-insn "${lib}" | grep -cE '%[yz]mm[0-9]')" || (($? == 1)) || return
-  if ((count > 0)); then
-    printf 'ERROR: %s has %s instructions on AVX registers, beyond the CPU baseline %s\n' "${lib}" "${count}" "${TARGET_CPU_FLAGS}" >&2
+  local disassembly
+  disassembly="$("${OBJDUMP}" -d --no-show-raw-insn "${lib}")" || return
+  local functions
+  functions="$(awk '
+    /^[0-9a-f]+ <.+>:$/ { name = substr($0, index($0, "<") + 1); name = substr(name, 1, length(name) - 2); sub(/\..*/, "", name) }
+    /%[yz]mm[0-9]/ && name != "" { print name }' <<<"${disassembly}" | LC_ALL=C sort -u)"
+  [[ -n "${functions}" ]] || return 0
+  if ((${#kernels[@]} == 0)); then
+    printf 'ERROR: %s has %s functions with instructions on AVX registers, beyond the CPU baseline %s:\n%s\n' \
+      "${lib}" "$(grep -c . <<<"${functions}")" "${TARGET_CPU_FLAGS}" "$(head -10 <<<"${functions}")" >&2
     return 1
   fi
+  local kernel_symbols
+  kernel_symbols="$("${NM}" --quiet --defined-only --format=just-symbols "${kernels[@]}" | awk 'NF == 1 && $1 !~ /:$/ {sub(/\..*/, "", $1); print $1}' | LC_ALL=C sort -u)" || return
+  local outside
+  outside="$(LC_ALL=C comm -23 <(printf '%s\n' "${functions}") <(printf '%s\n' "${kernel_symbols}"))"
+  if [[ -n "${outside}" ]]; then
+    printf 'ERROR: %s has %s functions with instructions on AVX registers outside its run-time dispatched kernels:\n%s\n' \
+      "${lib}" "$(grep -c . <<<"${outside}")" "$(head -10 <<<"${outside}")" >&2
+    return 1
+  fi
+  local other_symbols
+  other_symbols="$("${NM}" --quiet --defined-only --extern-only --format=just-symbols "${others[@]}" | awk 'NF == 1 && $1 !~ /:$/ {sub(/\..*/, "", $1); print $1}' | LC_ALL=C sort -u)" || return
+  local shared
+  shared="$(LC_ALL=C comm -12 <(printf '%s\n' "${functions}") <(printf '%s\n' "${other_symbols}"))"
+  if [[ -n "${shared}" ]]; then
+    printf 'ERROR: %s has %s functions with instructions on AVX registers that its libraries without AVX also define:\n%s\n' \
+      "${lib}" "$(grep -c . <<<"${shared}")" "$(head -10 <<<"${shared}")" >&2
+    return 1
+  fi
+  printf 'AVX instructions of %s: %s functions, all of its run-time dispatched kernels\n' "${lib##*/}" "$(grep -c . <<<"${functions}")"
 }
 
 # Fail unless an OpenMP archive calls the function of its OpenMP runtime that
@@ -416,18 +457,26 @@ function check_archive_exports() {
   fi
 }
 
+# The time limits of one consumer check run, natively or in the runner of the
+# target, and in the emulator of the baseline CPU, which runs the OpenMP checks
+# of IQ-TREE in 6 to more than 15 minutes on a loaded build machine.
+CONSUMER_CHECK_TIMEOUT=900s
+BASELINE_CHECK_TIMEOUT=2700s
+
 # Run the consumer check program with a command and fail unless it exits with 0
-# and writes nothing to stdout and stderr: the library must send all its output
-# to the log callback.
+# within the time limit and writes nothing to stdout and stderr: the library
+# must send all its output to the log callback.
+#   run_consumer_check <label> <time limit> <command>...
 function run_consumer_check() {
   local label="${1}"
-  shift
+  local limit="${2}"
+  shift 2
   local out_file
   local err_file
   out_file="$(mktemp)"
   err_file="$(mktemp)"
   local status=0
-  timeout --kill-after=10s 900s "$@" >"${out_file}" 2>"${err_file}" || status=$?
+  timeout --kill-after=10s "${limit}" "$@" >"${out_file}" 2>"${err_file}" || status=$?
   local out
   local err
   out="$(<"${out_file}")"
@@ -441,15 +490,17 @@ function run_consumer_check() {
   printf 'Consumer check passed (%s): stdout and stderr empty\n' "${label}"
 }
 
-# Link the consumer check program against an installed library archive and the
-# runtime archive of its target with the flags that their pkg-config files
-# print, as a consumer does, check its system dependencies, and run it. The
-# macros select the library and the thread count of each request
-# (TT_CHECK_NUM_THREADS, see scripts/consumer-check.c).
-#   check_consumer <pkg-config path> <module> <work dir> <variant> [-D... macros]
+# Link the consumer check program against installed library archives and the
+# runtime archive of their target with the flags that their pkg-config files
+# print, as a consumer does, check its system dependencies, and run it, also in
+# TARGET_BASELINE_RUNNER, the emulator of the oldest CPU of the target baseline,
+# where the image names one. The macros select the library and the thread
+# count of each request (TT_CHECK_NUM_THREADS, see scripts/consumer-check.c).
+#   check_consumer <pkg-config path> <modules> <work dir> <variant> [-D... macros]
 function check_consumer() {
   local pc_path="${1}"
-  local module="${2}"
+  local modules=()
+  read -ra modules <<<"${2}"
   local work_dir="${3}"
   local variant="${4}"
   shift 4
@@ -457,7 +508,7 @@ function check_consumer() {
   rm -rf "${work_dir}"
   mkdir -p "${work_dir}"
   local flags
-  flags="$(PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="${pc_path}" pkg-config --static --cflags --libs "${module}")" || return
+  flags="$(PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="${pc_path}" pkg-config --static --cflags --libs "${modules[@]}")" || return
   local words=()
   read -ra words <<<"${flags}"
 
@@ -478,9 +529,9 @@ function check_consumer() {
     local program="${work_dir}/consumer-check.js"
     printf '{"type": "commonjs"}\n' >"${work_dir}/package.json"
     emcc "${link[@]}" ${macros[@]+"${macros[@]}"} "${CONSUMER_CHECK_SOURCE}" "${words[@]}" -o "${program}" || return
-    run_consumer_check "node, ${variant} module" node "${program}" || return
+    run_consumer_check "node, ${variant} module" "${CONSUMER_CHECK_TIMEOUT}" node "${program}" || return
     if [[ "${variant}" == "plain" ]]; then
-      run_consumer_check "bun, ${variant} module" bun "${program}" || return
+      run_consumer_check "bun, ${variant} module" "${CONSUMER_CHECK_TIMEOUT}" bun "${program}" || return
     fi
     return
   fi
@@ -518,5 +569,10 @@ function check_consumer() {
       return 1
     }
   fi
-  run_consumer_check "${CROSS_TARGET}, main thread and a second thread" ${runner[@]+"${runner[@]}"} "${program}" || return
+  run_consumer_check "${CROSS_TARGET}, main thread and a second thread" "${CONSUMER_CHECK_TIMEOUT}" ${runner[@]+"${runner[@]}"} "${program}" || return
+  if [[ -n "${TARGET_BASELINE_RUNNER:-}" ]]; then
+    local baseline=()
+    read -ra baseline <<<"${TARGET_BASELINE_RUNNER}"
+    run_consumer_check "${TARGET_BASELINE_RUNNER}, main thread and a second thread" "${BASELINE_CHECK_TIMEOUT}" "${baseline[@]}" "${program}" || return
+  fi
 }

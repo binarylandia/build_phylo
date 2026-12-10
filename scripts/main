@@ -4,12 +4,15 @@
 #
 # Build the archives of CROSS_TARGET with the compilers of its build image,
 # check them, and package them into .out/<build time>/. ./build runs this
-# script in the image of the target. It packages per variant:
+# script in the image of the target. It packages per variant and library
+# (LIBRARIES selects libraries, by default cmaple and iqtree):
 #
-#   cmaple-static<flavor>-<CMAPLE version>-<target>-<build time>.tar.xz
-#     lib/libtt_cmaple<suffix>.a: CMAPLE with the patches of patches/cmaple/ and
-#     the tt_build.h shim (shim/cmaple/), include/tt_build.h, the pkg-config file
-#     tt_cmaple<suffix>.pc, and the license, pin, and patches of CMAPLE
+#   <library>-static<flavor>-<version>-<target>-<build time>.tar.xz
+#     lib/libtt_<library><suffix>.a: the library with the patches of
+#     patches/<library>/ and the tt_build.h shim (shim/<library>/),
+#     include/tt_build.h, the pkg-config file tt_<library><suffix>.pc, and the
+#     licenses, pins, and patches of the library and of the sources that it
+#     compiles (IQ-TREE: the Eigen and Boost headers)
 #
 # and per module (plain, or mt for WebAssembly modules with threads):
 #
@@ -57,6 +60,7 @@
 # Examples:
 #   CROSS_TARGET=x86_64-unknown-linux-gnu ./build
 #   CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'VARIANTS=omp ./scripts/main'
+#   CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'LIBRARIES=iqtree ./scripts/main'
 #   CROSS_TARGET=wasm32-unknown-emscripten ./build
 #   CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/main'
 #
@@ -86,8 +90,56 @@ VISIBILITY_CXXFLAGS="-fvisibility-inlines-hidden"
 # Link-time optimization).
 LTO_OBJECT_FORMATS="elf"
 
+# The libraries that compile for a link-time optimization where the object file
+# format has it, by the timings of README.md (Link-time optimization): CMAPLE
+# ran 20 % faster with it, IQ-TREE 3 % slower.
+LTO_LIBRARIES="cmaple"
+
 # The thread count of every request of the consumer check of an OpenMP archive.
 OPENMP_CHECK_THREADS=4
+
+# The libraries, in build order: the consumer check of IQ-TREE also links the
+# CMAPLE archive of its variant, when the build has one.
+ALL_LIBRARIES="cmaple iqtree"
+
+# The name of each library in descriptions and messages.
+declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE")
+
+# The source pins of each library beyond its own: header libraries that it
+# compiles, whose licenses and pins the archive carries.
+declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost")
+
+# The kernel files of each library that compile with CPU flags beyond the
+# target baseline (AVX, FMA, AVX-512), as an extended regular expression of
+# their paths, and the static libraries that hold them: the library selects
+# them by the CPU at run time (README.md, Compilation).
+declare -A LIBRARY_KERNEL_FILES=(
+  [cmaple]=""
+  [iqtree]='/(tree/(phylotreeavx|phylokernelfma|phylokernelavx512)\.cpp|pll/avxLikelihood\.c)$'
+)
+declare -A LIBRARY_KERNEL_LIBS=(
+  [cmaple]=""
+  [iqtree]="iqtree/libkernelavx.a iqtree/libkernelfma.a iqtree/pll/libpllavx.a"
+)
+
+# The consumer check macros of each library beyond the defaults of
+# scripts/consumer-check.c, which check CMAPLE: its functions, models, the
+# letter that it rejects, and its version.
+declare -A LIBRARY_CHECK_MACROS=(
+  [cmaple]=""
+  [iqtree]='-DTT_CHECK_BUILD=tt_iqtree_build
+-DTT_CHECK_FREE=tt_iqtree_free_result
+-DTT_CHECK_MODEL="GTR"
+-DTT_CHECK_BAD_MODEL="NOPE"
+-DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
+-DTT_CHECK_REJECTED_MESSAGE="invalid character"
+-DTT_CHECK_VERSION_PREFIX="IQ-TREE "'
+)
+
+# The libraries whose threads change the tree of a request: their OpenMP
+# consumer check accepts two different valid trees for one request (README.md,
+# Checks).
+THREADS_CHANGE_TREE="iqtree"
 
 # Print the variants of the target: on native targets, omp only where the
 # build image names a static OpenMP runtime (OPENMP_RUNTIME).
@@ -101,10 +153,10 @@ function default_variants() {
   fi
 }
 
-# Succeed when the libraries of the target compile for a link-time optimization
-# (LTO_OBJECT_FORMATS).
+# Succeed when a library compiles for a link-time optimization on the target
+# (LTO_LIBRARIES, LTO_OBJECT_FORMATS).
 function lto_enabled() {
-  [[ " ${LTO_OBJECT_FORMATS} " == *" $(object_format) "* ]]
+  [[ " ${LTO_LIBRARIES} " == *" ${1} "* && " ${LTO_OBJECT_FORMATS} " == *" $(object_format) "* ]]
 }
 
 # Print the module of a variant, which selects its runtime archive and compile
@@ -148,16 +200,18 @@ function variant_cflags() {
   printf '%s\n' "${flags[*]}"
 }
 
-# Print the C flags of the libraries of a variant: the flags of the variant with
+# Print the C flags of a library and variant: the flags of the variant with
 # hidden symbols, the headers of the OpenMP runtime for a native OpenMP variant,
 # and the link-time optimization where lto_enabled.
+#   library_cflags <library> <variant>
 function library_cflags() {
-  local variant="${1}"
+  local library="${1}"
+  local variant="${2}"
   local flags=("$(variant_cflags "${variant}")" "${VISIBILITY_FLAGS}")
   if ! is_wasm && variant_openmp "${variant}" && [[ "${OPENMP_RUNTIME}" == libomp ]]; then
     flags+=("-I${OPENMP_DIR:?}/include")
   fi
-  lto_enabled && flags+=(-flto)
+  lto_enabled "${library}" && flags+=(-flto)
   printf '%s\n' "${flags[*]}"
 }
 
@@ -165,10 +219,12 @@ function library_cflags() {
 # WebAssembly exceptions in the default legacy encoding, which the TreeTime
 # modules link (-fexceptions does not link there, -fno-exceptions does not
 # compile the libraries, and no flag lets a throw cross the Rust frames).
+#   variant_cxxflags <library> <variant>
 function variant_cxxflags() {
-  local variant="${1}"
+  local library="${1}"
+  local variant="${2}"
   local flags
-  flags="$(library_cflags "${variant}") ${VISIBILITY_CXXFLAGS}"
+  flags="$(library_cflags "${library}" "${variant}") ${VISIBILITY_CXXFLAGS}"
   if is_wasm; then
     flags+=" -fwasm-exceptions"
   fi
@@ -254,8 +310,8 @@ function build_cmaple() {
 
   local cflags
   local cxxflags
-  cflags="$(library_cflags "${variant}")"
-  cxxflags="$(variant_cxxflags "${variant}")"
+  cflags="$(library_cflags cmaple "${variant}")"
+  cxxflags="$(variant_cxxflags cmaple "${variant}")"
   CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
   CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
   : >"${CMAKE_C_PREFIX_FILE}"
@@ -303,7 +359,7 @@ function build_cmaple() {
     grep -E -m 20 'error|Error' "${log_file}" >&2
     return 1
   }
-  check_compile_commands "${cmake_dir}" "$(lto_enabled && printf true || printf false)"
+  check_compile_commands "${cmake_dir}" "$(lto_enabled cmaple && printf true || printf false)"
 
   # The static libraries of the CMake build, merged with the shim into one
   # archive. Their members keep their names, so members of the same name in two
@@ -327,13 +383,117 @@ function build_cmaple() {
   mkdir -p "${install_dir}/lib"
   link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_cmaple$(library_suffix "${variant}").a" cmaple \
     "${libs[@]/#/${cmake_dir}/}"
+}
 
+# Build libtt_iqtree<suffix>.a: IQ-TREE as a library (BUILD_LIB) with its own
+# CMake, with OpenMP for an OpenMP variant, without LSD2, Terraphast, and
+# Booster, which no option of the interface reaches, with the CPU flags of the
+# target outside its run-time dispatched kernels, and the zlib of the runtime
+# archive, plus the shim, merged into one archive.
+function build_iqtree() {
+  local variant="${1}"
+  local build_dir="${2}"
+  local zlib_prefix="${3}"
+  local install_dir="${4}"
+  local src_dir="${build_dir}/iqtree-src"
+  local eigen_dir="${build_dir}/eigen-src"
+  local boost_dir="${build_dir}/boost-src"
+  local cmake_dir="${build_dir}/iqtree-build"
+  local log_file="${build_dir}/iqtree-build.log"
+  fetch_pinned_source iqtree "${src_dir}"
+  fetch_pinned_source eigen "${eigen_dir}"
+  fetch_pinned_source boost "${boost_dir}"
+  rm -rf "${cmake_dir}" "${install_dir}"
+
+  local cflags
+  local cxxflags
+  cflags="$(library_cflags iqtree "${variant}")"
+  cxxflags="$(variant_cxxflags iqtree "${variant}")"
+  CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
+  CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
+  : >"${CMAKE_C_PREFIX_FILE}"
+  : >"${CMAKE_CXX_PREFIX_FILE}"
+  local target_args=()
+  mapfile -t target_args < <(cmake_target_args)
+  cflags="$(<"${CMAKE_C_PREFIX_FILE}") ${cflags}"
+  cxxflags="$(<"${CMAKE_CXX_PREFIX_FILE}") ${cxxflags}"
+
+  local commit
+  commit="$(pin iqtree upstream.commit)"
+  # IQTREE_FLAGS=single builds without OpenMP; IQ-TREE adds -fopenmp to its C++
+  # flags otherwise. IQTREE_CPU_FLAGS=OFF (patch 0001) leaves the CPU flags
+  # outside the kernels to CMAKE_C_FLAGS and CMAKE_CXX_FLAGS.
+  local iqtree_flags="single"
+  local openmp_line="OpenMP        : NONE"
+  if variant_openmp "${variant}"; then
+    iqtree_flags=""
+    openmp_line="OpenMP        : Yes"
+  fi
+  ${NICE} cmake -S "${ROOT_DIR}/shim/iqtree" -B "${cmake_dir}" \
+    "${target_args[@]}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+    -DCMAKE_C_FLAGS="${cflags}" \
+    -DCMAKE_CXX_FLAGS="${cxxflags}" \
+    -DIQTREE_SOURCE_DIR="${src_dir}" \
+    -DTT_LIBRARY_COMMIT="${commit:0:7}" \
+    -DIQTREE_FLAGS="${iqtree_flags}" \
+    -DIQTREE_CPU_FLAGS=OFF \
+    -DIQTREE_MERGE_LIB=OFF \
+    -DBUILD_LIB=ON \
+    -DUSE_LSD2=OFF \
+    -DUSE_TERRAPHAST=OFF \
+    -DUSE_BOOSTER=OFF \
+    -DEIGEN3_INCLUDE_DIR="${eigen_dir}" \
+    -DBoost_INCLUDE_DIR="${boost_dir}" \
+    -DBoost_NO_SYSTEM_PATHS=ON \
+    -DZLIB_INCLUDE_DIR="${zlib_prefix}/include" \
+    -DZLIB_LIBRARY="${zlib_prefix}/lib/libz.a" \
+    >"${log_file}" 2>&1 || {
+    tail -40 "${log_file}" >&2
+    return 1
+  }
+  if ! grep -qxF "${openmp_line}" "${log_file}" || ! grep -q '^-- Found ZLIB: '"${zlib_prefix}/lib/libz.a" "${log_file}"; then
+    printf 'ERROR: IQ-TREE does not use the zlib of the runtime archive or does not print "%s"; see %s\n' "${openmp_line}" "${log_file}" >&2
+    return 1
+  fi
+  ${NICE} cmake --build "${cmake_dir}" --parallel "$(nproc)" --target iqtree3 >>"${log_file}" 2>&1 || {
+    grep -E -m 20 'error|Error' "${log_file}" >&2
+    return 1
+  }
+  check_compile_commands "${cmake_dir}" "$(lto_enabled iqtree && printf true || printf false)" "${LIBRARY_KERNEL_FILES[iqtree]}"
+
+  # The static libraries of the CMake build, which the target iqtree3 links,
+  # merged into one archive.
+  local libs=()
+  mapfile -t libs < <(find "${cmake_dir}" -name '*.a' -printf '%P\n' | LC_ALL=C sort)
+  printf 'Static libraries of IQ-TREE: %s\n' "${libs[*]}"
+  mkdir -p "${install_dir}/lib"
+  link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_iqtree$(library_suffix "${variant}").a" iqtree \
+    "${libs[@]/#/${cmake_dir}/}"
+}
+
+# Install the header, the licenses, the pins, and the patches of a library and
+# of the sources that it compiles into its installed archive.
+function install_library_docs() {
+  local library="${1}"
+  local build_dir="${2}"
+  local install_dir="${3}"
   install -D -m 0644 "${ROOT_DIR}/include/tt_build.h" "${install_dir}/include/tt_build.h"
-  install -D -m 0644 "${src_dir}/LICENSE" "${install_dir}/share/doc/cmaple/LICENSE"
-  install -D -m 0644 "${ROOT_DIR}/pins/cmaple.yaml" "${install_dir}/share/doc/cmaple/cmaple.yaml"
+  local name
+  local license
+  local src_dir
+  for name in "${library}" ${LIBRARY_EXTRA_PINS[${library}]}; do
+    src_dir="${build_dir}/${name}-src"
+    for license in $(yq -r '.license_files // ["LICENSE"] | .[]' "${ROOT_DIR}/pins/${name}.yaml"); do
+      install -D -m 0644 "${src_dir}/${license}" "${install_dir}/share/doc/${name}/${license}"
+    done
+    install -D -m 0644 "${ROOT_DIR}/pins/${name}.yaml" "${install_dir}/share/doc/${name}/${name}.yaml"
+  done
   local patch_file
-  for patch_file in "${ROOT_DIR}/patches/cmaple/"*.patch; do
-    install -D -m 0644 "${patch_file}" "${install_dir}/share/doc/cmaple/patches/${patch_file##*/}"
+  for patch_file in "${ROOT_DIR}/patches/${library}/"*.patch; do
+    install -D -m 0644 "${patch_file}" "${install_dir}/share/doc/${library}/patches/${patch_file##*/}"
   done
 }
 
@@ -376,7 +536,7 @@ function link_library_archive() {
   elf | wasm)
     local object="${work_dir}/libtt_${library}.o"
     local args=(-r)
-    lto_enabled && args+=(--lto-O3)
+    lto_enabled "${library}" && args+=(--lto-O3)
     local symbol
     if [[ "${format}" == elf ]]; then
       # --force-group-allocation resolves the COMDAT groups here, so that no
@@ -584,10 +744,11 @@ function openmp_runtime_metadata() {
     '{library: "libomp", version: $version, pkg_config: ("openmp >= " + $version), checked_with: {url: $url, sha256: $sha256}}'
 }
 
-# Print the build record fields of the CMAPLE archive of a variant.
-function cmaple_metadata() {
-  local variant="${1}"
-  local release="${2}"
+# Print the build record fields of the archive of a library and variant.
+function library_metadata() {
+  local library="${1}"
+  local variant="${2}"
+  local release="${3}"
   local threads="1: built without OpenMP; the shim returns TT_STATUS_INVALID_PARAMETERS for another thread count"
   local openmp="false"
   local openmp_runtime="null"
@@ -595,7 +756,23 @@ function cmaple_metadata() {
   if [[ "$(object_format)" == elf || "$(object_format)" == wasm ]]; then
     symbols="one object of a relocatable link; every symbol beyond the interface is local"
   else
-    symbols="every external symbol beyond the interface carries the private prefix $(private_prefix cmaple)"
+    symbols="every external symbol beyond the interface carries the private prefix $(private_prefix "${library}")"
+  fi
+  local sources="[]"
+  local name
+  for name in ${LIBRARY_EXTRA_PINS[${library}]}; do
+    sources="$(jq \
+      --arg name "${name}" \
+      --arg version "$(pin "${name}" version)" \
+      --arg source "$(pin "${name}" source.url)" \
+      --arg source_sha256 "$(pin "${name}" source.sha256)" \
+      --arg license "$(pin "${name}" license)" \
+      '. + [{name: $name, version: $version, source: $source, source_sha256: $source_sha256, license: $license}]' \
+      <<<"${sources}")"
+  done
+  local cpu_dispatch=""
+  if [[ -n "${LIBRARY_KERNEL_FILES[${library}]}" ]] && ! is_wasm && [[ "${CROSS_TARGET}" == x86_64-* ]]; then
+    cpu_dispatch="AVX and AVX+FMA kernels in their own files, which the library selects by the CPU at run time"
   fi
   if variant_openmp "${variant}"; then
     threads="1 to the CPU cores that the OpenMP runtime detects"
@@ -603,30 +780,34 @@ function cmaple_metadata() {
     openmp_runtime="$(openmp_runtime_metadata)"
   fi
   common_metadata "${variant}" "${release}" | jq \
+    --arg library "${library}" \
     --arg openmp "${openmp}" \
     --argjson openmp_runtime "${openmp_runtime}" \
     --arg threads "${threads}" \
-    --arg version "$(pin cmaple version)" \
-    --arg commit "$(pin cmaple upstream.commit)" \
-    --arg repository "$(pin cmaple upstream.repository)" \
-    --arg source "$(pin cmaple source.url)" \
-    --arg source_sha256 "$(pin cmaple source.sha256)" \
-    --arg license "$(pin cmaple license)" \
-    --arg cflags "$(variant_cxxflags "${variant}")" \
-    --argjson patches "$(patch_names cmaple)" \
-    --argjson interface "$(interface_symbols cmaple | jq -R . | jq -s .)" \
+    --arg version "$(pin "${library}" version)" \
+    --arg commit "$(pin "${library}" upstream.commit)" \
+    --arg repository "$(pin "${library}" upstream.repository)" \
+    --arg source "$(pin "${library}" source.url)" \
+    --arg source_sha256 "$(pin "${library}" source.sha256)" \
+    --arg license "$(pin "${library}" license)" \
+    --arg cflags "$(variant_cxxflags "${library}" "${variant}")" \
+    --argjson patches "$(patch_names "${library}")" \
+    --argjson sources "${sources}" \
+    --argjson interface "$(interface_symbols "${library}" | jq -R . | jq -s .)" \
     --arg symbols "${symbols}" \
-    --arg lto "$(lto_enabled && printf true || printf false)" \
+    --arg cpu_dispatch "${cpu_dispatch}" \
+    --arg lto "$(lto_enabled "${library}" && printf true || printf false)" \
     --arg openmp_unavailable "${OPENMP_UNAVAILABLE:-}" \
     '. + {
       archive: "library",
-      library: "cmaple",
+      library: $library,
       version: $version,
       upstream: {repository: $repository, commit: $commit},
       source: $source,
       source_sha256: $source_sha256,
       license: $license,
       patches: $patches,
+      compiled_sources: $sources,
       cxxflags: $cflags,
       openmp: ($openmp == "true"),
       threads: $threads,
@@ -636,7 +817,8 @@ function cmaple_metadata() {
       lto: ($lto == "true")
     }
     + (if $openmp_runtime == null then {} else {openmp_runtime: $openmp_runtime} end)
-    + (if $openmp_unavailable == "" then {} else {openmp_unavailable: $openmp_unavailable} end)'
+    + (if $openmp_unavailable == "" then {} else {openmp_unavailable: $openmp_unavailable} end)
+    + (if $cpu_dispatch == "" then {} else {cpu_dispatch: $cpu_dispatch} end)'
 }
 
 # Print the folder of the installed runtime archive of a module.
@@ -684,11 +866,19 @@ function target_name() {
   printf '%s\n' "${CROSS_TARGET}${EM_VERSION:+.${EM_VERSION}}"
 }
 
-# Build, check, and package the CMAPLE archive of a variant against the
+# Print the reason why a target builds no OpenMP archive of a library, from
+# <LIBRARY>_OPENMP_UNAVAILABLE of the build image, or nothing.
+function library_openmp_unavailable() {
+  local name="${1^^}_OPENMP_UNAVAILABLE"
+  printf '%s' "${!name:-}"
+}
+
+# Build, check, and package the archive of a library and variant against the
 # installed runtime archive of its module.
 function build_library_variant() {
-  local variant="${1}"
-  local release="${2}"
+  local library="${1}"
+  local variant="${2}"
+  local release="${3}"
   local build_dir="${BUILD_DIR}/${variant}"
   local module
   module="$(variant_module "${variant}")"
@@ -696,8 +886,8 @@ function build_library_variant() {
   runtime_dir="$(runtime_dir "${module}")"
   local suffix
   suffix="$(library_suffix "${variant}")"
-  local module_name="tt_cmaple${suffix}"
-  local cmaple_dir="${build_dir}/install/cmaple"
+  local module_name="tt_${library}${suffix}"
+  local library_dir="${build_dir}/install/${library}"
   mkdir -p "${build_dir}" "${OUT_DIR}"
   # The compilers of the variant: GCC for the OpenMP variant of a libgomp target.
   local CC="${CC}"
@@ -707,27 +897,30 @@ function build_library_variant() {
     CXX="${OPENMP_CXX:?}"
   fi
 
-  build_cmaple "${variant}" "${build_dir}" "$(zlib_prefix "${module}")" "${cmaple_dir}"
+  "build_${library}" "${variant}" "${build_dir}" "$(zlib_prefix "${module}")" "${library_dir}"
+  install_library_docs "${library}" "${build_dir}" "${library_dir}"
 
   # The pkg-config path of the checks holds the files of the two archives, and
   # of the libomp of staticbourg for a native OpenMP archive.
-  local pc_path="${cmaple_dir}/lib/pkgconfig:${runtime_dir}/lib/pkgconfig"
+  local pc_path="${library_dir}/lib/pkgconfig:${runtime_dir}/lib/pkgconfig"
   local requires="tt_phylo_runtime = ${release}"
   # shellcheck disable=SC2016 # pkg-config expands ${libdir}
   local pc_libs='-L${libdir} -l'"${module_name}"
   local pc_libs_private=""
-  local expected=("-L${cmaple_dir}/lib" "-l${module_name}" "-I${cmaple_dir}/include" "-L${runtime_dir}/lib" -lz)
+  local expected=("-L${library_dir}/lib" "-l${module_name}" "-I${library_dir}/include" "-L${runtime_dir}/lib" -lz)
   local name
   if ! is_wasm; then
-    for name in ${CXX_RUNTIME_LIBS} ; do
+    for name in ${CXX_RUNTIME_LIBS}; do
       expected+=("-l$(runtime_library_name "${name}")")
     done
     # shellcheck disable=SC2206 # the system libraries are words
     expected+=(${SYSTEM_LIBS:-})
   fi
   local macros=()
+  mapfile -t macros <<<"${LIBRARY_CHECK_MACROS[${library}]}"
+  [[ -n "${macros[*]}" ]] || macros=()
   local description
-  description="CMAPLE $(pin cmaple version) ($(pin cmaple upstream.commit | cut -c1-7))"
+  description="${LIBRARY_TITLES[${library}]} $(pin "${library}" version) ($(pin "${library}" upstream.commit | cut -c1-7))"
   if variant_openmp "${variant}"; then
     description+=" with OpenMP"
     if is_wasm; then
@@ -743,17 +936,18 @@ function build_library_variant() {
       expected+=("-L${OPENMP_DIR}/lib" -lomp)
     fi
     macros+=("-DTT_CHECK_NUM_THREADS=${OPENMP_CHECK_THREADS}")
+    [[ " ${THREADS_CHANGE_TREE} " == *" ${library} "* ]] && macros+=(-DTT_CHECK_SAME_TREE=0 -DTT_CHECK_LARGE=0)
   fi
   # shellcheck disable=SC2016 # pkg-config expands ${includedir}
-  write_pkg_config "${cmaple_dir}/lib/pkgconfig/${module_name}.pc" "${module_name}" \
+  write_pkg_config "${library_dir}/lib/pkgconfig/${module_name}.pc" "${module_name}" \
     "${description} and the tt_build.h interface of build_phylo" \
     "${release}" "${requires}" "${pc_libs}" "${pc_libs_private}" '-I${includedir}'
 
-  local lib="${cmaple_dir}/lib/lib${module_name}.a"
+  local lib="${library_dir}/lib/lib${module_name}.a"
   local interface=()
-  mapfile -t interface < <(interface_symbols cmaple)
+  mapfile -t interface < <(interface_symbols "${library}")
   local private
-  private="$(private_prefix cmaple)"
+  private="$(private_prefix "${library}")"
   local zlib=()
   for name in deflate inflate gzopen crc32; do
     zlib+=("${name}" "${private}${name}")
@@ -769,14 +963,43 @@ function build_library_variant() {
     [[ "${OPENMP_RUNTIME:-}" == libgomp ]] && parallel_call="GOMP_parallel"
   fi
   check_openmp_calls "${lib}" "${parallel_call}"
-  [[ "${CROSS_TARGET}" == x86_64-* ]] && check_no_avx "${lib}"
+  if [[ "${CROSS_TARGET}" == x86_64-* ]]; then
+    # The static libraries of the CMake build: the kernels and the others.
+    local kernel_args=()
+    if [[ -n "${LIBRARY_KERNEL_LIBS[${library}]}" ]]; then
+      local static_libs=()
+      mapfile -t static_libs < <(find "${build_dir}/${library}-build" -name '*.a' -printf '%P\n' | LC_ALL=C sort)
+      local static_lib
+      local others=()
+      for static_lib in "${static_libs[@]}"; do
+        if [[ " ${LIBRARY_KERNEL_LIBS[${library}]} " == *" ${static_lib} "* ]]; then
+          kernel_args+=("${build_dir}/${library}-build/${static_lib}")
+        else
+          others+=("${build_dir}/${library}-build/${static_lib}")
+        fi
+      done
+      kernel_args+=(-- "${others[@]}")
+    fi
+    check_no_avx "${lib}" ${kernel_args[@]+"${kernel_args[@]}"}
+  fi
   [[ "${CROSS_TARGET}" == *-apple-darwin ]] && check_macos_version_min "${lib}"
   [[ "$(object_format)" == coff ]] && check_archive_exports "${lib}"
-  check_consumer "${pc_path}" "${module_name}" "${build_dir}/consumer-check" "${variant}" ${macros[@]+"${macros[@]}"}
+  # The consumer check of a library after CMAPLE also links the CMAPLE archive
+  # that this build made for the variant, so that the archives of both, which
+  # bundle the same NCL, link into one program.
+  local check_modules="${module_name}"
+  local cmaple_dir="${build_dir}/install/cmaple"
+  if [[ "${library}" != cmaple && " ${BUILT_LIBRARIES[${variant}]:-} " == *" cmaple "* ]]; then
+    check_modules+=" tt_cmaple${suffix}"
+    pc_path+=":${cmaple_dir}/lib/pkgconfig"
+    macros+=(-DTT_CHECK_JOINT_CMAPLE)
+  fi
+  check_consumer "${pc_path}" "${check_modules}" "${build_dir}/consumer-check-${library}" "${variant}" ${macros[@]+"${macros[@]}"}
 
   local archive
-  archive="${OUT_DIR}/cmaple-static$(variant_flavor "${variant}")-$(pin cmaple version)-$(target_name)-${build_time}.tar.xz"
-  package_with_record "${cmaple_dir}" "${archive}" "$(cmaple_metadata "${variant}" "${release}")"
+  archive="${OUT_DIR}/${library}-static$(variant_flavor "${variant}")-$(pin "${library}" version)-$(target_name)-${build_time}.tar.xz"
+  package_with_record "${library_dir}" "${archive}" "$(library_metadata "${library}" "${variant}" "${release}")"
+  BUILT_LIBRARIES["${variant}"]+=" ${library}"
   printf 'Built %s\n' "${archive##*/}"
 }
 
@@ -820,8 +1043,27 @@ main() {
   for module in "${modules[@]}"; do
     build_runtime "${module}" "${release}"
   done
+  local libraries="${LIBRARIES:-${ALL_LIBRARIES}}"
+  local library
+  for library in ${libraries}; do
+    if [[ " ${ALL_LIBRARIES} " != *" ${library} "* ]]; then
+      printf 'ERROR: unknown library "%s" in LIBRARIES; known: %s\n' "${library}" "${ALL_LIBRARIES}" >&2
+      exit 1
+    fi
+  done
+  # The libraries that this build packaged, per variant
+  declare -gA BUILT_LIBRARIES=()
+  local unavailable
   for variant in ${variants}; do
-    build_library_variant "${variant}" "${release}"
+    for library in ${ALL_LIBRARIES}; do
+      [[ " ${libraries} " == *" ${library} "* ]] || continue
+      unavailable="$(library_openmp_unavailable "${library}")"
+      if variant_openmp "${variant}" && [[ -n "${unavailable}" ]]; then
+        printf 'No %s archive of the %s variant for %s: %s\n' "${LIBRARY_TITLES[${library}]}" "${variant}" "${CROSS_TARGET}" "${unavailable}"
+        continue
+      fi
+      build_library_variant "${library}" "${variant}" "${release}"
+    done
   done
   for module in "${modules[@]}"; do
     package_runtime "${module}" "${release}"

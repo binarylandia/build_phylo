@@ -14,8 +14,10 @@
 //     TT_STATUS_CANCELLED, and the first request still gives the same tree after
 //   - the log callback receives the output of the library, the progress grows
 //     to 1, and the library asks is_cancelled
-//   - with several threads per request: an alignment large enough for the
-//     parallel placement of CMAPLE gives the same tree twice
+//   - with several threads per request (TT_CHECK_LARGE): an alignment large
+//     enough for the parallel placement of CMAPLE gives the same tree twice
+//   - with TT_CHECK_JOINT_CMAPLE: the CMAPLE archive of the same variant, linked
+//     into the same program, builds a tree after the checks
 //
 // It writes nothing to stdout and stderr when every check passes, so the caller
 // can check that the library wrote nothing there either. It prints each failed
@@ -28,8 +30,9 @@
 // TT_CHECK_VERSION_PREFIX the start of its version. Every request asks for
 // TT_CHECK_NUM_THREADS threads (default 1). A single-threaded archive must
 // reject 2 threads, and an OpenMP archive (TT_CHECK_NUM_THREADS above 1) a
-// count above the CPU cores. With TT_CHECK_SECOND_THREAD, the checks run again
-// on a second thread.
+// count above the CPU cores. TT_CHECK_SAME_TREE=0 accepts a different valid
+// tree for the same request, for a library whose threads change its result.
+// With TT_CHECK_SECOND_THREAD, the checks run again on a second thread.
 
 #include <tt_build.h>
 
@@ -55,6 +58,14 @@
 
 #ifndef TT_CHECK_NUM_THREADS
 #define TT_CHECK_NUM_THREADS 1
+#endif
+
+#ifndef TT_CHECK_SAME_TREE
+#define TT_CHECK_SAME_TREE 1
+#endif
+
+#ifndef TT_CHECK_LARGE
+#define TT_CHECK_LARGE (TT_CHECK_NUM_THREADS > 1)
 #endif
 
 // A thread count that the archive rejects: 2 for a single-threaded archive,
@@ -318,7 +329,7 @@ static long expect_tree(const char *where, const alignment *aln, char **first, s
     *first = newick;
     *first_len = newick_len;
   } else {
-    CHECK(where, newick_len == *first_len && memcmp(newick, *first, newick_len) == 0,
+    CHECK(where, !TT_CHECK_SAME_TREE || (newick_len == *first_len && memcmp(newick, *first, newick_len) == 0),
           "the tree differs from the first tree:\n  %.*s\n  %.*s", (int)*first_len, *first, (int)newick_len, newick);
     free(newick);
   }
@@ -432,7 +443,7 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
   free_alignment(aln);
 }
 
-#if TT_CHECK_NUM_THREADS > 1
+#if TT_CHECK_LARGE
 // Build the tree of the large alignment twice: with several threads, CMAPLE
 // places its sequences after the first 1000 in parallel.
 static void run_large_checks(void) {
@@ -442,6 +453,23 @@ static void run_large_checks(void) {
   expect_tree("large alignment", aln, &first, &first_len);
   expect_tree("large alignment again", aln, &first, &first_len);
   free(first);
+  free_alignment(aln);
+}
+#endif
+
+#ifdef TT_CHECK_JOINT_CMAPLE
+// Build a tree with the CMAPLE archive that the program also links.
+static void run_joint_cmaple_check(void) {
+  alignment *aln = make_alignment(kSequences);
+  probe p = {0};
+  tt_build_request request = make_request(aln, &p);
+  request.model = (tt_str){"GTR", 3};
+  tt_build_result result;
+  const tt_status status = tt_cmaple_build(&request, &result);
+  CHECK("CMAPLE in the same program", status == TT_STATUS_OK && starts_with(result.version, "CMAPLE "),
+        "status %d, version \"%.*s\": %.*s", (int)status, (int)result.version.len, result.version.ptr,
+        (int)result.message.len, result.message.ptr);
+  tt_cmaple_free_result(&result);
   free_alignment(aln);
 }
 #endif
@@ -463,8 +491,11 @@ int main(void) {
   char *first = NULL;
   size_t first_len = 0;
   run_checks("main thread", &first, &first_len);
-#if TT_CHECK_NUM_THREADS > 1
+#if TT_CHECK_LARGE
   run_large_checks();
+#endif
+#ifdef TT_CHECK_JOINT_CMAPLE
+  run_joint_cmaple_check();
 #endif
 #ifdef TT_CHECK_SECOND_THREAD
   pthread_attr_t attr;
