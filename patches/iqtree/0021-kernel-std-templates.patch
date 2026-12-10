@@ -1,13 +1,15 @@
-The kernel files instantiate no std::nth_element that other files share.
+The kernel files share no inline function with the baseline code.
 
 The run-time dispatch compiles each kernel file with the CPU flags of its
 kernel (-mavx, -mfma, -mavx512f -mfma) and everything else with the CPU
-baseline. The robust likelihood of phylokernelnew.h calls std::nth_element on
-doubles, which every kernel file and the baseline files instantiate as the same
-COMDAT function; the linker keeps one copy, possibly the VEX-encoded copy of a
-kernel file, which the baseline code then calls on CPUs without AVX. The kernel
-now calls nthElementOutsideKernel(), which phylotree.cpp defines with the
-baseline flags.
+baseline. A function that the kernel files and the baseline files both compile
+from a header (an inline function or a template instance) becomes one COMDAT
+function, and the linker keeps one copy, possibly the VEX-encoded copy of a
+kernel file, which the baseline code then calls on CPUs without AVX. Two such
+functions reach the kernels: std::nth_element on doubles in the robust
+likelihood of phylokernelnew.h, which now calls nthElementOutsideKernel() of
+phylotree.cpp, and the inline _my_assert() of ASSERT, which tools.cpp now
+defines.
 
 Upstream: not submitted.
 On a version bump: the AVX check of scripts/checks.sh names every function with
@@ -70,3 +72,54 @@ index 53775f7..aa3b23d 100644
  template <class T> T* ensure_aligned_allocated(T* & ptr, long long int size) {
      if (ptr == nullptr) {
          ptr = iqtree_aligned_alloc<T>(size);
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index 9b8ed11..780816c 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -69,6 +69,19 @@ extern void printCopyright(ostream &out);
+         Miscellaneous
+  ********************************************************/
+ 
++void _my_assert(const char* expression, const char *func, const char* file, int line)
++{
++    char *sfile = (char*)strrchr(file, '/');
++    if (!sfile) sfile = (char*)file; else sfile++;
++    cerr << sfile << ":" << line << ": " << func << ": Assertion `" << expression << "' failed." << endl;
++#ifdef BUILD_LIB
++    // a library reports the failed assertion to its caller
++    throw std::logic_error(string(sfile) + ":" + std::to_string(line) + ": " + func + ": Assertion `" + expression + "' failed.");
++#else
++    abort();
++#endif
++}
++
+ /**
+         Output an error to screen, then exit program
+         @param error error message
+diff --git a/utils/tools.h b/utils/tools.h
+index bbc6f8c..9658641 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -53,19 +53,9 @@
+ #define SPRNG
+ #include "sprng/sprng.h"
+ 
+-// redefine assertion
+-inline void _my_assert(const char* expression, const char *func, const char* file, int line)
+-{
+-    char *sfile = (char*)strrchr(file, '/');
+-    if (!sfile) sfile = (char*)file; else sfile++;
+-    cerr << sfile << ":" << line << ": " << func << ": Assertion `" << expression << "' failed." << endl;
+-#ifdef BUILD_LIB
+-    // a library reports the failed assertion to its caller
+-    throw std::logic_error(string(sfile) + ":" + std::to_string(line) + ": " + func + ": Assertion `" + expression + "' failed.");
+-#else
+-    abort();
+-#endif
+-}
++// redefine assertion; defined in tools.cpp, because an inline copy compiled
++// into a kernel file carries its CPU flags (see nthElementOutsideKernel)
++void _my_assert(const char* expression, const char *func, const char* file, int line);
+  
+ #if defined(NDEBUG) && !defined(BUILD_LIB)
+ #define ASSERT(EXPRESSION) ((void)0)
