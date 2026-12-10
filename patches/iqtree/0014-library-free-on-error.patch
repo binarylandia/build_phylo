@@ -11,7 +11,7 @@ On a version bump: check that build_phylogenetic() and runPhyloAnalysis()
 allocate no other object that the finished analysis deletes.
 
 diff --git a/main/main.cpp b/main/main.cpp
-index 54f2db6..77ff89b 100644
+index 37e8e30..d92e764 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -3407,6 +3407,32 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
@@ -47,7 +47,7 @@ index 54f2db6..77ff89b 100644
      // The library writes its log only to cout and cerr, which the caller can
      // redirect: no log file, and cmust and cscreen write to cout.
      cmust.rdbuf(cout.rdbuf());
-@@ -3598,11 +3624,9 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+@@ -3598,12 +3624,10 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
      checkpoint->endStruct();
      
      Params params = Params::getInstance();
@@ -55,12 +55,13 @@ index 54f2db6..77ff89b 100644
      startStage(STAGE_ALIGNMENT);
 -    Alignment *alignment = new Alignment(names, seqs, params.sequence_type, params.model_name);
 +    alignment = new Alignment(names, seqs, params.sequence_type, params.model_name);
+     reportProgress();
      bool align_is_given = true;
 -    ModelCheckpoint* model_info = NULL;
      if (model == "MF") {
          model_info = new ModelCheckpoint;
      }
-@@ -3618,6 +3642,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+@@ -3619,6 +3643,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
          checkpoint->dump(ss);
      }
      

@@ -8,26 +8,29 @@ analysis calls with its stage (options, alignment, model, start trees, search)
 and the fraction of the stage done: per parsimony tree, initial tree, and
 NNI-optimized tree of the candidate set, per search iteration, NNI round,
 evaluated NNI branch, optimized branch, model optimization round, and likelihood
-computation, per row of the ML distance matrix, and per added taxon and
-rearranged node of the parsimony tree of PLL (C code, which the exception
-crosses). The handler may throw to stop the analysis; the exception reaches the
-caller of the library entry, and the stage tells the caller which part of the
-request failed. No exception escapes an OpenMP parallel region: the handler is
-never called inside one, except in the parallel loop of the distance matrix,
-where thread 0 (the thread of the analysis) calls it and keeps what it throws,
-the loop skips its other rows, and the exception is thrown after the region.
+computation, per row of the ML distance matrix, per added taxon and rearranged
+node of the parsimony tree of PLL (C code, which the exception crosses), and
+between the steps that build the alignment, check it, and hand it to PLL. The
+handler may throw to stop the analysis; the exception reaches the caller of the
+library entry, and the stage tells the caller which part of the request failed.
+No exception escapes an OpenMP parallel region: the handler is never called
+inside one, except in the parallel loop of the distance matrix, where thread 0
+(the thread of the analysis) calls it and keeps what it throws, the loop skips
+its other rows, and the exception is thrown after the region.
 
 Upstream: not submitted.
 On a version bump: check that the hooks still sit in the loops of
 initCandidateTreeSet, doTreeSearch, optimizeNNI, evaluateNNIs,
 optimizeOneBranch, computeLikelihood, the distance loop of computeDist,
 pllComputeRandomizedStepwiseAdditionParsimonyTree, and
-ModelFactory::optimizeParameters, and that the stage markers of
-build_phylogenetic and runTreeReconstruction still precede the alignment, the
-model, and the start trees.
+ModelFactory::optimizeParameters, that the alignment steps of
+build_phylogenetic, runPhyloAnalysis, and IQTree::initializePLL keep their
+hooks, and that the stage markers of build_phylogenetic and
+runTreeReconstruction still precede the alignment, the model, and the start
+trees.
 
 diff --git a/main/main.cpp b/main/main.cpp
-index d89810b..54f2db6 100644
+index d89810b..37e8e30 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
 @@ -3398,6 +3398,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
@@ -38,16 +41,18 @@ index d89810b..54f2db6 100644
  
      string out_prefix_str = prog + "_" + convertIntToString(rand_seed);
      Params::getInstance().out_prefix = (char *) out_prefix_str.c_str();
-@@ -3598,6 +3599,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+@@ -3598,7 +3599,9 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
      
      Params params = Params::getInstance();
      IQTree *tree;
 +    startStage(STAGE_ALIGNMENT);
      Alignment *alignment = new Alignment(names, seqs, params.sequence_type, params.model_name);
++    reportProgress();
      bool align_is_given = true;
      ModelCheckpoint* model_info = NULL;
+     if (model == "MF") {
 diff --git a/main/phyloanalysis.cpp b/main/phyloanalysis.cpp
-index 6e8c6a3..02b6c69 100644
+index 6e8c6a3..bdb672a 100644
 --- a/main/phyloanalysis.cpp
 +++ b/main/phyloanalysis.cpp
 @@ -3582,10 +3582,12 @@ void runTreeReconstruction(Params &params, IQTree* &iqtree) {
@@ -63,6 +68,14 @@ index 6e8c6a3..02b6c69 100644
  
  //    iqtree.restoreCheckpoint();
  
+@@ -5365,6 +5367,7 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Ali
+             }
+         }
+         alignment = nullptr; // from now on use tree->aln instead
++        reportProgress();
+ 
+         startTreeReconstruction(params, tree, *model_info);
+         // call main tree reconstruction
 diff --git a/model/modelfactory.cpp b/model/modelfactory.cpp
 index 56b20f1..15cbdc2 100644
 --- a/model/modelfactory.cpp
@@ -110,7 +123,7 @@ index 1b00330..bb02459 100644
  extern void pllFreeParsimonyDataStructures(pllInstance *tr, partitionList *pr);
  void pllDestroyInstance (pllInstance *);
 diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
-index 69d1562..1a35ab3 100644
+index 69d1562..71d8bd7 100644
 --- a/tree/iqtree.cpp
 +++ b/tree/iqtree.cpp
 @@ -830,6 +830,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
@@ -137,7 +150,23 @@ index 69d1562..1a35ab3 100644
          readTreeString(*it);
  //        optimizeBranches();
  //        cout << "curScore: " << curScore << "  Tree before NNI: " << getTreeString() << endl;
-@@ -2485,6 +2488,7 @@ double IQTree::doTreeSearch() {
+@@ -1024,6 +1027,7 @@ void IQTree::initializePLL(Params &params) {
+     stringstream pllAln;
+     aln->printAlignment(IN_PHYLIP, pllAln, "");
+     string pllAlnStr = pllAln.str();
++    reportProgress();
+     pllAlignment = pllParsePHYLIPString(pllAlnStr.c_str(), pllAlnStr.length());
+ 
+     /* Read in the partition information */
+@@ -1045,6 +1049,7 @@ void IQTree::initializePLL(Params &params) {
+ 
+     /* eliminate duplicate sites from the alignment and update weights vector */
+     pllAlignmentRemoveDups(pllAlignment, pllPartitions);
++    reportProgress();
+ 
+     pllTreeInitTopologyForAlignment(pllInst, pllAlignment);
+ 
+@@ -2485,6 +2490,7 @@ double IQTree::doTreeSearch() {
      }
      ASSERT(candidateTrees.size() != 0);
      cout << "Finish initializing candidate tree set (" << candidateTrees.size() << ")" << endl;
@@ -145,7 +174,7 @@ index 69d1562..1a35ab3 100644
  
  
      cout << "Current best tree score: " << candidateTrees.getBestScore() << " / CPU time: " <<
-@@ -2544,6 +2548,7 @@ double IQTree::doTreeSearch() {
+@@ -2544,6 +2550,7 @@ double IQTree::doTreeSearch() {
      stop_rule.getUFBootCountCheck(ufboot_count, ufboot_count_check);
  
      while (!stop_rule.meetStopCondition(stop_rule.getCurIt(), cur_correlation)) {
@@ -153,7 +182,7 @@ index 69d1562..1a35ab3 100644
  
          searchinfo.curIter = stop_rule.getCurIt();
          // estimate logl_cutoff for bootstrap
-@@ -3290,6 +3295,7 @@ pair<int, int> IQTree::optimizeNNI(bool speedNNI) {
+@@ -3290,6 +3297,7 @@ pair<int, int> IQTree::optimizeNNI(bool speedNNI) {
      initProgress(MAXSTEPS, "Optimizing NNI", "done", "step");
      double originalScore = curScore;
      for (numSteps = 1; numSteps <= MAXSTEPS; numSteps++) {
@@ -161,7 +190,7 @@ index 69d1562..1a35ab3 100644
  
  //        cout << "numSteps = " << numSteps << endl;
          double oldScore = curScore;
-@@ -3720,6 +3726,7 @@ int IQTree::getDelete() const {
+@@ -3720,6 +3728,7 @@ int IQTree::getDelete() const {
  
  void IQTree::evaluateNNIs(Branches &nniBranches, vector<NNIMove>  &positiveNNIs) {
      for (Branches::iterator it = nniBranches.begin(); it != nniBranches.end(); it++) {
