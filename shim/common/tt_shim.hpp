@@ -224,11 +224,12 @@ class Call {
   tt_status failure_status_ = TT_STATUS_INTERNAL;
 };
 
-// A stream buffer that sends each line written to it to the log callback. One
-// mutex guards the buffer, because threads of a library write at the same time.
+// A stream buffer that sends each line written to it to the log callback. The
+// buffers of the three streams share one mutex, because threads of a library
+// write at the same time, and the consumer receives one log call at a time.
 class LogLineBuffer : public std::streambuf {
  public:
-  LogLineBuffer(const Call& call, tt_log_level level) : call_(call), level_(level) {}
+  LogLineBuffer(const Call& call, tt_log_level level, std::mutex& mutex) : call_(call), level_(level), mutex_(mutex) {}
 
   // Send the last line, also without a line end.
   void flush_pending() {
@@ -279,7 +280,7 @@ class LogLineBuffer : public std::streambuf {
 
   const Call& call_;
   tt_log_level level_;
-  std::mutex mutex_;
+  std::mutex& mutex_;
   std::string line_;
 };
 
@@ -291,9 +292,9 @@ class LogLineBuffer : public std::streambuf {
 class StreamCapture {
  public:
   explicit StreamCapture(const Call& call)
-      : out_(call, TT_LOG_INFO),
-        err_(call, TT_LOG_WARNING),
-        log_(call, TT_LOG_INFO),
+      : out_(call, TT_LOG_INFO, mutex_),
+        err_(call, TT_LOG_WARNING, mutex_),
+        log_(call, TT_LOG_INFO, mutex_),
         saved_out_(std::cout.rdbuf(&out_)),
         saved_err_(std::cerr.rdbuf(&err_)),
         saved_log_(std::clog.rdbuf(&log_)) {}
@@ -314,6 +315,7 @@ class StreamCapture {
   StreamCapture& operator=(const StreamCapture&) = delete;
 
  private:
+  std::mutex mutex_;
   LogLineBuffer out_;
   LogLineBuffer err_;
   LogLineBuffer log_;
