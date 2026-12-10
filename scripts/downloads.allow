@@ -1,0 +1,3 @@
+# Files that download, each verifying what it downloads (see scripts/check-downloads)
+docker/files/fetch  verifies each download against the sha256 that the caller passes
+scripts/lib.sh      verifies each source of pins/*.yaml against its sha256 (fetch_verified)

@@ -1,0 +1,14 @@
+# The zlib of the runtime archive of every target, in place of the zlib 1.2.7
+# that CMAPLE and IQ-TREE bundle.
+name: "zlib"
+version: "1.3.2"
+license: "Zlib"
+license_files:
+  - "LICENSE"
+upstream:
+  repository: "https://github.com/madler/zlib"
+  tag: "v1.3.2"
+source:
+  url: "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz"
+  sha256: "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
+submodules: []

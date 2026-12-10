@@ -1,0 +1,11 @@
+/*
+ * Linker script that scripts/checks.sh puts first on the library path of the
+ * consumer check program of the glibc targets, as TreeTime links its shipped
+ * glibc binaries (dev/cross/static-unwinder of TreeTime). The C and C++
+ * drivers link the GCC unwinder with -lgcc_s, which makes a program need
+ * libgcc_s.so.1 at run time; minimal glibc images lack it. This script resolves
+ * -lgcc_s to the static unwinder libgcc_eh.a of the GCC toolchain instead, so
+ * the check shows that the C++ exceptions inside the archives unwind with it.
+ * libgcc.a provides the helpers that libgcc_eh.a calls.
+ */
+GROUP(-lgcc_eh -lgcc)
