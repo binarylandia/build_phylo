@@ -8,26 +8,34 @@ analysis calls with its stage (options, alignment, model, start trees, search)
 and the fraction of the stage done: per parsimony tree, initial tree, and
 NNI-optimized tree of the candidate set, per search iteration, NNI round,
 evaluated NNI branch, optimized branch, model optimization round, and likelihood
-computation, per row of the ML distance matrix, per added taxon and rearranged
-node of the parsimony tree of PLL (C code, which the exception crosses), and
-between the steps that build the alignment, check it, and hand it to PLL. The
-handler may throw to stop the analysis; the exception reaches the caller of the
-library entry, and the stage tells the caller which part of the request failed.
-No exception escapes an OpenMP parallel region: the handler is never called
-inside one, except in the parallel loop of the distance matrix, where thread 0
-(the thread of the analysis) calls it and keeps what it throws, the loop skips
-its other rows, and the exception is thrown after the region.
+computation, per row of the ML distance matrix, per added taxon of a parsimony
+tree of IQ-TREE, per added taxon and rearranged node of the parsimony tree of
+PLL, and between the steps that build the alignment, check it, and hand it to
+PLL. The handler may throw to stop the analysis; the exception reaches the
+caller of the library entry, and the stage tells the caller which part of the
+request failed.
+
+No exception leaves an OpenMP parallel region or a C frame of PLL:
+- Inside a parallel region, only thread 0 of the outermost region (the thread
+  of the analysis) calls the handler, and only inside DeferredException::run(),
+  which keeps the first exception of the region, makes the other iterations
+  skip their work, and throws it after the region. The loop of the distance
+  matrix runs its rows in run().
+- PLL asks the handler through iqtree_report_progress(), which keeps what the
+  handler throws and returns 1; PLL then frees its permutation and returns, and
+  IQ-TREE throws the exception after the PLL call (rethrowPllProgressStop).
 
 Upstream: not submitted.
 On a version bump: check that the hooks still sit in the loops of
 initCandidateTreeSet, doTreeSearch, optimizeNNI, evaluateNNIs,
 optimizeOneBranch, computeLikelihood, the distance loop of computeDist,
-pllComputeRandomizedStepwiseAdditionParsimonyTree, and
-ModelFactory::optimizeParameters, that the alignment steps of
-build_phylogenetic, runPhyloAnalysis, and IQTree::initializePLL keep their
-hooks, and that the stage markers of build_phylogenetic and
-runTreeReconstruction still precede the alignment, the model, and the start
-trees.
+computeParsimonyTree, pllComputeRandomizedStepwiseAdditionParsimonyTree, and
+ModelFactory::optimizeParameters, that every call of
+pllComputeRandomizedStepwiseAdditionParsimonyTree is followed by
+rethrowPllProgressStop(), that the alignment steps of build_phylogenetic,
+runPhyloAnalysis, and IQTree::initializePLL keep their hooks, and that the
+stage markers of build_phylogenetic and runTreeReconstruction still precede the
+alignment, the model, and the start trees.
 
 diff --git a/main/main.cpp b/main/main.cpp
 index d89810b..37e8e30 100644
@@ -89,44 +97,63 @@ index 56b20f1..15cbdc2 100644
  
          // changed to opimise edge length first, and then Q,W,R inside the loop
 diff --git a/pll/fastDNAparsimony.c b/pll/fastDNAparsimony.c
-index 63ad0e6..37a70a6 100644
+index 63ad0e6..50f4c4a 100644
 --- a/pll/fastDNAparsimony.c
 +++ b/pll/fastDNAparsimony.c
-@@ -1894,6 +1894,7 @@ void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist)
+@@ -1894,6 +1894,11 @@ void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist)
      {   
        nodeptr q;
        
-+      iqtree_report_progress();
++      if (iqtree_report_progress())
++        {
++          rax_free(perm);
++          return;
++        }
        tr->bestParsimony = INT_MAX;
        nextsp = ++(tr->ntips);             
        p = tr->nodep[perm[nextsp]];                 
-@@ -1937,6 +1938,7 @@ void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist)
+@@ -1937,6 +1942,11 @@ void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist)
        nodeRectifierPars(tr);
        for(i = 1; i <= tr->mxtips + tr->mxtips - 2; i++)
          {
-+          iqtree_report_progress();
++          if (iqtree_report_progress())
++            {
++              rax_free(perm);
++              return;
++            }
            rearrangeParsimony(tr, pr, tr->nodep[i], 1, sprDist, PLL_FALSE);
            if(tr->bestParsimony < randomMP)
              {           
 diff --git a/pll/pll.h b/pll/pll.h
-index 1b00330..bb02459 100644
+index 1b00330..36ebff9 100644
 --- a/pll/pll.h
 +++ b/pll/pll.h
-@@ -1657,6 +1657,9 @@ extern void pllMakeRandomTree ( pllInstance *tr);
+@@ -1657,6 +1657,12 @@ extern void pllMakeRandomTree ( pllInstance *tr);
  void pllMakeParsimonyTree(pllInstance *tr);
  extern void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist);
  void pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInstance * tr, partitionList * partitions, int sprDist);
 +
-+/* reportProgress() of IQ-TREE (utils/tools.h) for the C code of PLL */
-+void iqtree_report_progress(void);
++/* reportProgress() of IQ-TREE (utils/tools.h) for the C code of PLL: returns
++   1 when the progress handler stopped the analysis, and the caller then
++   returns at once; IQ-TREE throws the stop after PLL returns
++   (rethrowPllProgressStop) */
++int iqtree_report_progress(void);
  nodeptr pllGetRandomSubtree(pllInstance *);
  extern void pllFreeParsimonyDataStructures(pllInstance *tr, partitionList *pr);
  void pllDestroyInstance (pllInstance *);
 diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
-index 69d1562..71d8bd7 100644
+index 69d1562..d8bf76a 100644
 --- a/tree/iqtree.cpp
 +++ b/tree/iqtree.cpp
-@@ -830,6 +830,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+@@ -688,6 +688,7 @@ void IQTree::computeInitialTree(LikelihoodKernel kernel, istream* in) {
+                 cout << "Create initial parsimony tree by phylogenetic likelihood library (PLL)... ";
+                 pllInst->randomNumberSeed = params->ran_seed + MPIHelper::getInstance().getProcessID();
+                 pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInst, pllPartitions, params->sprDist);
++                rethrowPllProgressStop();
+                 resetBranches(pllInst);
+                 pllTreeToNewick(pllInst->tree_string, pllInst, pllPartitions, pllInst->start->back,
+                         PLL_FALSE, PLL_TRUE, PLL_FALSE, PLL_FALSE, PLL_FALSE, PLL_SUMMARIZE_LH, PLL_FALSE, PLL_FALSE);
+@@ -830,6 +831,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
  
  //    unsigned long curNumTrees = candidateTrees.size();
      for (int treeNr = 1; treeNr <= nParTrees; treeNr++) {
@@ -134,7 +161,15 @@ index 69d1562..71d8bd7 100644
          int parRandSeed = Params::getInstance().ran_seed + processID * nParTrees + treeNr;
          string curParsTree;
  
-@@ -900,6 +901,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+@@ -837,6 +839,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+         if (params->start_tree == STT_PLL_PARSIMONY) {
+             pllInst->randomNumberSeed = parRandSeed;
+             pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInst, pllPartitions, params->sprDist);
++            rethrowPllProgressStop();
+             resetBranches(pllInst);
+             pllTreeToNewick(pllInst->tree_string, pllInst, pllPartitions,
+                     pllInst->start->back, PLL_FALSE, PLL_TRUE, PLL_FALSE,
+@@ -900,6 +903,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
      startTime = getRealTime();
  
      for (vector<string>::iterator it = initTreeStrings.begin(); it != initTreeStrings.end(); ++it) {
@@ -142,7 +177,7 @@ index 69d1562..71d8bd7 100644
          string treeString;
          double score;
          readTreeString(*it);
-@@ -944,6 +946,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+@@ -944,6 +948,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
      vector<string>::iterator it;
  
      for (it = bestInitTrees.begin(); it != bestInitTrees.end(); it++) {
@@ -150,7 +185,15 @@ index 69d1562..71d8bd7 100644
          readTreeString(*it);
  //        optimizeBranches();
  //        cout << "curScore: " << curScore << "  Tree before NNI: " << getTreeString() << endl;
-@@ -1024,6 +1027,7 @@ void IQTree::initializePLL(Params &params) {
+@@ -984,6 +989,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+         pllInst->randomNumberSeed = randomSeed;
+         pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInst,
+                                                           pllPartitions, params->sprDist);
++        rethrowPllProgressStop();
+         resetBranches(pllInst);
+         pllTreeToNewick(pllInst->tree_string, pllInst, pllPartitions,
+                         pllInst->start->back, PLL_FALSE, PLL_TRUE, PLL_FALSE,
+@@ -1024,6 +1030,7 @@ void IQTree::initializePLL(Params &params) {
      stringstream pllAln;
      aln->printAlignment(IN_PHYLIP, pllAln, "");
      string pllAlnStr = pllAln.str();
@@ -158,7 +201,7 @@ index 69d1562..71d8bd7 100644
      pllAlignment = pllParsePHYLIPString(pllAlnStr.c_str(), pllAlnStr.length());
  
      /* Read in the partition information */
-@@ -1045,6 +1049,7 @@ void IQTree::initializePLL(Params &params) {
+@@ -1045,6 +1052,7 @@ void IQTree::initializePLL(Params &params) {
  
      /* eliminate duplicate sites from the alignment and update weights vector */
      pllAlignmentRemoveDups(pllAlignment, pllPartitions);
@@ -166,7 +209,7 @@ index 69d1562..71d8bd7 100644
  
      pllTreeInitTopologyForAlignment(pllInst, pllAlignment);
  
-@@ -2485,6 +2490,7 @@ double IQTree::doTreeSearch() {
+@@ -2485,6 +2493,7 @@ double IQTree::doTreeSearch() {
      }
      ASSERT(candidateTrees.size() != 0);
      cout << "Finish initializing candidate tree set (" << candidateTrees.size() << ")" << endl;
@@ -174,7 +217,7 @@ index 69d1562..71d8bd7 100644
  
  
      cout << "Current best tree score: " << candidateTrees.getBestScore() << " / CPU time: " <<
-@@ -2544,6 +2550,7 @@ double IQTree::doTreeSearch() {
+@@ -2544,6 +2553,7 @@ double IQTree::doTreeSearch() {
      stop_rule.getUFBootCountCheck(ufboot_count, ufboot_count_check);
  
      while (!stop_rule.meetStopCondition(stop_rule.getCurIt(), cur_correlation)) {
@@ -182,7 +225,7 @@ index 69d1562..71d8bd7 100644
  
          searchinfo.curIter = stop_rule.getCurIt();
          // estimate logl_cutoff for bootstrap
-@@ -3290,6 +3297,7 @@ pair<int, int> IQTree::optimizeNNI(bool speedNNI) {
+@@ -3290,6 +3300,7 @@ pair<int, int> IQTree::optimizeNNI(bool speedNNI) {
      initProgress(MAXSTEPS, "Optimizing NNI", "done", "step");
      double originalScore = curScore;
      for (numSteps = 1; numSteps <= MAXSTEPS; numSteps++) {
@@ -190,7 +233,7 @@ index 69d1562..71d8bd7 100644
  
  //        cout << "numSteps = " << numSteps << endl;
          double oldScore = curScore;
-@@ -3720,6 +3728,7 @@ int IQTree::getDelete() const {
+@@ -3720,6 +3731,7 @@ int IQTree::getDelete() const {
  
  void IQTree::evaluateNNIs(Branches &nniBranches, vector<NNIMove>  &positiveNNIs) {
      for (Branches::iterator it = nniBranches.begin(); it != nniBranches.end(); it++) {
@@ -199,7 +242,7 @@ index 69d1562..71d8bd7 100644
          if (nni.newloglh > curScore) {
              positiveNNIs.push_back(nni);
 diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
-index 7d97ee1..3e6033b 100644
+index 7d97ee1..93ddafb 100644
 --- a/tree/phylotree.cpp
 +++ b/tree/phylotree.cpp
 @@ -1276,6 +1276,7 @@ Node *findFirstFarLeaf(Node *node, Node *dad = nullptr) {
@@ -218,23 +261,42 @@ index 7d97ee1..3e6033b 100644
  
      if (rooted && (node1 == root || node2 == root))
          return; // does not optimize virtual branch from root
-@@ -3676,6 +3678,8 @@ double PhyloTree::computeDist(double *dist_mat, double *var_mat) {
+@@ -3672,10 +3674,13 @@ double PhyloTree::computeDist(double *dist_mat, double *var_mat) {
+     double baseTime = getRealTime();
+     progress_display progress(nseqs*(nseqs-1)/2, "Calculating distance matrix"); //zork
+     //compute the upper-triangle of distance matrix
++    DeferredException error;
+     #ifdef _OPENMP
      #pragma omp parallel for schedule(dynamic)
      #endif
      for (size_t seq1 = 0; seq1 < nseqs; ++seq1) {
-+        if (reportProgressInParallel())
-+            continue;
++      error.run([&] {
++        reportProgress();
          #ifdef _OPENMP
              int threadNum = omp_get_thread_num();
              AlignmentPairwise* processor = distanceProcessors[threadNum];
-@@ -3700,6 +3704,7 @@ double PhyloTree::computeDist(double *dist_mat, double *var_mat) {
+@@ -3699,7 +3704,9 @@ double PhyloTree::computeDist(double *dist_mat, double *var_mat) {
+                 var_mat[sym_pos] = -1.0 / d2l;
          }
          progress += (nseqs - seq1 - 1);
++      });
      }
-+    reportProgressStop();
++    error.rethrow();
      //cout << (getRealTime()-baseTime) << "s Copying to lower triangle" << endl;
      //copy upper-triangle into lower-triangle and set diagonal = 0
      for (size_t seq1 = 1; seq1 < nseqs; ++seq1) {
+diff --git a/tree/phylotreepars.cpp b/tree/phylotreepars.cpp
+index 9678024..c2fdbf9 100644
+--- a/tree/phylotreepars.cpp
++++ b/tree/phylotreepars.cpp
+@@ -1178,6 +1178,7 @@ int PhyloTree::computeParsimonyTree(const char *out_prefix, Alignment *alignment
+     
+     // stepwise adding the next taxon for the remaining taxa
+     for (int step = 0; leafNum < nseq; step++) {
++        reportProgress();
+         NodeVector nodes1, nodes2;
+         PhyloNode *target_node = nullptr;
+         PhyloNode *target_dad = nullptr;
 diff --git a/utils/stoprule.cpp b/utils/stoprule.cpp
 index 569e1f3..c893e84 100644
 --- a/utils/stoprule.cpp
@@ -289,7 +351,7 @@ index 7cb9ea5..ed4d286 100644
  		main function to check the stop condition
  		@param current_iteration current iteration number
 diff --git a/utils/tools.cpp b/utils/tools.cpp
-index 6eb0cd3..f5c5fdc 100644
+index 6eb0cd3..7112591 100644
 --- a/utils/tools.cpp
 +++ b/utils/tools.cpp
 @@ -38,6 +38,11 @@
@@ -304,7 +366,7 @@ index 6eb0cd3..f5c5fdc 100644
  
  
  #if defined(Backtrace_FOUND)
-@@ -7640,6 +7645,81 @@ void Params::setDefault() {
+@@ -7640,6 +7645,99 @@ void Params::setDefault() {
      cmaple_output_MAT = false;
  }
  
@@ -313,9 +375,25 @@ index 6eb0cd3..f5c5fdc 100644
 +void *progress_ctx = nullptr;
 +AnalysisStage progress_stage = STAGE_OPTIONS;
 +double progress_fraction = 0.0;
-+// what the handler threw inside a parallel region, for reportProgressStop()
-+std::exception_ptr progress_stop;
-+std::atomic<bool> progress_stopped{false};
++// what the handler threw when PLL asked it, for rethrowPllProgressStop()
++std::exception_ptr pll_progress_stop;
++// the count of DeferredException::run() calls active on this thread
++thread_local int deferred_runs = 0;
++
++// The handler runs only on the thread of the analysis, where nothing else
++// reports: outside parallel regions (also inside an inactive one, which has
++// one thread, the handler would throw out of the region), or as thread 0 of the
++// outermost region inside DeferredException::run().
++bool mayReportProgress() {
++    if (progress_handler == nullptr)
++        return false;
++#ifdef _OPENMP
++    int level = omp_get_level();
++    return level == 0 || (level == 1 && omp_get_thread_num() == 0 && deferred_runs > 0);
++#else
++    return true;
++#endif
++}
 +}
 +
 +void setProgressHandler(ProgressHandler handler, void *ctx) {
@@ -323,8 +401,7 @@ index 6eb0cd3..f5c5fdc 100644
 +    progress_ctx = ctx;
 +    progress_stage = STAGE_OPTIONS;
 +    progress_fraction = 0.0;
-+    progress_stop = nullptr;
-+    progress_stopped.store(false);
++    pll_progress_stop = nullptr;
 +}
 +
 +void startStage(AnalysisStage stage) {
@@ -334,63 +411,77 @@ index 6eb0cd3..f5c5fdc 100644
 +}
 +
 +void reportProgress(double fraction) {
++    if (!mayReportProgress())
++        return;
 +    if (fraction > progress_fraction)
 +        progress_fraction = min(fraction, 1.0);
-+    reportProgress();
-+}
-+
-+void reportProgress() {
-+    if (progress_handler == nullptr)
-+        return;
-+#ifdef _OPENMP
-+    // also inside an inactive parallel region (one thread)
-+    if (omp_get_level() > 0)
-+        return;
-+#endif
 +    progress_handler(progress_ctx, progress_stage, progress_fraction);
 +}
 +
-+extern "C" void iqtree_report_progress(void) {
-+    reportProgress();
-+}
-+
-+bool reportProgressInParallel() {
-+#ifdef _OPENMP
-+    if (progress_stopped.load(std::memory_order_relaxed))
-+        return true;
-+    // thread 0 of the outermost region is the thread of the analysis
-+    if (progress_handler == nullptr || omp_get_level() != 1 || omp_get_thread_num() != 0)
-+        return false;
-+    try {
++void reportProgress() {
++    if (mayReportProgress())
 +        progress_handler(progress_ctx, progress_stage, progress_fraction);
-+    } catch (...) {
-+        progress_stop = std::current_exception();
-+        progress_stopped.store(true);
-+    }
-+    return progress_stopped.load();
-+#else
-+    reportProgress();
-+    return false;
-+#endif
 +}
 +
-+void reportProgressStop() {
-+    if (!progress_stopped.load())
++extern "C" int iqtree_report_progress(void) {
++    if (pll_progress_stop)
++        return 1;
++    try {
++        reportProgress();
++    } catch (...) {
++        pll_progress_stop = std::current_exception();
++        return 1;
++    }
++    return 0;
++}
++
++void rethrowPllProgressStop() {
++    if (!pll_progress_stop)
 +        return;
-+    std::exception_ptr stop = progress_stop;
-+    progress_stop = nullptr;
-+    progress_stopped.store(false);
++    std::exception_ptr stop = pll_progress_stop;
++    pll_progress_stop = nullptr;
 +    std::rethrow_exception(stop);
++}
++
++DeferredException::RunScope::RunScope() {
++    ++deferred_runs;
++}
++
++DeferredException::RunScope::~RunScope() {
++    --deferred_runs;
++}
++
++void DeferredException::keep(std::exception_ptr error) noexcept {
++    const std::lock_guard<std::mutex> lock(mutex_);
++    if (!error_)
++        error_ = error;
++    failed_.store(true, std::memory_order_relaxed);
++}
++
++void DeferredException::rethrow() {
++    if (error_)
++        std::rethrow_exception(error_);
 +}
 +
  int countPhysicalCPUCores() {
      #ifdef _OPENMP
      return omp_get_num_procs();
 diff --git a/utils/tools.h b/utils/tools.h
-index 5704080..c5bda4c 100644
+index db79e0d..6cf5432 100644
 --- a/utils/tools.h
 +++ b/utils/tools.h
-@@ -3064,6 +3064,66 @@ void outError(const char *error, string msg, bool quit = true);
+@@ -38,6 +38,10 @@
+ #include <sstream>
+ #include <stdexcept>
+ #include <random>
++#include <atomic>
++#include <exception>
++#include <memory>
++#include <mutex>
+ 
+ //#include <sys/time.h>
+ //#include <time.h>
+@@ -3064,6 +3068,108 @@ void outError(const char *error, string msg, bool quit = true);
  void outWarning(const char *warn);
  void outWarning(string warn);
  
@@ -426,33 +517,75 @@ index 5704080..c5bda4c 100644
 +
 +/**
 +        Report the fraction of the current stage done, when it grew, and give the
-+        progress handler a point to stop the analysis. Does nothing inside an
-+        OpenMP parallel region, from which no exception may escape.
++        progress handler a point to stop the analysis. Inside an OpenMP parallel
++        region, only thread 0 of the outermost region calls the handler, and only
++        inside DeferredException::run(), which keeps what the handler throws;
++        elsewhere in a region the call does nothing.
 +        @param fraction the fraction done (0 to 1)
 + */
 +void reportProgress(double fraction);
 +
 +/**
 +        Give the progress handler a point to stop the analysis, with the fraction
-+        of the last report. Does nothing inside an OpenMP parallel region.
++        of the last report, on the threads that reportProgress(double) names.
 + */
 +void reportProgress();
 +
 +/**
-+        Give the progress handler a point to stop the analysis inside a loop of
-+        an OpenMP parallel region: thread 0, the thread of the analysis, calls
-+        the handler and keeps what it throws. Call reportProgressStop() after
-+        the region to throw it.
-+        @return true once the handler stopped the analysis: the loop then skips
-+        its remaining work on every thread
++        Throw what the progress handler threw during the last call of PLL, if
++        it threw. The C code of PLL asks the handler through
++        iqtree_report_progress() (pll/pll.h), which keeps the exception and
++        tells PLL to return, because a C++ exception must not unwind C frames.
++        Call it after each call of PLL that asks the handler.
 + */
-+bool reportProgressInParallel();
++void rethrowPllProgressStop();
 +
 +/**
-+        Throw what the progress handler threw inside the last parallel region,
-+        if it threw. Call it after the region, outside any parallel region.
++        The first exception that the code of an OpenMP parallel region throws.
++        An exception must not leave a parallel region, because the OpenMP
++        runtime then ends the program: run() catches it inside the region, and
++        rethrow() throws it after the region on the thread that started it.
++        Inside run(), thread 0 of the outermost region asks the progress
++        handler (reportProgress), so the handler can stop a long region.
 + */
-+void reportProgressStop();
++class DeferredException {
++public:
++    /**
++            Run a function, and keep the first exception of all runs. After a
++            run has thrown, skip the function, because the caller discards the
++            results of the region
++     */
++    template <class Function>
++    void run(Function &&function) noexcept {
++        if (failed_.load(std::memory_order_relaxed))
++            return;
++        RunScope scope;
++        try {
++            function();
++        } catch (...) {
++            keep(std::current_exception());
++        }
++    }
++
++    /**
++            Throw the kept exception, if a run has thrown. Call it after the
++            region, on the thread that started it
++     */
++    void rethrow();
++
++private:
++    /** Marks the calling thread as inside run() while it exists */
++    struct RunScope {
++        RunScope();
++        ~RunScope();
++    };
++
++    void keep(std::exception_ptr error) noexcept;
++
++    std::atomic<bool> failed_{false};
++    std::mutex mutex_;
++    std::exception_ptr error_;
++};
 +
  
  /** safe version of std::getline to deal with files from different platforms */ 

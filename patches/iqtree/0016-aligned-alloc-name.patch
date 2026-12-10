@@ -10,7 +10,7 @@ Upstream: not submitted.
 On a version bump: grep for aligned_alloc outside iqtree_aligned_alloc.
 
 diff --git a/main/phyloanalysis.cpp b/main/phyloanalysis.cpp
-index bdb672a..ea6403a 100644
+index adfc6a1..26fb48b 100644
 --- a/main/phyloanalysis.cpp
 +++ b/main/phyloanalysis.cpp
 @@ -2955,11 +2955,11 @@ void printMCMCFileFormat(PhyloTree *tree, MatrixXd &hessian, stringstream &tree_
@@ -173,7 +173,7 @@ index 64f24dd..e81bbda 100644
      int transit_id;
      int pre_type;
 diff --git a/model/modelmarkov.cpp b/model/modelmarkov.cpp
-index b4bb6c4..5848087 100644
+index 0da130e..b320ee4 100644
 --- a/model/modelmarkov.cpp
 +++ b/model/modelmarkov.cpp
 @@ -106,7 +106,7 @@ void ModelMarkov::setReversible(bool reversible, bool adapt_tree) {
@@ -317,7 +317,7 @@ index 20239a2..1c6d468 100644
              computeMarginalAncestralState((PhyloNeighbor*)(*it), (PhyloNode*)branch.second,
                                            ptn_ancestral_prob, ptn_ancestral_seq);
 diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
-index 71d8bd7..faf88ea 100644
+index d8bf76a..5d8ccd0 100644
 --- a/tree/iqtree.cpp
 +++ b/tree/iqtree.cpp
 @@ -375,7 +375,7 @@ void IQTree::initSettings(Params &params) {
@@ -329,7 +329,7 @@ index 71d8bd7..faf88ea 100644
          memset(mem, 0, nptn * (size_t)(params.gbo_replicates) * sizeof(BootValType));
          for (i = 0; i < params.gbo_replicates; i++) {
              boot_samples[i] = mem + i*nptn;
-@@ -3869,16 +3869,16 @@ void IQTree::saveCurrentTree(double cur_logl) {
+@@ -3872,16 +3872,16 @@ void IQTree::saveCurrentTree(double cur_logl) {
  
  #ifdef BOOT_VAL_FLOAT
      int maxnptn = get_safe_upper_limit_float(nptn);
@@ -1089,7 +1089,7 @@ index f7d16fa..74e2b8d 100644
  //        	outError("Not enough memory for partial parsimony vectors (bad_alloc)");
  //        }
 diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
-index 3e6033b..2f18a91 100644
+index 93ddafb..842ba40 100644
 --- a/tree/phylotree.cpp
 +++ b/tree/phylotree.cpp
 @@ -792,7 +792,7 @@ void PhyloTree::restoreBranchLengths(DoubleVector &lenvec, size_t startid, Phylo
@@ -1238,7 +1238,7 @@ index 3e6033b..2f18a91 100644
      memcpy(mem, _pattern_lh_cat, nptn*ncat*sizeof(double));
      double *memptr = mem;
  
-@@ -5195,7 +5195,7 @@ void PhyloTree::resampleLh(double **pat_lh, double *lh_new, int *rstream) {
+@@ -5197,7 +5197,7 @@ void PhyloTree::resampleLh(double **pat_lh, double *lh_new, int *rstream) {
      int nptn = getAlnNPattern();
      memset(lh_new, 0, sizeof(double) * 3);
      int i;
@@ -1247,7 +1247,7 @@ index 3e6033b..2f18a91 100644
      aln->createBootstrapAlignment(boot_freq, params->bootstrap_spec, rstream);
      for (i = 0; i < nptn; i++) {
  
-@@ -6201,8 +6201,8 @@ void PhyloTree::writeSiteLh(ostream &out, SiteLoglType wsl, int partid) {
+@@ -6203,8 +6203,8 @@ void PhyloTree::writeSiteLh(ostream &out, SiteLoglType wsl, int partid) {
      size_t nsites = getAlnNSite();
      size_t ncat = getNumLhCat(wsl);
      double *pattern_lh, *pattern_lh_cat;
@@ -1281,7 +1281,7 @@ index 30a71b9..0df60dd 100644
      return ptr;
  }
 diff --git a/tree/phylotreepars.cpp b/tree/phylotreepars.cpp
-index 9678024..ab6a934 100644
+index c2fdbf9..2de5cf0 100644
 --- a/tree/phylotreepars.cpp
 +++ b/tree/phylotreepars.cpp
 @@ -474,7 +474,7 @@ void PhyloTree::initCostMatrix(CostMatrixType cost_type) {

@@ -1,0 +1,209 @@
+No exception leaves the OpenMP regions of the tree search.
+
+OpenMP forbids an exception to leave a parallel region, and clang and GCC call
+std::terminate for it, so an allocation failure, an ASSERT (std::logic_error,
+patch 0008), or an outError() inside a region would end the program that calls
+IQ-TREE as a library. The bodies of the parallel regions of the likelihood
+kernel (the traversal and partial likelihood loops of computeTraversalInfo and
+the packet loops of the likelihood and derivative functions) and of the
+parallel parsimony start trees of initCandidateTreeSet() now run in
+DeferredException::run() (patch 0009), which throws the first exception after
+the region. The parsimony start trees run in parallel when the start tree is
+IQ-TREE's parsimony (STT_PARSIMONY, which IQ-TREE selects in place of PLL for
+sequence names with a slash); thread 0 there asks the progress handler per
+added taxon.
+
+Upstream: not submitted.
+On a version bump: grep tree/phylokernelnew.h and tree/iqtree.cpp for "pragma
+omp parallel" and check that the body of every region that the analysis of a
+DNA alignment reaches runs in DeferredException::run().
+
+diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
+index d80477f..4f28012 100644
+--- a/tree/iqtree.cpp
++++ b/tree/iqtree.cpp
+@@ -805,25 +805,33 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+     StrVector pars_trees;
+     if (params->start_tree == STT_PARSIMONY && nParTrees >= 1) {
+         pars_trees.resize(nParTrees);
++        DeferredException error;
+         #pragma omp parallel
+         {
+-            int *rstream;
+-            int ran_seed = derived_seed((int64_t)params->ran_seed + (int64_t)processID * 1000 + omp_get_thread_num());
+-            init_random(ran_seed, false, &rstream);
+-            PhyloTree tree;
+-            if (!constraintTree.empty()) {
+-                tree.constraintTree.readConstraint(constraintTree);
+-            }
+-            tree.setParams(params);
+-            tree.setParsimonyKernel(params->SSE);
+-            tree.rooted = rooted;
++            int *rstream = nullptr;
++            unique_ptr<PhyloTree> tree;
++            error.run([&] {
++                int ran_seed = derived_seed((int64_t)params->ran_seed + (int64_t)processID * 1000 + omp_get_thread_num());
++                init_random(ran_seed, false, &rstream);
++                tree.reset(new PhyloTree);
++                if (!constraintTree.empty()) {
++                    tree->constraintTree.readConstraint(constraintTree);
++                }
++                tree->setParams(params);
++                tree->setParsimonyKernel(params->SSE);
++                tree->rooted = rooted;
++            });
+             #pragma omp for schedule(dynamic)
+             for (int i = 0; i < nParTrees; i++) {
+-                tree.computeParsimonyTree(nullptr, aln, rstream);
+-                pars_trees[i] = tree.getTreeString();
++                error.run([&] {
++                    tree->computeParsimonyTree(nullptr, aln, rstream);
++                    pars_trees[i] = tree->getTreeString();
++                });
+             }
+-            finish_random(rstream);
++            if (rstream)
++                finish_random(rstream);
+         }
++        error.rethrow();
+     }
+ #endif
+ 
+diff --git a/tree/phylokernelnew.h b/tree/phylokernelnew.h
+index d48836e..ade8fb5 100644
+--- a/tree/phylokernelnew.h
++++ b/tree/phylokernelnew.h
+@@ -1241,6 +1241,7 @@ void PhyloTree::computeTraversalInfo(PhyloNode *node, PhyloNode *dad, bool compu
+ 
+         
+         if (!Params::getInstance().buffer_mem_save) {
++            DeferredException error;
+ #ifdef _OPENMP
+ #pragma omp parallel if (num_info >= 3) num_threads(num_threads)
+         {
+@@ -1250,15 +1251,18 @@ void PhyloTree::computeTraversalInfo(PhyloNode *node, PhyloNode *dad, bool compu
+             VectorClass *buffer_tmp = (VectorClass*)buffer;
+ #endif
+             for (int i = 0; i < num_info; i++) {
++              error.run([&] {
+             #ifdef KERNEL_FIX_STATES
+                 computePartialInfo<VectorClass, nstates>(traversal_info[i], buffer_tmp);
+             #else
+                 computePartialInfo<VectorClass>(traversal_info[i], buffer_tmp);
+             #endif
++              });
+             }
+ #ifdef _OPENMP
+         }
+ #endif
++            error.rethrow();
+         }
+     }
+ 
+@@ -1268,14 +1272,18 @@ void PhyloTree::computeTraversalInfo(PhyloNode *node, PhyloNode *dad, bool compu
+         size_t nptn      = roundUpToMultiple(orig_nptn+model_factory->unobserved_ptns.size(),VectorClass::size());
+         computeBounds<VectorClass>(num_threads, num_packets, nptn, limits);
+ 
++        DeferredException error;
+         #ifdef _OPENMP
+         #pragma omp parallel for schedule(dynamic,1) num_threads(num_threads)
+         #endif
+         for (int packet_id = 0; packet_id < num_packets; ++packet_id) {
++          error.run([&] {
+             for (auto it = traversal_info.begin(); it != traversal_info.end(); it++) {
+                 computePartialLikelihood(*it, limits[packet_id], limits[packet_id+1], packet_id);
+             }
++          });
+         }
++        error.rethrow();
+         traversal_info.clear();
+     }
+     return;
+@@ -2378,10 +2386,12 @@ void PhyloTree::computeLikelihoodDervGenericSIMD(PhyloNeighbor *dad_branch, Phyl
+     }
+ 
+     double all_lh(0.0), all_df(0.0), all_ddf(0.0), all_prob_const(0.0), all_df_const(0.0), all_ddf_const(0.0);
++    DeferredException error;
+ #ifdef _OPENMP
+ #pragma omp parallel for schedule(dynamic,1) num_threads(num_threads) reduction(+:all_lh,all_df,all_ddf,all_prob_const,all_df_const,all_ddf_const)
+ #endif
+     for (int packet_id = 0; packet_id < num_packets; packet_id++) {
++      error.run([&] {
+         size_t ptn_lower = limits[packet_id];
+         size_t ptn_upper = limits[packet_id+1];
+ 
+@@ -2577,7 +2587,9 @@ void PhyloTree::computeLikelihoodDervGenericSIMD(PhyloNeighbor *dad_branch, Phyl
+             }
+ 
+         } // else isMixlen()
++      });
+     } // FOR packet
++    error.rethrow();
+     gradient_vector[branch_id] = all_df;
+     hessian_diagonal[branch_id] = all_ddf;
+ 
+@@ -2846,10 +2858,12 @@ double PhyloTree::computeLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_branch,
+         // cout << "num_packets = " << num_packets << endl;
+         // cout << "num_threads = " << num_threads << endl;
+         // cout << "nptn = " << nptn << endl;
++        DeferredException error;
+ #ifdef _OPENMP
+ #pragma omp parallel for  schedule(dynamic,1) num_threads(num_threads) // reduction(+:all_tree_lh,all_prob_const)
+ #endif
+         for (int packet_id = 0; packet_id < num_packets; packet_id++) {
++          error.run([&] {
+             // cout << "packet_id = " << packet_id << " ptn_lower = " << limits[packet_id] << " ptn_upper = " << limits[packet_id+1] << endl;
+             VectorClass vc_tree_lh(0.0);
+             VectorClass vc_prob_const(0.0);
+@@ -3009,14 +3023,18 @@ double PhyloTree::computeLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_branch,
+             if (ASC_Lewis)
+                 all_prob[packet_id] = horizontal_add(vc_prob_const);
+ 
++          });
+         } // FOR packet
++        error.rethrow();
+     } else {
+         //ASSERT(0 && "Don't compute tree log-likelihood from internal branch!");
+     	//-------- both dad and node are internal nodes -----------/
++        DeferredException error;
+ #ifdef _OPENMP
+ #pragma omp parallel for schedule(dynamic,1) num_threads(num_threads) // reduction(+:all_tree_lh,all_prob_const)
+ #endif
+         for (int packet_id = 0; packet_id < num_packets; packet_id++) {
++          error.run([&] {
+             size_t ptn_lower = limits[packet_id];
+             size_t ptn_upper = limits[packet_id+1];
+ 
+@@ -3152,7 +3170,9 @@ double PhyloTree::computeLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_branch,
+             if (ASC_Lewis)
+                 all_prob[packet_id] = horizontal_add(vc_prob_const);
+ 
++          });
+         } // FOR thread
++        error.rethrow();
+     } // else
+ 
+     // compute the sum according the same order even using openmp
+@@ -3605,10 +3625,12 @@ void PhyloTree::computeLikelihoodDervMixlenGenericSIMD(PhyloNeighbor *dad_branch
+     }
+ 
+     double all_df(0.0), all_ddf(0.0), all_prob_const(0.0), all_df_const(0.0), all_ddf_const(0.0);
++    DeferredException error;
+ #ifdef _OPENMP
+ #pragma omp parallel for schedule(dynamic,1) num_threads(num_threads) reduction(+:all_df,all_ddf,all_prob_const,all_df_const,all_ddf_const)
+ #endif
+     for (int packet_id = 0; packet_id < num_packets; packet_id++) {
++      error.run([&] {
+         VectorClass my_df(0.0), my_ddf(0.0), vc_prob_const(0.0), vc_df_const(0.0), vc_ddf_const(0.0);
+         size_t ptn_lower = limits[packet_id];
+         size_t ptn_upper = limits[packet_id+1];
+@@ -3671,7 +3693,9 @@ void PhyloTree::computeLikelihoodDervMixlenGenericSIMD(PhyloNeighbor *dad_branch
+                 all_ddf_const  += horizontal_add(vc_ddf_const);
+             }
+         }
++      });
+     } // FOR packet
++    error.rethrow();
+ 
+     // mark buffer as computed
+     theta_computed = true;

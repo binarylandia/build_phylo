@@ -24,7 +24,7 @@ index 1c6d468..9df6674 100644
  #else
          int *rstream = randstream;
 diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
-index faf88ea..7631315 100644
+index 5d8ccd0..d80477f 100644
 --- a/tree/iqtree.cpp
 +++ b/tree/iqtree.cpp
 @@ -686,7 +686,7 @@ void IQTree::computeInitialTree(LikelihoodKernel kernel, istream* in) {
@@ -34,9 +34,9 @@ index faf88ea..7631315 100644
 -                pllInst->randomNumberSeed = params->ran_seed + MPIHelper::getInstance().getProcessID();
 +                pllInst->randomNumberSeed = derived_seed((int64_t)params->ran_seed + MPIHelper::getInstance().getProcessID());
                  pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInst, pllPartitions, params->sprDist);
+                 rethrowPllProgressStop();
                  resetBranches(pllInst);
-                 pllTreeToNewick(pllInst->tree_string, pllInst, pllPartitions, pllInst->start->back,
-@@ -807,7 +807,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+@@ -808,7 +808,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
          #pragma omp parallel
          {
              int *rstream;
@@ -45,7 +45,7 @@ index faf88ea..7631315 100644
              init_random(ran_seed, false, &rstream);
              PhyloTree tree;
              if (!constraintTree.empty()) {
-@@ -831,7 +831,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+@@ -832,7 +832,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
  //    unsigned long curNumTrees = candidateTrees.size();
      for (int treeNr = 1; treeNr <= nParTrees; treeNr++) {
          reportProgress(0.2 * (treeNr - 1) / nParTrees);
@@ -55,10 +55,10 @@ index faf88ea..7631315 100644
  
          /********* Create parsimony tree using PLL *********/
 diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
-index 2f18a91..5710afc 100644
+index 842ba40..42a81be 100644
 --- a/tree/phylotree.cpp
 +++ b/tree/phylotree.cpp
-@@ -5421,7 +5421,7 @@ double PhyloTree::testOneBranch(double best_score, double *pattern_lh, int reps,
+@@ -5423,7 +5423,7 @@ double PhyloTree::testOneBranch(double best_score, double *pattern_lh, int reps,
  #pragma omp parallel
      {
          int *rstream;
@@ -81,7 +81,7 @@ index 21bf02d..d61e7ce 100644
      int *rstream = randstream;
  #endif    
 diff --git a/utils/tools.cpp b/utils/tools.cpp
-index f5c5fdc..1512113 100644
+index 7112591..9b8ed11 100644
 --- a/utils/tools.cpp
 +++ b/utils/tools.cpp
 @@ -6574,7 +6574,7 @@ int init_multi_rstreams()
@@ -94,10 +94,10 @@ index f5c5fdc..1512113 100644
          
      // initialize the continuous Gamma generators
 diff --git a/utils/tools.h b/utils/tools.h
-index c5bda4c..1663af8 100644
+index 6cf5432..bbc6f8c 100644
 --- a/utils/tools.h
 +++ b/utils/tools.h
-@@ -3591,6 +3591,17 @@ extern vector<default_random_engine> generator_vec;
+@@ -3637,6 +3637,17 @@ extern vector<default_random_engine> generator_vec;
   */
  int init_random(int seed, bool write_info = false, int** rstream = nullptr);
  
