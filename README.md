@@ -137,6 +137,7 @@ IQ-TREE builds as a library (`BUILD_LIB`) with its own CMake (`shim/iqtree/CMake
 - `0013-webassembly-target.patch`: IQ-TREE builds for WebAssembly with the SSE4.2 emulation of Emscripten, without CPUID
 - `0014-library-free-on-error.patch`: an analysis that fails or is stopped frees its tree, alignment, and checkpoints, as a finished one does
 - `0015-mingw-build.patch`: IQ-TREE builds with MinGW on a case-sensitive file system: `windows.h` in lower case, and CPUID by inline assembly in place of the MSVC intrinsic
+- `0016-aligned-alloc-name.patch`: the aligned allocation template of IQ-TREE is `iqtree_aligned_alloc`, because its name `aligned_alloc` is ambiguous with the `std::aligned_alloc` that libc++ declares for the UCRT of llvm-mingw, which has no `aligned_alloc`
 
 On x86_64, IQ-TREE keeps its run-time dispatch: it compiles its AVX and AVX+FMA kernels (`tree/phylotreeavx.cpp`, `tree/phylokernelfma.cpp`, `pll/avxLikelihood.c`) with `-mavx` and `-mfma` in their own static libraries, everything else with `-march=x86-64-v2`, and selects the kernel by the CPU at run time.
 

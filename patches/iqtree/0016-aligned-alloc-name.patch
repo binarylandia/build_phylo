@@ -1,0 +1,1355 @@
+The aligned allocation template of IQ-TREE has a name of its own.
+
+IQ-TREE names its template aligned_alloc<T>(size), and its files see the names
+of std unqualified. Where the C library has no aligned_alloc (the UCRT of
+llvm-mingw), libc++ still declares std::aligned_alloc with using_if_exists, and
+every call of the template is ambiguous. The template is now
+iqtree_aligned_alloc.
+
+Upstream: not submitted.
+On a version bump: grep for aligned_alloc outside iqtree_aligned_alloc.
+
+diff --git a/main/phyloanalysis.cpp b/main/phyloanalysis.cpp
+index bdb672a..ea6403a 100644
+--- a/main/phyloanalysis.cpp
++++ b/main/phyloanalysis.cpp
+@@ -2955,11 +2955,11 @@ void printMCMCFileFormat(PhyloTree *tree, MatrixXd &hessian, stringstream &tree_
+         size_t branchNum = (superTree->params->partition_type != BRLEN_OPTIMIZE) ? superTree->branchNum
+                                                                                  : tree->branchNum;
+         size_t g_matrix_size = branchNum * mem_size;
+-        auto *G_matrix_part = aligned_alloc<double>(g_matrix_size);
++        auto *G_matrix_part = iqtree_aligned_alloc<double>(g_matrix_size);
+         memset(G_matrix_part, 0, g_matrix_size * sizeof(double));
+-        auto *gradient_vector_part = aligned_alloc<double>(branchNum);
++        auto *gradient_vector_part = iqtree_aligned_alloc<double>(branchNum);
+         memset(gradient_vector_part, 0, branchNum * sizeof(double));
+-        auto *hessian_diagonal_part = aligned_alloc<double>(branchNum);
++        auto *hessian_diagonal_part = iqtree_aligned_alloc<double>(branchNum);
+         memset(hessian_diagonal_part, 0, branchNum * sizeof(double));
+ 
+         double *G_matrix_sub_tree = tree->G_matrix;
+@@ -3013,11 +3013,11 @@ void printMCMCFileFormat(PhyloTree *tree, MatrixXd &hessian, stringstream &tree_
+         }
+         size_t branchNum = tree->branchNum;
+         size_t g_matrix_size = branchNum * mem_size;
+-        auto *G_matrix_new = aligned_alloc<double>(g_matrix_size);
++        auto *G_matrix_new = iqtree_aligned_alloc<double>(g_matrix_size);
+         memset(G_matrix_new, 0, g_matrix_size * sizeof(double));
+-        auto *gradient_vector_new = aligned_alloc<double>(branchNum);
++        auto *gradient_vector_new = iqtree_aligned_alloc<double>(branchNum);
+         memset(gradient_vector_new, 0, branchNum * sizeof(double));
+-        auto *hessian_diagonal_new = aligned_alloc<double>(branchNum);
++        auto *hessian_diagonal_new = iqtree_aligned_alloc<double>(branchNum);
+         memset(hessian_diagonal_new, 0, branchNum * sizeof(double));
+ 
+         double *G_matrix_tree = tree->G_matrix;
+diff --git a/main/treetesting.cpp b/main/treetesting.cpp
+index 7e37b86..3b3c824 100644
+--- a/main/treetesting.cpp
++++ b/main/treetesting.cpp
+@@ -851,10 +851,10 @@ void performAUTest(Params &params, PhyloTree *tree, double *pattern_lhs, vector<
+     int *rstream = randstream;
+ #endif
+     size_t boot;
+-    int *boot_sample = aligned_alloc<int>(maxnptn);
++    int *boot_sample = iqtree_aligned_alloc<int>(maxnptn);
+     memset(boot_sample, 0, maxnptn*sizeof(int));
+     
+-    double *boot_sample_dbl = aligned_alloc<double>(maxnptn);
++    double *boot_sample_dbl = iqtree_aligned_alloc<double>(maxnptn);
+     
+ #ifdef _OPENMP
+ #pragma omp for schedule(dynamic)
+@@ -1172,11 +1172,11 @@ void evaluateTrees(istream &in, Params &params, IQTree *tree, vector<TreeInfo> &
+         if (params.do_weighted_test || params.do_au_test) {
+             if (!(lhdiff_weights = new double [ntrees * ntrees]))
+                 outError(ERR_NO_MEMORY);
+-            pattern_lhs = aligned_alloc<double>(ntrees*maxnptn);
++            pattern_lhs = iqtree_aligned_alloc<double>(ntrees*maxnptn);
+             //            if (!(pattern_lhs = new double[ntrees* nptn]))
+             //                outError(ERR_NO_MEMORY);
+         }
+-        pattern_lh = aligned_alloc<double>(maxnptn);
++        pattern_lh = iqtree_aligned_alloc<double>(maxnptn);
+         //        if (!(pattern_lh = new double[nptn]))
+         //            outError(ERR_NO_MEMORY);
+         if (!(orig_tree_lh = new double[ntrees]))
+diff --git a/model/modelgtr.cpp b/model/modelgtr.cpp
+index c30dc8e..1e9f1ec 100644
+--- a/model/modelgtr.cpp
++++ b/model/modelgtr.cpp
+@@ -42,17 +42,17 @@ ModelGTR::ModelGTR(PhyloTree *tree, bool count_rates)
+ 
+ 	freq_type = FREQ_UNKNOWN;
+ 	
+-	eigenvalues = aligned_alloc<double>(num_states);
++	eigenvalues = iqtree_aligned_alloc<double>(num_states);
+ 
+-	eigenvectors = aligned_alloc<double>(num_states*num_states);
++	eigenvectors = iqtree_aligned_alloc<double>(num_states*num_states);
+ //	for (i = 0; i < num_states; i++)
+ //		eigenvectors[i] = new double[num_states];
+ 
+-	inv_eigenvectors = aligned_alloc<double>(num_states*num_states);
++	inv_eigenvectors = iqtree_aligned_alloc<double>(num_states*num_states);
+ //	for (i = 0; i < num_states; i++)
+ //		inv_eigenvectors[i] = new double[num_states];
+ 		
+-//	eigen_coeff = aligned_alloc<double>(ncoeff);
++//	eigen_coeff = iqtree_aligned_alloc<double>(ncoeff);
+ 
+ //	if (count_rates) 
+ //		computeEmpiricalRate();
+diff --git a/model/modelhmm.cpp b/model/modelhmm.cpp
+index 9bcaef5..04e42ff 100644
+--- a/model/modelhmm.cpp
++++ b/model/modelhmm.cpp
+@@ -27,7 +27,7 @@ void ModelHmm::initialize_transitLog() {
+     size_t transit_size = get_safe_upper_limit(ncat * ncat);
+     if (transitLog != nullptr)
+         aligned_free(transitLog);
+-    transitLog = aligned_alloc<double>(transit_size);
++    transitLog = iqtree_aligned_alloc<double>(transit_size);
+     tranSameCat = INITIAL_PROB_SAME_CAT;
+     // compute the log values of transition matrix
+     computeLogTransits();
+diff --git a/model/modelhmmgm.cpp b/model/modelhmmgm.cpp
+index c154d1c..c2b71e1 100644
+--- a/model/modelhmmgm.cpp
++++ b/model/modelhmmgm.cpp
+@@ -15,8 +15,8 @@ ModelHmmGm::ModelHmmGm(int numcat) : ModelHmm(numcat) {
+     ndim = (numcat - 1) * numcat;
+     // memory allocation of the array
+     size_t transit_size = get_safe_upper_limit(numcat * numcat);
+-    transit = aligned_alloc<double>(transit_size);
+-    transit_normalize = aligned_alloc<double>(transit_size);
++    transit = iqtree_aligned_alloc<double>(transit_size);
++    transit_normalize = iqtree_aligned_alloc<double>(transit_size);
+ }
+ 
+ /**
+@@ -35,7 +35,7 @@ void ModelHmmGm::initialize_transitLog() {
+     size_t transit_size = get_safe_upper_limit(ncat * ncat);
+     if (transitLog != nullptr)
+         aligned_free(transitLog);
+-    transitLog = aligned_alloc<double>(transit_size);
++    transitLog = iqtree_aligned_alloc<double>(transit_size);
+ 
+     // the transition probability going to the same state is initialized to INITIAL_PROB_SAME_CAT
+     // and the other probabilities are initialized as equally distributed
+diff --git a/model/modelhmmtm.cpp b/model/modelhmmtm.cpp
+index 64f24dd..e81bbda 100644
+--- a/model/modelhmmtm.cpp
++++ b/model/modelhmmtm.cpp
+@@ -17,9 +17,9 @@ ModelHmmTm::ModelHmmTm(int numcat, int numtype, int* siteTypes, int numsite, str
+     ntypepair = (numtype + 1) * numtype / 2;
+     nsite = numsite;
+     size_t transit_size = get_safe_upper_limit(numcat * numcat * ntypepair);
+-    transit = aligned_alloc<double>(transit_size);
+-    transit_normalize = aligned_alloc<double>(transit_size);
+-    tranSameCats = aligned_alloc<double>(get_safe_upper_limit(ntypepair));
++    transit = iqtree_aligned_alloc<double>(transit_size);
++    transit_normalize = iqtree_aligned_alloc<double>(transit_size);
++    tranSameCats = iqtree_aligned_alloc<double>(get_safe_upper_limit(ntypepair));
+ 
+     transit_fwd = nullptr; // site i-1 -> site i
+     // create the mapping between site ID and which matrix should be used for the transition between the previous site and the current site
+@@ -48,7 +48,7 @@ void ModelHmmTm::initialize_transitLog() {
+     size_t transit_size = get_safe_upper_limit(ncat * ncat * ntypepair);
+     if (transitLog != nullptr)
+         aligned_free(transitLog);
+-    transitLog = aligned_alloc<double>(transit_size);
++    transitLog = iqtree_aligned_alloc<double>(transit_size);
+ 
+     for (k = 0; k < ntypepair; k++) {
+         tranSameCats[k] = INITIAL_PROB_SAME_CAT;
+@@ -83,7 +83,7 @@ void ModelHmmTm::initialize_transit_id(int* siteTypes, int nsite, string* typeDe
+         aligned_free(transit_fwd);
+     
+     // which transit matrix should be used for each site
+-    transit_fwd = aligned_alloc<int>(array_size); // site i-1 -> site i
++    transit_fwd = iqtree_aligned_alloc<int>(array_size); // site i-1 -> site i
+     int curr_type;
+     int transit_id;
+     int pre_type;
+diff --git a/model/modelmarkov.cpp b/model/modelmarkov.cpp
+index b4bb6c4..5848087 100644
+--- a/model/modelmarkov.cpp
++++ b/model/modelmarkov.cpp
+@@ -106,7 +106,7 @@ void ModelMarkov::setReversible(bool reversible, bool adapt_tree) {
+ 
+         int num_rates = getNumRateEntries();
+         if (!rate_matrix)
+-            rate_matrix = aligned_alloc<double>(num_states*num_states);
++            rate_matrix = iqtree_aligned_alloc<double>(num_states*num_states);
+ 
+         // reallocate the mem spaces
+         if (rates && old_reversible) {
+diff --git a/model/modelmixture.cpp b/model/modelmixture.cpp
+index dab09e7..c7230c7 100644
+--- a/model/modelmixture.cpp
++++ b/model/modelmixture.cpp
+@@ -3539,7 +3539,7 @@ void ModelMixture::initMixture(string orig_model_name, string model_name, string
+ 
+ 	int nmixtures = size();
+     aligned_free(prop);
+-	prop = aligned_alloc<double>(nmixtures);
++	prop = iqtree_aligned_alloc<double>(nmixtures);
+ 
+ 	double sum = 0.0;
+ 	int i;
+@@ -4070,8 +4070,8 @@ double ModelMixture::optimizeWeights() {
+     size_t nptn = phylo_tree->aln->getNPattern();
+     size_t nmix = getNMixtures();
+ 
+-    double *new_prop = aligned_alloc<double>(nmix);
+-    double *ratio_prop = aligned_alloc<double>(nmix);
++    double *new_prop = iqtree_aligned_alloc<double>(nmix);
++    double *ratio_prop = iqtree_aligned_alloc<double>(nmix);
+ 
+     // EM algorithm loop described in Wang, Li, Susko, and Roger (2008)
+ 
+@@ -4143,7 +4143,7 @@ double ModelMixture::optimizeWithEM(double gradient_epsilon) {
+     size_t nptn = phylo_tree->aln->getNPattern();
+     size_t nmix = size();
+ 
+-    double *new_prop = aligned_alloc<double>(nmix);
++    double *new_prop = iqtree_aligned_alloc<double>(nmix);
+     PhyloTree *tree = new PhyloTree;
+ 
+     // attach memory to save space
+diff --git a/model/modelpomomixture.cpp b/model/modelpomomixture.cpp
+index 190fe9c..319765b 100644
+--- a/model/modelpomomixture.cpp
++++ b/model/modelpomomixture.cpp
+@@ -42,7 +42,7 @@ ModelPoMoMixture::ModelPoMoMixture(const char *model_name,
+     this->full_name += ratehet->full_name;
+ 
+     // initialize mixture
+-    prop = aligned_alloc<double>(num_rate_cats);
++    prop = iqtree_aligned_alloc<double>(num_rate_cats);
+ 
+     // creating mixture components
+     for (m = 0; m < num_rate_cats; m++) {
+diff --git a/model/modelset.cpp b/model/modelset.cpp
+index 038d1b0..4e9869f 100644
+--- a/model/modelset.cpp
++++ b/model/modelset.cpp
+@@ -222,10 +222,10 @@ void ModelSet::joinEigenMemory() {
+     
+     size_t states2 = num_states*num_states;
+     
+-    eigenvalues = aligned_alloc<double>(num_states*nmixtures);
+-    eigenvectors = aligned_alloc<double>(states2*nmixtures);
+-    inv_eigenvectors = aligned_alloc<double>(states2*nmixtures);
+-    inv_eigenvectors_transposed = aligned_alloc<double>(states2*nmixtures);
++    eigenvalues = iqtree_aligned_alloc<double>(num_states*nmixtures);
++    eigenvectors = iqtree_aligned_alloc<double>(states2*nmixtures);
++    inv_eigenvectors = iqtree_aligned_alloc<double>(states2*nmixtures);
++    inv_eigenvectors_transposed = iqtree_aligned_alloc<double>(states2*nmixtures);
+     
+     // assigning memory for individual models
+     size_t m = 0;
+diff --git a/model/ratefree.cpp b/model/ratefree.cpp
+index 93d454b..a161993 100644
+--- a/model/ratefree.cpp
++++ b/model/ratefree.cpp
+@@ -509,8 +509,8 @@ double RateFree::optimizeWithEM() {
+     size_t nmix = ncategory;
+     const double MIN_PROP = 1e-4;
+     
+-//    double *lk_ptn = aligned_alloc<double>(nptn);
+-    double *new_prop = aligned_alloc<double>(nmix);
++//    double *lk_ptn = iqtree_aligned_alloc<double>(nptn);
++    double *new_prop = iqtree_aligned_alloc<double>(nmix);
+     PhyloTree *tree = new PhyloTree;
+ 
+     // attach memory to save space
+diff --git a/model/rateheterotachy.cpp b/model/rateheterotachy.cpp
+index 00c43e0..ddbdcdb 100644
+--- a/model/rateheterotachy.cpp
++++ b/model/rateheterotachy.cpp
+@@ -163,8 +163,8 @@ double RateHeterotachy::optimizeWithEM() {
+     size_t nptn = phylo_tree->aln->getNPattern();
+     size_t nmix = ncategory;
+     
+-    double *new_prop = aligned_alloc<double>(nmix);
+-    double *ratio_prop = aligned_alloc<double>(nmix);
++    double *new_prop = iqtree_aligned_alloc<double>(nmix);
++    double *ratio_prop = iqtree_aligned_alloc<double>(nmix);
+ 
+     // EM algorithm loop described in Wang, Li, Susko, and Roger (2008)
+ 
+diff --git a/tree/discordance.cpp b/tree/discordance.cpp
+index 20239a2..1c6d468 100644
+--- a/tree/discordance.cpp
++++ b/tree/discordance.cpp
+@@ -467,11 +467,11 @@ double* PhyloTree::newAncestralProb() {
+             size_t nstates = (*it)->model->num_states;
+             total_size += nptn*nstates;
+         }
+-        return aligned_alloc<double>(total_size);
++        return iqtree_aligned_alloc<double>(total_size);
+     } else {
+         size_t nptn = getAlnNPattern();
+         size_t nstates = model->num_states;
+-        return aligned_alloc<double>(nptn*nstates);
++        return iqtree_aligned_alloc<double>(nptn*nstates);
+     }
+ }
+ 
+@@ -494,7 +494,7 @@ void PhyloTree::computeAncestralSiteConcordance(Branch &branch, int nquartets, i
+         }
+ //        first_nei.push_back(*it);
+         double *ptn_ancestral_prob = newAncestralProb();
+-        int *ptn_ancestral_seq = aligned_alloc<int>(getAlnNPattern());
++        int *ptn_ancestral_seq = iqtree_aligned_alloc<int>(getAlnNPattern());
+         if (params->ancestral_site_concordance == 1) {
+             computeMarginalAncestralState((PhyloNeighbor*)(*it), (PhyloNode*)branch.first,
+                                           ptn_ancestral_prob, ptn_ancestral_seq);
+@@ -519,7 +519,7 @@ void PhyloTree::computeAncestralSiteConcordance(Branch &branch, int nquartets, i
+         }
+ //        second_nei.push_back(*it);
+         double *ptn_ancestral_prob = newAncestralProb();
+-        int *ptn_ancestral_seq = aligned_alloc<int>(getAlnNPattern());
++        int *ptn_ancestral_seq = iqtree_aligned_alloc<int>(getAlnNPattern());
+         if (params->ancestral_site_concordance == 1) {
+             computeMarginalAncestralState((PhyloNeighbor*)(*it), (PhyloNode*)branch.second,
+                                           ptn_ancestral_prob, ptn_ancestral_seq);
+diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
+index 71d8bd7..faf88ea 100644
+--- a/tree/iqtree.cpp
++++ b/tree/iqtree.cpp
+@@ -375,7 +375,7 @@ void IQTree::initSettings(Params &params) {
+ #else
+         size_t nptn = get_safe_upper_limit(orig_nptn);
+ #endif
+-        BootValType *mem = aligned_alloc<BootValType>(nptn * (size_t)(params.gbo_replicates));
++        BootValType *mem = iqtree_aligned_alloc<BootValType>(nptn * (size_t)(params.gbo_replicates));
+         memset(mem, 0, nptn * (size_t)(params.gbo_replicates) * sizeof(BootValType));
+         for (i = 0; i < params.gbo_replicates; i++) {
+             boot_samples[i] = mem + i*nptn;
+@@ -3869,16 +3869,16 @@ void IQTree::saveCurrentTree(double cur_logl) {
+ 
+ #ifdef BOOT_VAL_FLOAT
+     int maxnptn = get_safe_upper_limit_float(nptn);
+-    BootValType *pattern_lh = aligned_alloc<BootValType>(maxnptn);
++    BootValType *pattern_lh = iqtree_aligned_alloc<BootValType>(maxnptn);
+     memset(pattern_lh, 0, maxnptn*sizeof(BootValType));
+-    double *pattern_lh_orig = aligned_alloc<double>(nptn);
++    double *pattern_lh_orig = iqtree_aligned_alloc<double>(nptn);
+     computePatternLikelihood(pattern_lh_orig, &cur_logl);
+     for (int i = 0; i < nptn; i++) {
+         pattern_lh[i] = (float)pattern_lh_orig[i];
+     }
+ #else
+     int maxnptn = get_safe_upper_limit(nptn);
+-    BootValType *pattern_lh = aligned_alloc<BootValType>(maxnptn);
++    BootValType *pattern_lh = iqtree_aligned_alloc<BootValType>(maxnptn);
+     memset(pattern_lh, 0, maxnptn*sizeof(BootValType));
+     computePatternLikelihood(pattern_lh, &cur_logl);
+ #endif
+diff --git a/tree/iqtreemix.cpp b/tree/iqtreemix.cpp
+index 6028765..6290714 100644
+--- a/tree/iqtreemix.cpp
++++ b/tree/iqtreemix.cpp
+@@ -146,15 +146,15 @@ IQTreeMix::IQTreeMix(Params &params, Alignment *aln) : IQTree(aln) {
+     size_t block_size = get_safe_upper_limit(nptn) * ntree;
+     size_t block_size32 = get_safe_upper_limit_float(nptn) * ntree;
+ 
+-    ptn_freq = aligned_alloc<double>(mem_size);
+-    patn_isconst = aligned_alloc<int>(mem_size32);
+-    ptn_like_cat = aligned_alloc<double>(block_size);
+-    _ptn_like_cat = aligned_alloc<double>(block_size);
+-    ptn_scale_cat = aligned_alloc<double>(block_size);
+-    patn_parsimony = aligned_alloc<int>(block_size32);
+-    single_ptn_tree_like = aligned_alloc<double>(get_safe_upper_limit(ntree));
+-    ptn_like = aligned_alloc<double>(mem_size);
+-    _pattern_scaling = aligned_alloc<double>(mem_size);
++    ptn_freq = iqtree_aligned_alloc<double>(mem_size);
++    patn_isconst = iqtree_aligned_alloc<int>(mem_size32);
++    ptn_like_cat = iqtree_aligned_alloc<double>(block_size);
++    _ptn_like_cat = iqtree_aligned_alloc<double>(block_size);
++    ptn_scale_cat = iqtree_aligned_alloc<double>(block_size);
++    patn_parsimony = iqtree_aligned_alloc<int>(block_size32);
++    single_ptn_tree_like = iqtree_aligned_alloc<double>(get_safe_upper_limit(ntree));
++    ptn_like = iqtree_aligned_alloc<double>(mem_size);
++    _pattern_scaling = iqtree_aligned_alloc<double>(mem_size);
+ 
+     // get the pattern frequencies
+     for (i=0; i<nptn; i++)
+@@ -876,7 +876,7 @@ double IQTreeMix::computePatternLhCat(SiteLoglType wsl) {
+             tot_mem_size = mem_size * ntree;
+         else
+             tot_mem_size = mem_size * at(0)->site_rate->getNDiscreteRate() * ((at(0)->model_factory->fused_mix_rate)? 1 : at(0)->model->getNMixtures());
+-        _pattern_lh_cat = aligned_alloc<double>(tot_mem_size);
++        _pattern_lh_cat = iqtree_aligned_alloc<double>(tot_mem_size);
+     }
+ 
+     if (isLinkSiteRate) {
+@@ -3002,7 +3002,7 @@ void IQTreeMix::storeTree0RHAS() {
+ 
+     if (rhas_var == nullptr) {
+         // allocate memory to the array rhas_var
+-        rhas_var = aligned_alloc<double>(at(0)->getRate()->getNDim() + 1);
++        rhas_var = iqtree_aligned_alloc<double>(at(0)->getRate()->getNDim() + 1);
+     }
+     // Store the RHAS variables for tree 0 to the array rhas_var
+     at(0)->getRate()->setVariables(rhas_var);
+diff --git a/tree/phylohmm.cpp b/tree/phylohmm.cpp
+index 5a6ba2f..d806d9a 100644
+--- a/tree/phylohmm.cpp
++++ b/tree/phylohmm.cpp
+@@ -31,21 +31,21 @@ PhyloHmm::PhyloHmm(int n_site, int n_cat) {
+     size_t site_like_cat_size = get_safe_upper_limit(nsite) * ncat;
+     size_t site_transition_size = get_safe_upper_limit(nsite-1) * ncat * ncat;
+     
+-    prob = aligned_alloc<double>(prob_size);
+-    prob_log = aligned_alloc<double>(prob_size);
+-    site_like_cat = aligned_alloc<double>(site_like_cat_size);
+-    site_categories = aligned_alloc<int>(get_safe_upper_limit(nsite));
+-    work_arr = aligned_alloc<double>(prob_size * 2);
+-    next_cat = aligned_alloc<int>(site_like_cat_size);
++    prob = iqtree_aligned_alloc<double>(prob_size);
++    prob_log = iqtree_aligned_alloc<double>(prob_size);
++    site_like_cat = iqtree_aligned_alloc<double>(site_like_cat_size);
++    site_categories = iqtree_aligned_alloc<int>(get_safe_upper_limit(nsite));
++    work_arr = iqtree_aligned_alloc<double>(prob_size * 2);
++    next_cat = iqtree_aligned_alloc<int>(site_like_cat_size);
+     
+     // allocate memory for the backward and forward algorithm
+-    site_like_cat_fwd = aligned_alloc<double>(site_like_cat_size);
+-    bwd_array = aligned_alloc<double>(site_like_cat_size);
+-    fwd_array = aligned_alloc<double>(site_like_cat_size);
++    site_like_cat_fwd = iqtree_aligned_alloc<double>(site_like_cat_size);
++    bwd_array = iqtree_aligned_alloc<double>(site_like_cat_size);
++    fwd_array = iqtree_aligned_alloc<double>(site_like_cat_size);
+ 
+     // allocate memory for the marginal probabilities
+-    marginal_prob = aligned_alloc<double>(site_like_cat_size);
+-    marginal_tran = aligned_alloc<double>(site_transition_size);
++    marginal_prob = iqtree_aligned_alloc<double>(site_like_cat_size);
++    marginal_tran = iqtree_aligned_alloc<double>(site_transition_size);
+ 
+     // the probabilities are initialized as equally distributed
+     double init_prob_value = 1.0/((double)ncat);
+diff --git a/tree/phylokernel.h b/tree/phylokernel.h
+index a3dda87..bd3ed1c 100644
+--- a/tree/phylokernel.h
++++ b/tree/phylokernel.h
+@@ -162,10 +162,10 @@ void PhyloTree::computePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_branch, Phy
+     double *eval = model->getEigenvalues();
+ 
+ 
+-    VectorClass *echildren = aligned_alloc<VectorClass>(block*nstates/VCSIZE*(node->degree()-1));
++    VectorClass *echildren = iqtree_aligned_alloc<VectorClass>(block*nstates/VCSIZE*(node->degree()-1));
+     double *partial_lh_leaves = nullptr;
+     if (num_leaves > 0)
+-        partial_lh_leaves = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block*num_leaves);
++        partial_lh_leaves = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block*num_leaves);
+     VectorClass *echild = echildren;
+     double *partial_lh_leaf = partial_lh_leaves;
+     
+@@ -346,8 +346,8 @@ void PhyloTree::computePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_branch, Phy
+         double *partial_lh_right = partial_lh_leaves + (aln->STATE_UNKNOWN+1)*block;
+ 
+         // assign pointers for left and right partial_lh
+-//        double **lh_left_ptr = aligned_alloc<double*>(nptn);
+-//        double **lh_right_ptr = aligned_alloc<double*>(nptn);
++//        double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
++//        double **lh_right_ptr = iqtree_aligned_alloc<double*>(nptn);
+ //        for (ptn = 0; ptn < orig_ntn; ptn++) {
+ //            lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ //            lh_right_ptr[ptn] = &partial_lh_right[block * (aln->at(ptn))[right->node->id]];
+@@ -414,7 +414,7 @@ void PhyloTree::computePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_branch, Phy
+ 
+ 
+         // assign pointers for partial_lh_left
+-//        double **lh_left_ptr = aligned_alloc<double*>(nptn);
++//        double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
+ //        for (ptn = 0; ptn < orig_ntn; ptn++) {
+ //            lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ //        }
+@@ -621,9 +621,9 @@ void PhyloTree::computeLikelihoodDervEigenSIMD(PhyloNeighbor *dad_branch, PhyloN
+     double *eval = model->getEigenvalues();
+     assert(eval);
+ 
+-    VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
+-    VectorClass *vc_val1 = (VectorClass*)aligned_alloc<double>(block);
+-    VectorClass *vc_val2 = (VectorClass*)aligned_alloc<double>(block);
++    VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++    VectorClass *vc_val1 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++    VectorClass *vc_val2 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+     VectorClass vc_len = dad_branch->length;
+     for (c = 0; c < ncat_mix; c++) {
+@@ -873,7 +873,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+     double *eval = model->getEigenvalues();
+     assert(eval);
+ 
+-    VectorClass *vc_val = (VectorClass*)aligned_alloc<double>(block);
++    VectorClass *vc_val = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 
+     for (c = 0; c < ncat_mix; c++) {
+@@ -895,7 +895,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+         // special treatment for TIP-INTERNAL NODE case
+ 
+         // precompute information from one tip
+-        double *partial_lh_node = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++        double *partial_lh_node = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+         IntVector states_dad = aln->seq_states[dad->id];
+         states_dad.push_back(aln->STATE_UNKNOWN);
+         for (IntVector::iterator it = states_dad.begin(); it != states_dad.end(); it++) {
+@@ -918,7 +918,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+         VectorClass vc_ptn[VCSIZE];
+         VectorClass lh_final(0.0), vc_freq;
+         VectorClass lh_ptn; // store likelihoods of VCSIZE consecutive patterns
+-//        double **lh_states_dad = aligned_alloc<double*>(maxptn);
++//        double **lh_states_dad = iqtree_aligned_alloc<double*>(maxptn);
+ //        for (ptn = 0; ptn < orig_nptn; ptn++)
+ //            lh_states_dad[ptn] = &tip_partial_lh[(aln->at(ptn))[dad->id] * tip_block];
+ //        for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -926,7 +926,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+ //        // initialize beyond #patterns for efficiency
+ //        for (ptn = nptn; ptn < maxptn; ptn++)
+ //            lh_states_dad[ptn] = &tip_partial_lh[aln->STATE_UNKNOWN * tip_block];
+-        int *ptn_states_dad = aligned_alloc<int>(maxptn);
++        int *ptn_states_dad = iqtree_aligned_alloc<int>(maxptn);
+         for (ptn = 0; ptn < orig_nptn; ptn++)
+             ptn_states_dad[ptn] = (aln->at(ptn))[dad->id];
+         for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -1236,7 +1236,7 @@ double PhyloTree::computeLikelihoodFromBufferEigenSIMD() {
+     double *eval = model->getEigenvalues();
+     assert(eval);
+ 
+-    VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
++    VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+     VectorClass vc_len = current_it->length;
+     for (c = 0; c < ncat_mix; c++) {
+@@ -1844,7 +1844,7 @@ void PhyloTree::computePartialParsimonySankoffSIMD(PhyloNeighbor *dad_branch, Ph
+     
+     UINT * partial_pars = dad_branch->partial_pars;
+     memset(partial_pars, 0, sizeof(UINT)*pars_block_size);
+-    VectorClass *tip_buffer = aligned_alloc<VectorClass>(nstates*2);
++    VectorClass *tip_buffer = iqtree_aligned_alloc<VectorClass>(nstates*2);
+     
+     PhyloNeighbor *left = nullptr, *right = nullptr;
+     
+@@ -2018,7 +2018,7 @@ int PhyloTree::computeParsimonyBranchSankoffSIMD(PhyloNeighbor *dad_branch, Phyl
+     }
+     
+     //int nptn = aln->size();
+-    //    if(!_pattern_pars) _pattern_pars = aligned_alloc<BootValTypePars>(nptn+VCSIZE_USHORT);
++    //    if(!_pattern_pars) _pattern_pars = iqtree_aligned_alloc<BootValTypePars>(nptn+VCSIZE_USHORT);
+     //    memset(_pattern_pars, 0, sizeof(BootValTypePars) * (nptn+VCSIZE_USHORT));
+     
+     if ((dad_branch->partial_lh_computed & 2) == 0 && !node->isLeaf())
+@@ -2032,7 +2032,7 @@ int PhyloTree::computeParsimonyBranchSankoffSIMD(PhyloNeighbor *dad_branch, Phyl
+     VectorClass branch_pars = 0;
+     
+     if (dad->isLeaf()) {
+-        VectorClass *tip_buffer = aligned_alloc<VectorClass>(nstates);
++        VectorClass *tip_buffer = iqtree_aligned_alloc<VectorClass>(nstates);
+         // external node
+         for (size_t ptn = 0; ptn < aln->ordered_pattern.size(); ptn+=VectorClass::size()){
+             int ptn_start_index = ptn * nstates;
+diff --git a/tree/phylokernelmixrate.h b/tree/phylokernelmixrate.h
+index fc5ed3a..b414ca3 100644
+--- a/tree/phylokernelmixrate.h
++++ b/tree/phylokernelmixrate.h
+@@ -95,7 +95,7 @@ void PhyloTree::computeMixratePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 	double *evec = model->getEigenvectors();
+ 	double *inv_evec = model->getInverseEigenvectors();
+ 
+-	VectorClass *vc_inv_evec = aligned_alloc<VectorClass>(ncat*nstates*nstates/VCSIZE);
++	VectorClass *vc_inv_evec = iqtree_aligned_alloc<VectorClass>(ncat*nstates*nstates/VCSIZE);
+ 	ASSERT(inv_evec && evec);
+ 	for (c = 0; c < ncat; c++)
+ 	for (i = 0; i < nstates; i++) {
+@@ -107,8 +107,8 @@ void PhyloTree::computeMixratePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 
+ 	dad_branch->lh_scale_factor = left->lh_scale_factor + right->lh_scale_factor;
+ 
+-	VectorClass *eleft = (VectorClass*)aligned_alloc<double>(block*nstates);
+-	VectorClass *eright = (VectorClass*)aligned_alloc<double>(block*nstates);
++	VectorClass *eleft = (VectorClass*)iqtree_aligned_alloc<double>(block*nstates);
++	VectorClass *eright = (VectorClass*)iqtree_aligned_alloc<double>(block*nstates);
+ 
+ 	// precompute information buffer
+ 	for (c = 0; c < ncat; c++) {
+@@ -135,8 +135,8 @@ void PhyloTree::computeMixratePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		// special treatment for TIP-TIP (cherry) case
+ 
+ 		// pre compute information for both tips
+-		double *partial_lh_left = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+-		double *partial_lh_right = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++		double *partial_lh_left = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++		double *partial_lh_right = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+ 
+ 		vector<int>::iterator it;
+ 		for (it = aln->seq_states[left->node->id].begin(); it != aln->seq_states[left->node->id].end(); it++) {
+@@ -188,8 +188,8 @@ void PhyloTree::computeMixratePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		}
+ 
+ 		// assign pointers for left and right partial_lh
+-		double **lh_left_ptr = aligned_alloc<double*>(nptn);
+-		double **lh_right_ptr = aligned_alloc<double*>(nptn);
++		double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
++		double **lh_right_ptr = iqtree_aligned_alloc<double*>(nptn);
+ 		for (ptn = 0; ptn < orig_ntn; ptn++) {
+ 			lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ 			lh_right_ptr[ptn] = &partial_lh_right[block * (aln->at(ptn))[right->node->id]];
+@@ -247,7 +247,7 @@ void PhyloTree::computeMixratePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		memcpy(dad_branch->scale_num, right->scale_num, nptn * sizeof(UBYTE));
+ 
+ 		// pre compute information for left tip
+-		double *partial_lh_left = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++		double *partial_lh_left = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+ 
+ 
+ 		vector<int>::iterator it;
+@@ -278,7 +278,7 @@ void PhyloTree::computeMixratePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		}
+ 
+ 		// assign pointers for partial_lh_left
+-		double **lh_left_ptr = aligned_alloc<double*>(nptn);
++		double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
+ 		for (ptn = 0; ptn < orig_ntn; ptn++) {
+ 			lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ 		}
+@@ -479,9 +479,9 @@ void PhyloTree::computeMixrateLikelihoodDervEigenSIMD(PhyloNeighbor *dad_branch,
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-	VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
+-	VectorClass *vc_val1 = (VectorClass*)aligned_alloc<double>(block);
+-	VectorClass *vc_val2 = (VectorClass*)aligned_alloc<double>(block);
++	VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++	VectorClass *vc_val1 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++	VectorClass *vc_val2 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	VectorClass vc_len = dad_branch->length;
+ 	for (c = 0; c < ncat; c++) {
+@@ -727,7 +727,7 @@ double PhyloTree::computeMixrateLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-    VectorClass *vc_val = aligned_alloc<VectorClass>(block/VCSIZE);
++    VectorClass *vc_val = iqtree_aligned_alloc<VectorClass>(block/VCSIZE);
+ 
+ 
+ 	for (c = 0; c < ncat; c++) {
+@@ -751,7 +751,7 @@ double PhyloTree::computeMixrateLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+ 		VectorClass lh_ptn; // store likelihoods of VCSIZE consecutive patterns
+ 
+     	// precompute information from one tip
+-    	double *partial_lh_node = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++    	double *partial_lh_node = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+     	IntVector states_dad = aln->seq_states[dad->id];
+     	states_dad.push_back(aln->STATE_UNKNOWN);
+     	for (IntVector::iterator it = states_dad.begin(); it != states_dad.end(); it++) {
+@@ -764,7 +764,7 @@ double PhyloTree::computeMixrateLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+     	// now do the real computation
+ 
+ 
+-//    	double **lh_states_dad = aligned_alloc<double*>(maxptn);
++//    	double **lh_states_dad = iqtree_aligned_alloc<double*>(maxptn);
+ //    	for (ptn = 0; ptn < orig_nptn; ptn++)
+ //    		lh_states_dad[ptn] = &tip_partial_lh[(aln->at(ptn))[dad->id] * nstates * ncat];
+ //    	for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -773,7 +773,7 @@ double PhyloTree::computeMixrateLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+ //    	for (ptn = nptn; ptn < maxptn; ptn++)
+ //    		lh_states_dad[ptn] = &tip_partial_lh[aln->STATE_UNKNOWN * nstates * ncat];
+ 
+-		int *ptn_states_dad = aligned_alloc<int>(maxptn);
++		int *ptn_states_dad = iqtree_aligned_alloc<int>(maxptn);
+ 		for (ptn = 0; ptn < orig_nptn; ptn++)
+ 			ptn_states_dad[ptn] = (aln->at(ptn))[dad->id];
+ 		for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -990,7 +990,7 @@ double PhyloTree::computeMixrateLikelihoodFromBufferEigenSIMD() {
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-	VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
++	VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	VectorClass vc_len = current_it->length;
+ 	for (c = 0; c < ncat; c++) {
+diff --git a/tree/phylokernelmixture.h b/tree/phylokernelmixture.h
+index ee0dfc5..f75ec50 100644
+--- a/tree/phylokernelmixture.h
++++ b/tree/phylokernelmixture.h
+@@ -94,7 +94,7 @@ void PhyloTree::computeMixturePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 	double *evec = model->getEigenvectors();
+ 	double *inv_evec = model->getInverseEigenvectors();
+ 
+-	VectorClass *vc_inv_evec = aligned_alloc<VectorClass>(nmixture*nstatesqr/VCSIZE);
++	VectorClass *vc_inv_evec = iqtree_aligned_alloc<VectorClass>(nmixture*nstatesqr/VCSIZE);
+ 	ASSERT(inv_evec && evec);
+ 	for (m = 0; m < nmixture; m++) {
+ 		for (i = 0; i < nstates; i++) {
+@@ -107,8 +107,8 @@ void PhyloTree::computeMixturePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 
+ 	dad_branch->lh_scale_factor = left->lh_scale_factor + right->lh_scale_factor;
+ 
+-	VectorClass *eleft = (VectorClass*)aligned_alloc<double>(block*nstates);
+-	VectorClass *eright = (VectorClass*)aligned_alloc<double>(block*nstates);
++	VectorClass *eleft = (VectorClass*)iqtree_aligned_alloc<double>(block*nstates);
++	VectorClass *eright = (VectorClass*)iqtree_aligned_alloc<double>(block*nstates);
+ 
+ 	// precompute information buffer
+ 	for (c = 0; c < ncat; c++) {
+@@ -139,8 +139,8 @@ void PhyloTree::computeMixturePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		// special treatment for TIP-TIP (cherry) case
+ 
+ 		// pre compute information for both tips
+-		double *partial_lh_left = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+-		double *partial_lh_right = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++		double *partial_lh_left = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++		double *partial_lh_right = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+ 
+ 		vector<int>::iterator it;
+ 		for (it = aln->seq_states[left->node->id].begin(); it != aln->seq_states[left->node->id].end(); it++) {
+@@ -199,8 +199,8 @@ void PhyloTree::computeMixturePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		}
+ 
+ 		// assign pointers for left and right partial_lh
+-		double **lh_left_ptr = aligned_alloc<double*>(nptn);
+-		double **lh_right_ptr = aligned_alloc<double*>(nptn);
++		double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
++		double **lh_right_ptr = iqtree_aligned_alloc<double*>(nptn);
+ 		for (ptn = 0; ptn < orig_ntn; ptn++) {
+ 			lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ 			lh_right_ptr[ptn] = &partial_lh_right[block * (aln->at(ptn))[right->node->id]];
+@@ -258,7 +258,7 @@ void PhyloTree::computeMixturePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		memcpy(dad_branch->scale_num, right->scale_num, nptn * sizeof(UBYTE));
+ 
+ 		// pre compute information for left tip
+-		double *partial_lh_left = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++		double *partial_lh_left = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+ 
+ 
+ 		vector<int>::iterator it;
+@@ -292,7 +292,7 @@ void PhyloTree::computeMixturePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_bran
+ 		}
+ 
+ 		// assign pointers for partial_lh_left
+-		double **lh_left_ptr = aligned_alloc<double*>(nptn);
++		double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
+ 		for (ptn = 0; ptn < orig_ntn; ptn++) {
+ 			lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ 		}
+@@ -495,9 +495,9 @@ void PhyloTree::computeMixtureLikelihoodDervEigenSIMD(PhyloNeighbor *dad_branch,
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-	VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
+-	VectorClass *vc_val1 = (VectorClass*)aligned_alloc<double>(block);
+-	VectorClass *vc_val2 = (VectorClass*)aligned_alloc<double>(block);
++	VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++	VectorClass *vc_val1 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++	VectorClass *vc_val2 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	for (c = 0; c < ncat; c++) {
+ 		VectorClass vc_rate = site_rate->getRate(c);
+@@ -759,7 +759,7 @@ double PhyloTree::computeMixtureLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-    VectorClass *vc_val = (VectorClass*)aligned_alloc<double>(block);
++    VectorClass *vc_val = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	for (c = 0; c < ncat; c++) {
+ 		for (m = 0; m < nmixture; m++) {
+@@ -777,7 +777,7 @@ double PhyloTree::computeMixtureLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+ 
+ 	if (dad->isLeaf()) {
+     	// special treatment for TIP-INTERNAL NODE case
+-    	double *partial_lh_node = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++    	double *partial_lh_node = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+     	IntVector states_dad = aln->seq_states[dad->id];
+     	states_dad.push_back(aln->STATE_UNKNOWN);
+     	for (IntVector::iterator it = states_dad.begin(); it != states_dad.end(); it++) {
+@@ -801,7 +801,7 @@ double PhyloTree::computeMixtureLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+     	VectorClass lh_final(0.0), vc_freq;
+ 		VectorClass lh_ptn; // store likelihoods of VCSIZE consecutive patterns
+ 
+-//    	double **lh_states_dad = aligned_alloc<double*>(maxptn);
++//    	double **lh_states_dad = iqtree_aligned_alloc<double*>(maxptn);
+ //    	for (ptn = 0; ptn < orig_nptn; ptn++)
+ //    		lh_states_dad[ptn] = &tip_partial_lh[(aln->at(ptn))[dad->id] * nstates];
+ //    	for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -810,7 +810,7 @@ double PhyloTree::computeMixtureLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_bra
+ //    	for (ptn = nptn; ptn < maxptn; ptn++)
+ //    		lh_states_dad[ptn] = &tip_partial_lh[aln->STATE_UNKNOWN * nstates];
+ 
+-		int *ptn_states_dad = aligned_alloc<int>(maxptn);
++		int *ptn_states_dad = iqtree_aligned_alloc<int>(maxptn);
+ 		for (ptn = 0; ptn < orig_nptn; ptn++)
+ 			ptn_states_dad[ptn] = (aln->at(ptn))[dad->id];
+ 		for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -1073,7 +1073,7 @@ double PhyloTree::computeMixtureLikelihoodFromBufferEigenSIMD() {
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-	VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
++	VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	for (c = 0; c < ncat; c++) {
+ 		VectorClass vc_rate = site_rate->getRate(c);
+diff --git a/tree/phylokernelnew.h b/tree/phylokernelnew.h
+index 8969beb..d48836e 100644
+--- a/tree/phylokernelnew.h
++++ b/tree/phylokernelnew.h
+@@ -1375,10 +1375,10 @@ void PhyloTree::computePartialLikelihoodGenericSIMD(TraversalInfo &info
+         }
+     } else {
+         if (Params::getInstance().buffer_mem_save) {
+-            echildren = aligned_alloc<double>(get_safe_upper_limit(block*nstates*(node->degree()-1)));
++            echildren = iqtree_aligned_alloc<double>(get_safe_upper_limit(block*nstates*(node->degree()-1)));
+             if (num_leaves > 0)
+-                partial_lh_leaves = aligned_alloc<double>(get_safe_upper_limit((aln->STATE_UNKNOWN+1)*block*num_leaves));
+-            double *buffer_tmp = aligned_alloc<double>(nstates);
++                partial_lh_leaves = iqtree_aligned_alloc<double>(get_safe_upper_limit((aln->STATE_UNKNOWN+1)*block*num_leaves));
++            double *buffer_tmp = iqtree_aligned_alloc<double>(nstates);
+ #ifdef KERNEL_FIX_STATES
+             computePartialInfo<VectorClass, nstates>(info, (VectorClass*)buffer_tmp, echildren, partial_lh_leaves);
+ #else
+@@ -2283,8 +2283,8 @@ void PhyloTree::computeLikelihoodDervGenericSIMD(PhyloNeighbor *dad_branch, Phyl
+     bool ASC_Lewis = (ASC_type == ASC_VARIANT || ASC_type == ASC_INFORMATIVE);
+     double *const_df = nullptr, *const_ddf = nullptr;
+     if (ASC_Holder) {
+-        const_df = aligned_alloc<double>(get_safe_upper_limit(nptn) - max_orig_nptn);
+-        const_ddf = aligned_alloc<double>(get_safe_upper_limit(nptn) - max_orig_nptn);
++        const_df = iqtree_aligned_alloc<double>(get_safe_upper_limit(nptn) - max_orig_nptn);
++        const_ddf = iqtree_aligned_alloc<double>(get_safe_upper_limit(nptn) - max_orig_nptn);
+     }
+ 
+     size_t mix_addr_nstates_malign[ncat_mix], mix_addr_malign[ncat_mix], cat_id[ncat_mix];
+@@ -2794,7 +2794,7 @@ double PhyloTree::computeLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_branch,
+     if (dad->isLeaf()) {
+         // cout << "PhyloTree::computeLikelihoodBrachGenericSIMD dad->isLeaf()" << endl << flush;
+     	// special treatment for TIP-INTERNAL NODE case
+-//    	double *partial_lh_node = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++//    	double *partial_lh_node = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+         double *partial_lh_node;
+         if (SITE_MODEL)
+             partial_lh_node = &tip_partial_lh[dad->id * tip_mem_size];
+diff --git a/tree/phylokernelnonrev.h b/tree/phylokernelnonrev.h
+index acea42f..fadfd27 100644
+--- a/tree/phylokernelnonrev.h
++++ b/tree/phylokernelnonrev.h
+@@ -78,10 +78,10 @@ void PhyloTree::computeNonrevPartialLikelihoodGenericSIMD(TraversalInfo &info
+     double *partial_lh_leaves = info.partial_lh_leaves;
+     
+     if (Params::getInstance().buffer_mem_save) {
+-        echildren = aligned_alloc<double>(get_safe_upper_limit(block*nstates*(node->degree()-1)));
++        echildren = iqtree_aligned_alloc<double>(get_safe_upper_limit(block*nstates*(node->degree()-1)));
+         if (num_leaves > 0)
+-            partial_lh_leaves = aligned_alloc<double>(get_safe_upper_limit((aln->STATE_UNKNOWN+1)*block*num_leaves));
+-        double *buffer_tmp = aligned_alloc<double>(nstates);
++            partial_lh_leaves = iqtree_aligned_alloc<double>(get_safe_upper_limit((aln->STATE_UNKNOWN+1)*block*num_leaves));
++        double *buffer_tmp = iqtree_aligned_alloc<double>(nstates);
+ #ifdef KERNEL_FIX_STATES
+         computePartialInfo<VectorClass, nstates>(info, (VectorClass*)buffer_tmp, echildren, partial_lh_leaves);
+ #else
+@@ -870,7 +870,7 @@ void PhyloTree::computeNonrevLikelihoodDervGenericSIMD(PhyloNeighbor *dad_branch
+     } else {
+         double *buffer_lh = nullptr;
+         if (SAFE_NUMERIC) {
+-            buffer_lh = aligned_alloc<double>(sizeof(VectorClass)*block*num_packets);
++            buffer_lh = iqtree_aligned_alloc<double>(sizeof(VectorClass)*block*num_packets);
+         }
+     	// both dad and node are internal nodes
+ #ifdef _OPENMP
+@@ -1104,7 +1104,7 @@ double PhyloTree::computeNonrevLikelihoodBranchGenericSIMD(PhyloNeighbor *dad_br
+     double *buffer_partial_lh_ptr = buffer_partial_lh + (block*nstates);
+     double *state_freq_fundi = nullptr;
+     if (do_fundi) {
+-        state_freq_fundi = aligned_alloc<double>(block);
++        state_freq_fundi = iqtree_aligned_alloc<double>(block);
+     }
+     
+ 	for (size_t c = 0; c < ncat_mix; c++) {
+diff --git a/tree/phylokernelsafe.h b/tree/phylokernelsafe.h
+index ee8156a..57bb4cb 100644
+--- a/tree/phylokernelsafe.h
++++ b/tree/phylokernelsafe.h
+@@ -164,10 +164,10 @@ void PhyloTree::computePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_branch, Phy
+ 	double *eval = model->getEigenvalues();
+ 
+ 
+-    VectorClass *echildren = aligned_alloc<VectorClass>(block*nstates/VCSIZE*(node->degree()-1));
++    VectorClass *echildren = iqtree_aligned_alloc<VectorClass>(block*nstates/VCSIZE*(node->degree()-1));
+     double *partial_lh_leaves = NULL;
+     if (num_leaves > 0)
+-        partial_lh_leaves = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block*num_leaves);
++        partial_lh_leaves = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block*num_leaves);
+     VectorClass *echild = echildren;
+     double *partial_lh_leaf = partial_lh_leaves;
+     
+@@ -330,8 +330,8 @@ void PhyloTree::computePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_branch, Phy
+ 
+ 		// assign pointers for left and right partial_lh
+         /*
+-		double **lh_left_ptr = aligned_alloc<double*>(nptn);
+-		double **lh_right_ptr = aligned_alloc<double*>(nptn);
++		double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
++		double **lh_right_ptr = iqtree_aligned_alloc<double*>(nptn);
+ 		for (ptn = 0; ptn < orig_ntn; ptn++) {
+ 			lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ 			lh_right_ptr[ptn] = &partial_lh_right[block * (aln->at(ptn))[right->node->id]];
+@@ -400,7 +400,7 @@ void PhyloTree::computePartialLikelihoodEigenSIMD(PhyloNeighbor *dad_branch, Phy
+ 
+ 		// assign pointers for partial_lh_left
+         /*
+-		double **lh_left_ptr = aligned_alloc<double*>(nptn);
++		double **lh_left_ptr = iqtree_aligned_alloc<double*>(nptn);
+ 		for (ptn = 0; ptn < orig_ntn; ptn++) {
+ 			lh_left_ptr[ptn] = &partial_lh_left[block *  (aln->at(ptn))[left->node->id]];
+ 		}
+@@ -599,9 +599,9 @@ void PhyloTree::computeLikelihoodDervEigenSIMD(PhyloNeighbor *dad_branch, PhyloN
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-	VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
+-	VectorClass *vc_val1 = (VectorClass*)aligned_alloc<double>(block);
+-	VectorClass *vc_val2 = (VectorClass*)aligned_alloc<double>(block);
++	VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++	VectorClass *vc_val1 = (VectorClass*)iqtree_aligned_alloc<double>(block);
++	VectorClass *vc_val2 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	VectorClass vc_len = dad_branch->length;
+ 	for (c = 0; c < ncat_mix; c++) {
+@@ -890,7 +890,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-    VectorClass *vc_val = (VectorClass*)aligned_alloc<double>(block);
++    VectorClass *vc_val = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 
+ 	for (c = 0; c < ncat_mix; c++) {
+@@ -912,7 +912,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+     	// special treatment for TIP-INTERNAL NODE case
+ 
+     	// precompute information from one tip        
+-    	double *partial_lh_node = aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
++    	double *partial_lh_node = iqtree_aligned_alloc<double>((aln->STATE_UNKNOWN+1)*block);
+     	IntVector states_dad = aln->seq_states[dad->id];
+     	states_dad.push_back(aln->STATE_UNKNOWN);
+     	for (IntVector::iterator it = states_dad.begin(); it != states_dad.end(); it++) {
+@@ -936,7 +936,7 @@ double PhyloTree::computeLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_branch, Ph
+     	VectorClass lh_final(0.0), vc_freq;
+ 		VectorClass lh_ptn; // store likelihoods of VCSIZE consecutive patterns
+ 
+-		int *ptn_states_dad = aligned_alloc<int>(maxptn);
++		int *ptn_states_dad = iqtree_aligned_alloc<int>(maxptn);
+ 		for (ptn = 0; ptn < orig_nptn; ptn++)
+ 			ptn_states_dad[ptn] = (aln->at(ptn))[dad->id];
+ 		for (ptn = orig_nptn; ptn < nptn; ptn++)
+@@ -1247,7 +1247,7 @@ double PhyloTree::computeLikelihoodFromBufferEigenSIMD() {
+     double *eval = model->getEigenvalues();
+     ASSERT(eval);
+ 
+-	VectorClass *vc_val0 = (VectorClass*)aligned_alloc<double>(block);
++	VectorClass *vc_val0 = (VectorClass*)iqtree_aligned_alloc<double>(block);
+ 
+ 	VectorClass vc_len = current_it->length;
+ 	for (c = 0; c < ncat_mix; c++) {
+diff --git a/tree/phylokernelsitemodel.h b/tree/phylokernelsitemodel.h
+index f9b0f07..6e889fe 100644
+--- a/tree/phylokernelsitemodel.h
++++ b/tree/phylokernelsitemodel.h
+@@ -563,8 +563,8 @@ double PhyloTree::computeSitemodelLikelihoodBranchEigenSIMD(PhyloNeighbor *dad_b
+ 
+     ModelSet *models = (ModelSet*)model;
+     VectorClass tree_lh = 0.0;
+-    VectorClass *cat_length = aligned_alloc<VectorClass>(ncat);
+-    VectorClass *cat_prop = aligned_alloc<VectorClass>(ncat);
++    VectorClass *cat_length = iqtree_aligned_alloc<VectorClass>(ncat);
++    VectorClass *cat_prop = iqtree_aligned_alloc<VectorClass>(ncat);
+     for (c = 0; c < ncat; c++) {
+         cat_length[c] = site_rate->getRate(c) * dad_branch->length;
+         cat_prop[c] = site_rate->getProp(c);
+@@ -740,8 +740,8 @@ double PhyloTree::computeSitemodelLikelihoodFromBufferEigenSIMD() {
+     ModelSet *models = (ModelSet*)model;
+     
+     VectorClass tree_lh = 0.0;
+-    VectorClass *cat_length = aligned_alloc<VectorClass>(ncat);
+-    VectorClass *cat_prop = aligned_alloc<VectorClass>(ncat);
++    VectorClass *cat_length = iqtree_aligned_alloc<VectorClass>(ncat);
++    VectorClass *cat_prop = iqtree_aligned_alloc<VectorClass>(ncat);
+     for (c = 0; c < ncat; c++) {
+         cat_length[c] = site_rate->getRate(c) * current_it->length;
+         cat_prop[c] = site_rate->getProp(c);
+diff --git a/tree/phylosupertree.cpp b/tree/phylosupertree.cpp
+index 098b0dc..40759ea 100644
+--- a/tree/phylosupertree.cpp
++++ b/tree/phylosupertree.cpp
+@@ -1355,8 +1355,8 @@ void PhyloSuperTree::initMarginalAncestralState(ostream &out, bool &orig_kernel_
+             mixed_data = true; */
+     }
+ 
+-    ptn_ancestral_prob = aligned_alloc<double>(total_size);
+-    ptn_ancestral_seq = aligned_alloc<int>(total_ptn);
++    ptn_ancestral_prob = iqtree_aligned_alloc<double>(total_size);
++    ptn_ancestral_seq = iqtree_aligned_alloc<int>(total_ptn);
+ }
+ 
+ /**
+diff --git a/tree/phylosupertreeplen.cpp b/tree/phylosupertreeplen.cpp
+index f7d16fa..74e2b8d 100644
+--- a/tree/phylosupertreeplen.cpp
++++ b/tree/phylosupertreeplen.cpp
+@@ -1678,51 +1678,51 @@ void PhyloSuperTreePlen::initializeAllPartialLh() {
+         total_g_matrix_block_size += g_matrix_block_size[part];
+ 	}
+     if(!gradient_vector)
+-        gradient_vector = aligned_alloc<double>(total_branch_block_size);
++        gradient_vector = iqtree_aligned_alloc<double>(total_branch_block_size);
+     at(part_order[0])->gradient_vector = gradient_vector;
+     if(!hessian_diagonal)
+-        hessian_diagonal = aligned_alloc<double>(total_branch_block_size);
++        hessian_diagonal = iqtree_aligned_alloc<double>(total_branch_block_size);
+     at(part_order[0])->hessian_diagonal = hessian_diagonal;
+     if(!G_matrix)
+-        G_matrix = aligned_alloc<double>(total_g_matrix_block_size);
++        G_matrix = iqtree_aligned_alloc<double>(total_g_matrix_block_size);
+     at(part_order[0])->G_matrix = G_matrix;
+     if (!_pattern_lh)
+-        _pattern_lh = aligned_alloc<double>(total_mem_size);
++        _pattern_lh = iqtree_aligned_alloc<double>(total_mem_size);
+     at(part_order[0])->_pattern_lh = _pattern_lh;
+     if (!_pattern_lh_cat)
+-        _pattern_lh_cat = aligned_alloc<double>(total_lh_cat_size);
++        _pattern_lh_cat = iqtree_aligned_alloc<double>(total_lh_cat_size);
+     at(part_order[0])->_pattern_lh_cat = _pattern_lh_cat;
+     if (!theta_all)
+-        theta_all = aligned_alloc<double>(total_block_size);
++        theta_all = iqtree_aligned_alloc<double>(total_block_size);
+     if (!buffer_scale_all)
+-        buffer_scale_all = aligned_alloc<double>(total_mem_size);
++        buffer_scale_all = iqtree_aligned_alloc<double>(total_mem_size);
+     if (!buffer_partial_lh)
+-        buffer_partial_lh = aligned_alloc<double>(total_buffer_size);
++        buffer_partial_lh = iqtree_aligned_alloc<double>(total_buffer_size);
+     at(part_order[0])->theta_all = theta_all;
+     at(part_order[0])->buffer_scale_all = buffer_scale_all;
+     at(part_order[0])->buffer_partial_lh = buffer_partial_lh;
+     if (!ptn_freq) {
+-        ptn_freq = aligned_alloc<double>(total_mem_size);
++        ptn_freq = iqtree_aligned_alloc<double>(total_mem_size);
+         ptn_freq_computed = false;
+     }
+     if (!ptn_freq_pars)
+-        ptn_freq_pars = aligned_alloc<UINT>(total_mem_size);
++        ptn_freq_pars = iqtree_aligned_alloc<UINT>(total_mem_size);
+     at(part_order[0])->ptn_freq = ptn_freq;
+     at(part_order[0])->ptn_freq_pars = ptn_freq_pars;
+     at(part_order[0])->ptn_freq_computed = false;
+     if (!ptn_invar)
+-        ptn_invar = aligned_alloc<double>(total_mem_size);
++        ptn_invar = iqtree_aligned_alloc<double>(total_mem_size);
+     at(part_order[0])->ptn_invar = ptn_invar;
+ 
+ //    size_t IT_NUM = (params->nni5) ? 6 : 2;
+     size_t IT_NUM = 2;
+     if (!nni_partial_lh) {
+-        nni_partial_lh = aligned_alloc<double>(IT_NUM*total_block_size);
++        nni_partial_lh = iqtree_aligned_alloc<double>(IT_NUM*total_block_size);
+     }
+     at(part_order[0])->nni_partial_lh = nni_partial_lh;
+     
+     if (!nni_scale_num) {
+-        nni_scale_num = aligned_alloc<UBYTE>(IT_NUM*total_scale_block_size);
++        nni_scale_num = iqtree_aligned_alloc<UBYTE>(IT_NUM*total_scale_block_size);
+     }
+     at(part_order[0])->nni_scale_num = nni_scale_num;
+ 
+@@ -1761,15 +1761,15 @@ void PhyloSuperTreePlen::initializeAllPartialLh() {
+ 	// allocate central memory for all partitions
+ 	if (!central_partial_lh) {
+         try {
+-        	central_partial_lh = aligned_alloc<double>(total_partial_lh_entries);
+-        	central_scale_num = aligned_alloc<UBYTE>(total_scale_num_entries);
++        	central_partial_lh = iqtree_aligned_alloc<double>(total_partial_lh_entries);
++        	central_scale_num = iqtree_aligned_alloc<UBYTE>(total_scale_num_entries);
+         } catch (std::bad_alloc &ba) {
+         	outError("Not enough memory for partial likelihood vectors (bad_alloc)");
+         }
+ 	}
+ //    if (!central_partial_pars) {
+ //        try {
+-//        	central_partial_pars = aligned_alloc<UINT>(total_partial_pars_entries);
++//        	central_partial_pars = iqtree_aligned_alloc<UINT>(total_partial_pars_entries);
+ //        } catch (std::bad_alloc &ba) {
+ //        	outError("Not enough memory for partial parsimony vectors (bad_alloc)");
+ //        }
+diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
+index 3e6033b..2f18a91 100644
+--- a/tree/phylotree.cpp
++++ b/tree/phylotree.cpp
+@@ -792,7 +792,7 @@ void PhyloTree::restoreBranchLengths(DoubleVector &lenvec, size_t startid, Phylo
+  */
+ void PhyloTree::initializeAllPartialPars() {
+     if (!ptn_freq_pars)
+-        ptn_freq_pars = aligned_alloc<UINT>(get_safe_upper_limit_float(getAlnNPattern()));
++        ptn_freq_pars = iqtree_aligned_alloc<UINT>(get_safe_upper_limit_float(getAlnNPattern()));
+     int index = 0;
+     initializeAllPartialPars(index);
+     clearAllPartialLH();
+@@ -809,7 +809,7 @@ void PhyloTree::initializeAllPartialPars(int &index, PhyloNode *node, PhyloNode
+             size_t memsize = (aln->getNSeq()) * 4 * pars_block_size + tip_partial_pars_size;
+             if (verbose_mode >= VB_MAX)
+                 cout << "Allocating " << memsize * sizeof(UINT) << " bytes for partial parsimony vectors" << endl;
+-            central_partial_pars = aligned_alloc<UINT>(memsize);
++            central_partial_pars = iqtree_aligned_alloc<UINT>(memsize);
+             if (!central_partial_pars)
+                 outError("Not enough memory for partial parsimony vectors");
+             tip_partial_pars = central_partial_pars + (aln->getNSeq()) * 4 * pars_block_size;
+@@ -852,7 +852,7 @@ size_t PhyloTree::getBitsBlockSize() {
+ }
+ 
+ /* UINT *PhyloTree::newBitsBlock() {
+-    return aligned_alloc<UINT>(getBitsBlockSize());
++    return iqtree_aligned_alloc<UINT>(getBitsBlockSize());
+ }*/
+ 
+ 
+@@ -922,40 +922,40 @@ void PhyloTree::initializeAllPartialLh() {
+         get_safe_upper_limit(model_factory->unobserved_ptns.size()));
+ 
+     if(!gradient_vector)
+-        gradient_vector = aligned_alloc<double>(branchNum);
++        gradient_vector = iqtree_aligned_alloc<double>(branchNum);
+     if(!hessian_diagonal)
+-        hessian_diagonal = aligned_alloc<double>(branchNum);
++        hessian_diagonal = iqtree_aligned_alloc<double>(branchNum);
+     //todo: please check here for memory allocation
+     if(!G_matrix) {
+         size_t g_matrix_size = branchNum * mem_size;
+-        G_matrix = aligned_alloc<double>(g_matrix_size);
++        G_matrix = iqtree_aligned_alloc<double>(g_matrix_size);
+     }
+     size_t block_size = mem_size * numStates * site_rate->getNRate() * ((model_factory->fused_mix_rate)? 1 : model->getNMixtures());
+     // make sure _pattern_lh size is divisible by 4 (e.g., 9->12, 14->16)
+     if (!_pattern_lh)
+-        _pattern_lh = aligned_alloc<double>(mem_size);
++        _pattern_lh = iqtree_aligned_alloc<double>(mem_size);
+     if (!_pattern_lh_cat)
+-        _pattern_lh_cat = aligned_alloc<double>(mem_size * site_rate->getNDiscreteRate() * ((model_factory->fused_mix_rate)? 1 : model->getNMixtures()));
++        _pattern_lh_cat = iqtree_aligned_alloc<double>(mem_size * site_rate->getNDiscreteRate() * ((model_factory->fused_mix_rate)? 1 : model->getNMixtures()));
+     if (!_site_lh && (params->robust_phy_keep < 1.0 || params->robust_median)) {
+-        _site_lh = aligned_alloc<double>(getAlnNSite());
++        _site_lh = iqtree_aligned_alloc<double>(getAlnNSite());
+     }
+     if (!_pattern_scaling)
+-        _pattern_scaling = aligned_alloc<double>(mem_size);
++        _pattern_scaling = iqtree_aligned_alloc<double>(mem_size);
+     if (!theta_all)
+-        theta_all = aligned_alloc<double>(block_size);
++        theta_all = iqtree_aligned_alloc<double>(block_size);
+     if (!buffer_scale_all)
+-        buffer_scale_all = aligned_alloc<double>(mem_size);
++        buffer_scale_all = iqtree_aligned_alloc<double>(mem_size);
+     if (!buffer_partial_lh) {
+-        buffer_partial_lh = aligned_alloc<double>(getBufferPartialLhSize());
++        buffer_partial_lh = iqtree_aligned_alloc<double>(getBufferPartialLhSize());
+     }
+     if (!ptn_freq) {
+-        ptn_freq = aligned_alloc<double>(mem_size);
++        ptn_freq = iqtree_aligned_alloc<double>(mem_size);
+         ptn_freq_computed = false;
+     }
+     if (!ptn_freq_pars)
+-        ptn_freq_pars = aligned_alloc<UINT>(mem_size);
++        ptn_freq_pars = iqtree_aligned_alloc<UINT>(mem_size);
+     if (!ptn_invar)
+-        ptn_invar = aligned_alloc<double>(mem_size);
++        ptn_invar = iqtree_aligned_alloc<double>(mem_size);
+     if (max_lh_slots == 0) {
+         getMemoryRequired();
+     }
+@@ -1119,8 +1119,8 @@ void PhyloTree::initializeAllPartialLh(int &index, int &indexlh, PhyloNode *node
+         size_t IT_NUM = 2;
+         if (!nni_partial_lh) {
+             // allocate memory only once!
+-            nni_partial_lh = aligned_alloc<double>(IT_NUM*block_size);
+-            nni_scale_num = aligned_alloc<UBYTE>(IT_NUM*scale_block_size);
++            nni_partial_lh = iqtree_aligned_alloc<double>(IT_NUM*block_size);
++            nni_scale_num = iqtree_aligned_alloc<UBYTE>(IT_NUM*scale_block_size);
+         }
+ 
+         if (!central_partial_lh) {
+@@ -1133,7 +1133,7 @@ void PhyloTree::initializeAllPartialLh(int &index, int &indexlh, PhyloNode *node
+             if (verbose_mode >= VB_MAX)
+                 cout << "Allocating " << mem_size * sizeof(double) << " bytes for partial likelihood vectors" << endl;
+             try {
+-                central_partial_lh = aligned_alloc<double>(mem_size);
++                central_partial_lh = iqtree_aligned_alloc<double>(mem_size);
+             } catch (std::bad_alloc &ba) {
+                 outError("Not enough memory for partial likelihood vectors (bad_alloc)");
+             }
+@@ -1154,7 +1154,7 @@ void PhyloTree::initializeAllPartialLh(int &index, int &indexlh, PhyloNode *node
+             if (verbose_mode >= VB_MAX)
+                 cout << "Allocating " << mem_size * sizeof(UBYTE) << " bytes for scale num vectors" << endl;
+             try {
+-                central_scale_num = aligned_alloc<UBYTE>(mem_size);
++                central_scale_num = iqtree_aligned_alloc<UBYTE>(mem_size);
+             } catch (std::bad_alloc &ba) {
+                 outError("Not enough memory for scale num vectors (bad_alloc)");
+             }
+@@ -1169,7 +1169,7 @@ void PhyloTree::initializeAllPartialLh(int &index, int &indexlh, PhyloNode *node
+                 cout << "Allocating " << mem_size * sizeof(UINT)
+                         << " bytes for partial parsimony vectors" << endl;
+             try {
+-                central_partial_pars = aligned_alloc<UINT>(mem_size);
++                central_partial_pars = iqtree_aligned_alloc<UINT>(mem_size);
+             } catch (std::bad_alloc &ba) {
+                 outError("Not enough memory for partial parsimony vectors (bad_alloc)");
+             }
+@@ -1233,7 +1233,7 @@ void PhyloTree::initializeAllPartialLh(int &index, int &indexlh, PhyloNode *node
+ }
+ 
+ double *PhyloTree::newPartialLh() {
+-    return aligned_alloc<double>(getPartialLhSize());
++    return iqtree_aligned_alloc<double>(getPartialLhSize());
+ }
+ 
+ size_t PhyloTree::getPartialLhSize() {
+@@ -1260,7 +1260,7 @@ size_t PhyloTree::getScaleNumBytes() {
+ }
+ 
+ /* UBYTE *PhyloTree::newScaleNum() {
+-    return aligned_alloc<UBYTE>(getScaleNumSize());
++    return iqtree_aligned_alloc<UBYTE>(getScaleNumSize());
+ }*/
+ 
+ Node *findFirstFarLeaf(Node *node, Node *dad = nullptr) {
+@@ -1365,7 +1365,7 @@ void PhyloTree::transformPatternLhCat() {
+     size_t ncat = site_rate->getNRate();
+     if (!model_factory->fused_mix_rate) ncat *= model->getNMixtures();
+ 
+-    double *mem = aligned_alloc<double>(nptn*ncat);
++    double *mem = iqtree_aligned_alloc<double>(nptn*ncat);
+     memcpy(mem, _pattern_lh_cat, nptn*ncat*sizeof(double));
+     double *memptr = mem;
+ 
+@@ -5195,7 +5195,7 @@ void PhyloTree::resampleLh(double **pat_lh, double *lh_new, int *rstream) {
+     int nptn = getAlnNPattern();
+     memset(lh_new, 0, sizeof(double) * 3);
+     int i;
+-    int *boot_freq = aligned_alloc<int>(getAlnNPattern());
++    int *boot_freq = iqtree_aligned_alloc<int>(getAlnNPattern());
+     aln->createBootstrapAlignment(boot_freq, params->bootstrap_spec, rstream);
+     for (i = 0; i < nptn; i++) {
+ 
+@@ -6201,8 +6201,8 @@ void PhyloTree::writeSiteLh(ostream &out, SiteLoglType wsl, int partid) {
+     size_t nsites = getAlnNSite();
+     size_t ncat = getNumLhCat(wsl);
+     double *pattern_lh, *pattern_lh_cat;
+-    pattern_lh = aligned_alloc<double>(getAlnNPattern());
+-    pattern_lh_cat = aligned_alloc<double>(getAlnNPattern()*ncat);
++    pattern_lh = iqtree_aligned_alloc<double>(getAlnNPattern());
++    pattern_lh_cat = iqtree_aligned_alloc<double>(getAlnNPattern()*ncat);
+     computePatternLikelihood(pattern_lh, nullptr, pattern_lh_cat, wsl);
+     for (size_t i = 0; i < nsites; ++i) {
+         if (partid >= 0) {
+diff --git a/tree/phylotree.h b/tree/phylotree.h
+index 30a71b9..0df60dd 100644
+--- a/tree/phylotree.h
++++ b/tree/phylotree.h
+@@ -92,7 +92,7 @@ template<class C, class G> C roundUpToMultiple(C count, G grain) {
+ #endif
+ 
+ template< class T>
+-inline T *aligned_alloc(size_t size) {
++inline T *iqtree_aligned_alloc(size_t size) {
+ 	size_t MEM_ALIGNMENT = (Params::getInstance().SSE >= LK_AVX512) ? 64 : ((Params::getInstance().SSE >= LK_AVX) ? 32 : 16);
+     void *mem;
+ 
+@@ -122,7 +122,7 @@ inline T *aligned_alloc(size_t size) {
+ 
+ template <class T> T* ensure_aligned_allocated(T* & ptr, long long int size) {
+     if (ptr == nullptr) {
+-        ptr = aligned_alloc<T>(size);
++        ptr = iqtree_aligned_alloc<T>(size);
+     }
+     return ptr;
+ }
+diff --git a/tree/phylotreepars.cpp b/tree/phylotreepars.cpp
+index 9678024..ab6a934 100644
+--- a/tree/phylotreepars.cpp
++++ b/tree/phylotreepars.cpp
+@@ -474,7 +474,7 @@ void PhyloTree::initCostMatrix(CostMatrixType cost_type) {
+     ASSERT(aln);
+     int cost_nstates = aln->num_states;
+     // allocate memory for cost_matrix
+-    cost_matrix = aligned_alloc<unsigned int>(cost_nstates * cost_nstates);
++    cost_matrix = iqtree_aligned_alloc<unsigned int>(cost_nstates * cost_nstates);
+     
+     switch (cost_type) {
+         case CM_LINEAR:
+@@ -507,7 +507,7 @@ void PhyloTree::loadCostMatrixFile(char * file_name){
+     int cost_nstates;
+     if(strcmp(file_name, "fitch") == 0 || strcmp(file_name, "e") == 0) { // uniform cost
+         cost_nstates = aln->num_states;
+-        cost_matrix = aligned_alloc<unsigned int>(cost_nstates * cost_nstates);
++        cost_matrix = iqtree_aligned_alloc<unsigned int>(cost_nstates * cost_nstates);
+         for(int i = 0; i < cost_nstates; i++)
+             for(int j = 0; j < cost_nstates; j++){
+                 if(j == i) cost_matrix[(i * cost_nstates) + j] = 0;
+@@ -523,7 +523,7 @@ void PhyloTree::loadCostMatrixFile(char * file_name){
+         if (cost_nstates != aln->num_states)
+             outError("Cost matrix file does not have the same size as number of alignment states");
+         // allocate memory for cost_matrix
+-        cost_matrix = aligned_alloc<unsigned int>(cost_nstates * cost_nstates);
++        cost_matrix = iqtree_aligned_alloc<unsigned int>(cost_nstates * cost_nstates);
+         
+         // read numbers from file
+         for(int i = 0; i < cost_nstates; i++){
+@@ -814,7 +814,7 @@ int PhyloTree::computeParsimonyBranchSankoff(PhyloNeighbor *dad_branch, PhyloNod
+     }
+     
+     //int nptn = aln->size();
+-    //    if(!_pattern_pars) _pattern_pars = aligned_alloc<BootValTypePars>(nptn+VCSIZE_USHORT);
++    //    if(!_pattern_pars) _pattern_pars = iqtree_aligned_alloc<BootValTypePars>(nptn+VCSIZE_USHORT);
+     //    memset(_pattern_pars, 0, sizeof(BootValTypePars) * (nptn+VCSIZE_USHORT));
+     
+     if ((dad_branch->partial_lh_computed & 2) == 0 && !node->isLeaf())
+diff --git a/tree/phylotreesse.cpp b/tree/phylotreesse.cpp
+index e340fda..f24222c 100644
+--- a/tree/phylotreesse.cpp
++++ b/tree/phylotreesse.cpp
+@@ -421,7 +421,7 @@ void PhyloTree::computeTipPartialLikelihood() {
+           bool hyper = false;
+           if (aln->pomo_sampling_method == SAMPLING_WEIGHTED_HYPER)
+             hyper = true;
+-          double *real_partial_lh = aligned_alloc<double>(nstates);
++          double *real_partial_lh = iqtree_aligned_alloc<double>(nstates);
+           for (state = 0; state < aln->pomo_sampled_states.size(); state++) {
+             computeTipPartialLikelihoodPoMo(state, real_partial_lh, hyper);
+             // The vector tip_partial_lh stores inner product of real_partial_lh
+@@ -508,7 +508,7 @@ void PhyloTree::computeTipPartialLikelihood() {
+     bool hyper = false;
+     if (aln->pomo_sampling_method == SAMPLING_WEIGHTED_HYPER)
+       hyper = true;
+-    double *real_partial_lh = aligned_alloc<double>(nstates);
++    double *real_partial_lh = iqtree_aligned_alloc<double>(nstates);
+     for (state = 0; state < aln->pomo_sampled_states.size(); state++) {
+       computeTipPartialLikelihoodPoMo(state, real_partial_lh, hyper);
+       // The vector tip_partial_lh stores inner product of real_partial_lh
+@@ -1452,8 +1452,8 @@ void PhyloTree::initMarginalAncestralState(ostream &out, bool &orig_kernel_nonre
+     size_t nptn = getAlnNPattern();
+     size_t nstates = model->num_states;
+ 
+-    ptn_ancestral_prob = aligned_alloc<double>(nptn*nstates);
+-    ptn_ancestral_seq = aligned_alloc<int>(nptn);
++    ptn_ancestral_prob = iqtree_aligned_alloc<double>(nptn*nstates);
++    ptn_ancestral_seq = iqtree_aligned_alloc<int>(nptn);
+ }
+ 
+ void PhyloTree::computeMarginalAncestralState(PhyloNeighbor *dad_branch, PhyloNode *dad,
