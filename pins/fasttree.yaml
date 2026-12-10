@@ -1,0 +1,26 @@
+# The FastTree source of every target: the 2.2.0 release, one C file.
+# scripts/main downloads the GitHub archive of the commit, checks its sha256,
+# unpacks FastTree.c and LICENSE (the archive also holds prebuilt programs and
+# old versions), and applies patches/fasttree/ in file name order. FastTree.c
+# is GPL-2.0-or-later by its header and includes code of PhyML and Tree-Puzzle
+# under the GPL; the LICENSE file of the repository holds the text of the
+# GPL-3.0.
+name: "fasttree"
+version: "2.2.0"
+license: "GPL-2.0-or-later"
+license_files:
+  - "LICENSE"
+upstream:
+  repository: "https://github.com/morgannprice/fasttree"
+  commit: "a780aa4f6a18791ea76c04afaf37aafe43e51d59"
+source:
+  url: "https://github.com/morgannprice/fasttree/archive/a780aa4f6a18791ea76c04afaf37aafe43e51d59.tar.gz"
+  sha256: "1c1938f96ed444edb9a3414394132ab8ad2dd0bc700fba3d8d573516e479d828"
+  # The parts of the archive that the build unpacks, relative to its top
+  # folder.
+  paths:
+    - "FastTree.c"
+    - "LICENSE"
+# Each submodule as path, repository, commit, url, and sha256 of its archive,
+# unpacked into path of the source. FastTree has none.
+submodules: []
