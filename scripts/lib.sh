@@ -143,14 +143,17 @@ function package() {
 }
 
 # Write a pkg-config file whose folders are relative to the file, so the
-# unpacked archive works in any folder:
-#   write_pkg_config <file> <name> <description> <version> <requires> <libs> <libs.private> <cflags>
+# unpacked archive works in any folder, with further variables as lines of
+# name=value:
+#   write_pkg_config <file> <name> <description> <version> <requires> <libs> <libs.private> <cflags> [<variables>]
 function write_pkg_config() {
   local file="${1}"
   mkdir -p "$(dirname "${file}")"
   # shellcheck disable=SC2016 # pkg-config expands ${pcfiledir}, ${libdir}, ${includedir}
   {
-    printf '%s\n' 'libdir=${pcfiledir}/..' 'includedir=${pcfiledir}/../../include' ''
+    printf '%s\n' 'libdir=${pcfiledir}/..' 'includedir=${pcfiledir}/../../include'
+    [[ -z "${9:-}" ]] || printf '%s\n' "${9}"
+    printf '\n'
     printf 'Name: %s\n' "${2}"
     printf 'Description: %s\n' "${3}"
     printf 'URL: https://github.com/binarylandia/build_phylo\n'

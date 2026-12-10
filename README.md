@@ -4,16 +4,15 @@
 
 Builds the tree inference libraries [CMAPLE](https://github.com/iqtree/cmaple), IQ-TREE, and FastTree as patched static archives with one C interface, `include/tt_build.h`, for programs that call them in-process, such as [TreeTime](https://github.com/neherlab/treetime). Each archive holds the library and a C++ shim that catches every exception and reports a status, so a program in C or Rust links it without a C++ toolchain and no exception crosses into the caller.
 
-This release line has CMAPLE for Linux (`x86_64` and `aarch64`, glibc and musl), macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), Windows (`x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`, `x86_64-win7-windows-gnu`), and `wasm32-unknown-emscripten`.
+This release line has CMAPLE and IQ-TREE for Linux (`x86_64` and `aarch64`, glibc and musl), macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), Windows (`x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`, `x86_64-win7-windows-gnu`), and `wasm32-unknown-emscripten`.
 
 ## Release versions
 
-A release has the name `phylo-<release version>`, and every pkg-config file of its archives carries the release version:
+One release holds everything that a program needs to link the libraries: every library, variant, and target, the WebAssembly archives, the runtime archives, and a copy of the static libomp of each target whose OpenMP archives link it. A release has the name `phylo-<release version>`, and every pkg-config file of its archives carries the release version `<interface version>-<release time>`, for example `1-2026-12-10_12-00-00`. The interface version is `TT_BUILD_INTERFACE_VERSION` of `tt_build.h`, and the release time is a UTC time that every build of the release takes as `RELEASE_VERSION`. A consumer accepts exactly the release that it names, for example with `pkg-config --exact-version=<release version> tt_cmaple`, so it never links an archive of another interface, library version, or runtime set.
 
-- Native archives: `<interface version>-<build time>`, for example `1-2026-12-10_09-00-00`
-- WebAssembly archives: `<interface version>-emscripten-<Emscripten version>-<build time>`, for example `1-emscripten-6.0.13-2026-12-10_09-00-00`, because Emscripten has no ABI guarantee between versions
+A release only gains archives: a later build adds archives of another library, variant, or target, with the same release version. An archive never changes after its publication, because consumers lock the checksum of each archive; a changed archive or `tt_build.h` goes into a new release version.
 
-The interface version is `TT_BUILD_INTERFACE_VERSION` of `tt_build.h`; the build time is UTC. A consumer accepts exactly the release that it names, for example with `pkg-config --exact-version=<release version> tt_cmaple`, so it never links an archive of another interface, library version, or runtime set.
+Emscripten has no ABI guarantee between versions, so a WebAssembly archive links only with the Emscripten version that built it. Its name carries that version after the target (`wasm32-unknown-emscripten.6.0.13`), its pkg-config files carry it in the variable `emscripten_version` (`pkg-config --variable=emscripten_version tt_cmaple`), and its build record in the field `emscripten`.
 
 ## The C interface
 
@@ -38,10 +37,11 @@ The IQ-TREE archives call the library entry of IQ-TREE (`build_tree()` of `main/
 
 ## Archives
 
-Each target has one archive per library and variant, and one runtime archive per module:
+Each target has one archive per library and variant, one runtime archive per module, and on the targets whose OpenMP archives link libomp a copy of it:
 
-- `<library>-static<flavor>-<version>-<target>-<build time>.tar.xz` for `cmaple` and `iqtree`: `lib/libtt_<library><suffix>.a` (the library and its shim), `include/tt_build.h`, `lib/pkgconfig/tt_<library><suffix>.pc`, and in `share/doc/<library>/` the licenses, the pin file (upstream commit and source archive), and the patches; the IQ-TREE archives also carry the licenses and pins of the Eigen and Boost headers that IQ-TREE compiles, in `share/doc/eigen/` and `share/doc/boost/`
-- `phylo-runtime-static<flavor>-<target>-<build time>.tar.xz`: the static runtimes that every library archive of the module links, with `lib/pkgconfig/tt_phylo_runtime.pc` and their licenses in `share/doc/`
+- `<library>-static<flavor>-<version>-<target>-<release version>.tar.xz` for `cmaple` and `iqtree`: `lib/libtt_<library><suffix>.a` (the library and its shim), `include/tt_build.h`, `lib/pkgconfig/tt_<library><suffix>.pc`, and in `share/doc/<library>/` the licenses, the pin file (upstream commit and source archive), and the patches; the IQ-TREE archives also carry the licenses and pins of the Eigen and Boost headers that IQ-TREE compiles, in `share/doc/eigen/` and `share/doc/boost/`
+- `phylo-runtime-static<flavor>-<target>-<release version>.tar.xz`: the static runtimes that every library archive of the module links, with `lib/pkgconfig/tt_phylo_runtime.pc` and their licenses in `share/doc/`
+- `openmp-static-<version>-<target>-<release version>.tar.xz`: the archive of the static libomp of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg), unchanged (see [OpenMP runtime](#openmp-runtime))
 
 The variants, with the flavor of their archive names and the suffix of their library and pkg-config names. "omp" always marks OpenMP, and "mt" always marks a WebAssembly module with threads:
 
@@ -70,7 +70,7 @@ The pkg-config file of a library requires the runtime of the same release, so `p
 
 The OpenMP archives contain no OpenMP runtime; the program links one runtime for all of them:
 
-- Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-10-27_19-17-50`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked staticbourg archive. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it
+- Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-12-10_10-13-21`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it. The release carries the same archive, byte for byte, as `openmp-static-23.1.4-<target>-<release version>.tar.xz`, so a program needs no staticbourg download. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked libomp archive
 - `x86_64-win7-windows-gnu`: the static libgomp of MinGW GCC 16.2.0, which the runtime archive ships, with the winpthreads library of the mingw-w64 sysroot. LLVM builds no static libomp for Windows, so GCC compiles CMAPLE and its shim for this OpenMP archive, and `tt_cmaple_omp.pc` names `-lgomp -lpthread`. A program never links libomp and libgomp together. IQ-TREE has no OpenMP archive here (`IQTREE_OPENMP_UNAVAILABLE` of the build image), because GCC compiles IQ-TREE without its AVX kernels
 - `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`: no OpenMP archive. No static libomp exists for Windows. The GCC-compiled OpenMP archive of `x86_64-win7-windows-gnu` (msvcrt.dll) links into an llvm-mingw program with only system DLLs, but its consumer check ends with "Windows error: Invalid parameter" (the build record field `openmp_unavailable`); binarylandia has no aarch64 MinGW GCC
 - WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. `tt_cmaple_omp.pc` names `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop. IQ-TREE has no `mt-omp` archive (`IQTREE_OPENMP_UNAVAILABLE` of the build image): this runtime calls a parallel region with at most 32 arguments and exits on more, and IQ-TREE has a parallel region with 36
@@ -166,23 +166,25 @@ Every build checks each archive:
 ## Building and releasing
 
 ```bash
+export RELEASE_VERSION=1-2026-12-10_12-00-00
 CROSS_TARGET=x86_64-unknown-linux-gnu ./build
 CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'VARIANTS=omp ./scripts/main'
 CROSS_TARGET=aarch64-apple-darwin ./build
 CROSS_TARGET=wasm32-unknown-emscripten ./build
 CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/main'
 
-# Check, then publish one build time as a release
-./scripts/release --dry-run <build time>
-./scripts/release <build time>
+# Check, then publish the archives of the release, or add the ones that it lacks
+./scripts/release --dry-run "${RELEASE_VERSION}"
+./scripts/release "${RELEASE_VERSION}"
 ```
 
-- Native and WebAssembly archives build with different build times and become different releases; the native targets (one image per target in `dev/<target>.dockerfile`) share one build time through `BUILD_TIME`
+- Every target builds in its own image (`dev/<target>.dockerfile`) into the release folder `.out/<release version>/`. Without `RELEASE_VERSION`, a build takes `<interface version>-<build time>` and starts a new release
+- A build that finds the runtime archive of its module in the release folder links its libraries against that archive and packages none, after it checks that the archive holds the zlib of `pins/zlib.yaml` and the runtime libraries of the image byte for byte. To add archives to a published release on another host, first download the runtime archives of the targets into the release folder (`gh release download phylo-<release version> --repo binarylandia/build_phylo --pattern 'phylo-runtime-*' --dir .out/<release version>`)
 - The base images are pinned by digest, and every download by sha256: the sources of `pins/*.yaml`, and the toolchains, the libomp of staticbourg, Node, Bun, and yq of the build images. `scripts/check-downloads` fails for a file that downloads without such a check. The Debian packages of the images come from the Debian mirrors, signed by the Debian archive keys, and are not pinned
 - `share/gcc/` holds the license of the GCC runtime libraries (GPL-3.0 with the GCC Runtime Library Exception 3.1) from the `releases/gcc-16.2.0` tag of GCC, which the runtime archives carry for `libstdc++.a`
 - Archives list their files in sorted order with one owner and the commit time, so the same files give the same archive
-- `scripts/release` publishes only a build of a clean, pushed commit, and never changes a published release
-- Each release has `SHA256SUMS` and `manifest.json` with the build record of every archive, which the archive also holds as `share/build_phylo/build.json`: target, variant, kind, release version and tag, interface version, compiler and flags, the toolchains of native archives, the Emscripten version of WebAssembly archives; for a library archive the library, its version, upstream commit, source archive and sha256, license, patches, the header libraries that it compiles (`compiled_sources`), OpenMP, thread count, the OpenMP runtime that it links, and its run-time CPU dispatch (`cpu_dispatch`); for a runtime archive each library with its version, source, and sha256; the files of the archive, the build image file and its sha256, the build commit, and the build time
+- `scripts/release` publishes only archives of builds without uncommitted changes, of commits that a branch of origin has. It adds the archives that the release lacks and stops before any upload when the release holds an archive with other content. A new release stays a draft until it holds every archive of the folder, and the uploads go in paced batches, because GitHub refuses a burst of uploads; a failed run resumes when it runs again
+- GitHub shows the sha256 of every archive. Each archive holds its build record as `share/build_phylo/build.json`, and the release folder a copy as `<archive name>.json`: target, variant, kind, release version and tag, interface version, pkg-config module and version, the archives of the release that a library archive requires (`requires`), compiler and flags, the toolchains of native archives, the Emscripten version of WebAssembly archives; for a library archive the library, its version, upstream commit, source archive and sha256, license, patches, the header libraries that it compiles (`compiled_sources`), OpenMP, thread count, the OpenMP runtime that it links, and its run-time CPU dispatch (`cpu_dispatch`); for a runtime archive each library with its version, source, and sha256; the files of the archive, the build image file and its sha256, the build commit, and the build time
 
 ### Build caches
 

@@ -4,12 +4,14 @@
 #
 # Build the image of a target (dev/<target>.dockerfile) and run a command in it,
 # by default scripts/main, which builds the archives of the target into
-# .out/<build time>/. The checkout is mounted at /workdir, the ccache folder of
-# the image at /compiler-cache, and the verified downloads at /sources, all
-# below the cache root of the checkout (dev/lib/cache.sh).
+# .out/<release version>/ (RELEASE_VERSION, see scripts/main). The checkout
+# is mounted at /workdir, the ccache folder of the image at /compiler-cache,
+# and the verified downloads at /sources, all below the cache root of the
+# checkout (dev/lib/cache.sh).
 #
 # Examples:
 #   CROSS_TARGET=x86_64-unknown-linux-gnu ./build
+#   RELEASE_VERSION=1-2026-12-10_12-00-00 CROSS_TARGET=x86_64-unknown-linux-gnu ./build
 #   CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS=mt ./scripts/main'
 #   CROSS_TARGET=x86_64-unknown-linux-gnu ./build bash
 #
@@ -119,6 +121,7 @@ docker run --rm "${tty_flags[@]}" \
   --workdir="/workdir" \
   --env="CROSS_TARGET=${CROSS_TARGET}" \
   --env="BUILD_TIME=${BUILD_TIME}" \
+  --env="RELEASE_VERSION=${RELEASE_VERSION:-}" \
   --env="BUILD_COMMIT=${BUILD_COMMIT}" \
   --env="BUILD_DIRTY=${BUILD_DIRTY}" \
   --env="SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}" \

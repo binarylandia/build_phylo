@@ -59,8 +59,8 @@
 extern "C" {
 #endif
 
-/* The version of this interface, a part of the name of each build_phylo
- * release (phylo-<interface version>-<build time>). */
+/* The version of this interface, the start of the version of each build_phylo
+ * release (phylo-<interface version>-<release time>). */
 #define TT_BUILD_INTERFACE_VERSION 1
 
 /* The result of a call. */

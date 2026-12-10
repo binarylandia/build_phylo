@@ -1,103 +1,248 @@
 #!/usr/bin/env bash
 #
-# Usage: $0 [--dry-run] [--notes <file>] <build time>
+# Usage: $0 [--dry-run] <release version>
 #
-# Publish the archives of .out/<build time>/ as a GitHub release of
-# binarylandia/build_phylo. Run it on the host that built them, with gh signed
-# in. One build time holds one kind of archive: the native targets, or the
-# WebAssembly target.
+# Publish the archives of .out/<release version>/ in the GitHub release
+# phylo-<release version> of binarylandia/build_phylo: create the release, or
+# add the archives that the release lacks. Run it on the host that built them,
+# with gh signed in.
 #
-# The release:
-#   - is named phylo-<release version>, the version of the pkg-config files of
-#     its archives: phylo-<interface version>-<build time> for native archives,
-#     for example phylo-1-2026-12-10_09-00-00, and
-#     phylo-<interface version>-emscripten-<Emscripten version>-<build time>
-#     for WebAssembly archives
-#   - points at the commit that built the archives, which must be clean and
-#     pushed to origin
-#   - carries the archives, SHA256SUMS, and manifest.json with the build record
-#     of every archive (target, variant, library and its upstream commit,
-#     source and its sha256, patches, compiler and flags, the runtimes and their
-#     sources, the files in the archive, build image file and its sha256, build
-#     commit), which each archive also holds as share/build_phylo/build.json
+# A release only gains archives. An archive that the release holds with the
+# same content stays; an archive that the release holds with other content
+# stops the script before any upload, because consumers lock the checksum of
+# each asset: build the changed archives for a new release version.
 #
-# A published release is never changed: the script stops when the release
-# exists. A fixed archive goes into a new release.
+# Every archive needs its build record <archive name>.json beside it (written
+# by scripts/main), from a build without uncommitted changes, of a commit that
+# a branch of origin has, with the release version of the folder; every archive
+# that a library archive requires (its runtime archive, the libomp copy) must be
+# in the folder or in the release. A new release points at the one commit that
+# built its archives, has the tag as its title, and no description.
+#
+# A new release is a draft until it holds every archive, so its tag appears
+# only then. The files go up in batches of UPLOAD_BATCH, one batch per
+# UPLOAD_PAUSE seconds, because GitHub refuses a burst of uploads with a
+# secondary rate limit. When an upload fails, run the script again: it resumes
+# and uploads only the archives that the release lacks.
+#
+# Output: one line per archive of the folder on stdout, with the action, the
+# archive, and its pkg-config module and version:
+#   upload    the release lacks the archive
+#   present   the release holds the archive with the same content
+#   conflict  the release holds the archive with other content
+# Progress and errors go to stderr. The exit status is 1 for a conflict.
 #
 # Options:
-#   --dry-run       Check and write SHA256SUMS, manifest.json, and the notes,
-#                   but publish nothing
-#   --notes <file>  Markdown placed above the generated release notes
-#   -h, --help      Show this help
+#   --dry-run    Check the folder and the release and print the actions, but
+#                change nothing. A missing repository counts as an empty
+#                release, and a commit that no branch of origin has is
+#                reported, not fatal
+#   -h, --help   Show this help
 #
 # Examples:
-#   $0 --dry-run 2026-10-17_09-00-00
-#   $0 --notes tmp/notes.md 2026-10-17_09-00-00
+#   $0 --dry-run 1-2026-12-10_12-00-00
+#   $0 1-2026-12-10_12-00-00
 #
 set -euo pipefail
-trap "exit" INT
+trap "exit 130" INT
 
 THIS_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 ROOT_DIR="$(realpath "${THIS_DIR}/..")"
 REPO="binarylandia/build_phylo"
+# GitHub allows about 80 content-creating requests per minute.
+UPLOAD_BATCH=40
+UPLOAD_PAUSE=60
 
 function fail() {
   printf 'ERROR: %s\n' "$*" >&2
   exit 1
 }
 
-# Fail unless HEAD is a clean commit that origin has.
-function check_commit() {
-  local commit="${1}"
-  if [[ -n "$(git -C "${ROOT_DIR}" status --porcelain --untracked-files=no)" ]]; then
-    fail "the working tree has uncommitted changes"
-  fi
-  git -C "${ROOT_DIR}" fetch --quiet origin
-  if [[ -z "$(git -C "${ROOT_DIR}" branch --remotes --contains "${commit}")" ]]; then
-    fail "commit ${commit} is not pushed to origin"
-  fi
+function warn() {
+  printf 'WARNING: %s\n' "$*" >&2
 }
 
-# Fail unless every build record comes from a clean build of the commit and
-# names files that exist.
-function check_metadata() {
-  local out_dir="${1}"
-  local commit="${2}"
-  local meta
-  for meta in "${out_dir}"/*.json; do
-    [[ "${meta##*/}" == "manifest.json" ]] && continue
-    if [[ "$(jq -r '.build_commit' "${meta}")" != "${commit}" ]]; then
-      fail "${meta} comes from commit $(jq -r '.build_commit' "${meta}"), not from HEAD ${commit}"
+# Fail, or with --dry-run only warn, unless origin is the GitHub repository
+# REPO and a branch of origin, fetched now, has each commit.
+function check_pushed() {
+  local dry_run="${1}"
+  shift
+  local report=fail
+  "${dry_run}" && report=warn
+  local url
+  if ! url="$(git -C "${ROOT_DIR}" remote get-url origin 2>&1)"; then
+    "${report}" "the checkout has no remote origin, so no commit can be checked as pushed: ${url}"
+    return
+  fi
+  if ! [[ "${url}" =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)${REPO}(\.git)?/?$ ]]; then
+    "${report}" "origin is ${url}, not ${REPO} on GitHub"
+    return
+  fi
+  local err
+  if ! err="$(git -C "${ROOT_DIR}" fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' 2>&1)"; then
+    "${report}" "fetching origin: ${err}"
+    return
+  fi
+  local commit
+  for commit in "$@"; do
+    if [[ -z "$(git -C "${ROOT_DIR}" for-each-ref --contains="${commit}" --format='%(refname)' 'refs/remotes/origin/' 2>/dev/null)" ]]; then
+      "${report}" "the archives come from commit ${commit}, which no branch of origin has"
     fi
-    if [[ "$(jq -r '.build_dirty' "${meta}")" != "false" ]]; then
-      fail "${meta} comes from a build with uncommitted changes"
-    fi
-    local files=()
-    mapfile -t files < <(jq -r '.files[]' "${meta}")
-    local file
-    for file in "${files[@]}"; do
-      [[ -f "${out_dir}/${file}" ]] || fail "${meta} names ${file}, which is missing"
-    done
   done
 }
 
-function write_notes() {
-  local manifest="${1}"
-  local notes_file="${2}"
-  local notes="${3}"
-  {
-    if [[ -n "${notes_file}" ]]; then
-      cat "${notes_file}"
-      printf '\n'
+# Fail unless each archive of the folder has a build record and each record an
+# archive, and every record belongs to the release, names its archive, and
+# comes from a build without uncommitted changes.
+function check_records() {
+  local out_dir="${1}"
+  local release="${2}"
+  local archives records
+  archives="$(find "${out_dir}" -maxdepth 1 -type f -name '*.tar.xz' -printf '%f\n' | sed 's/\.tar\.xz$//' | LC_ALL=C sort)"
+  records="$(find "${out_dir}" -maxdepth 1 -type f -name '*.json' -printf '%f\n' | sed 's/\.json$//' | LC_ALL=C sort)"
+  [[ -n "${archives}" ]] || fail "${out_dir} holds no archives"
+  if [[ "${archives}" != "${records}" ]]; then
+    fail "the archives and build records of ${out_dir} differ (< archive without record, > record without archive):
+$(diff <(printf '%s\n' "${archives}") <(printf '%s\n' "${records}") | sed -n 's/^[<>] /&/p')"
+  fi
+  local name record
+  while read -r name; do
+    record="${out_dir}/${name}.json"
+    jq -e --arg release "${release}" --arg file "${name}.tar.xz" \
+      '.interface_version as $interface
+      | .release == $release and .tag == ("phylo-" + $release) and .files == [$file]
+      and ($release | startswith($interface + "-")) and (.pkg_config.module | length > 0)' \
+      "${record}" >/dev/null ||
+      fail "${record} does not belong to release ${release} or does not name ${name}.tar.xz"
+    [[ "$(jq -r '.build_dirty' "${record}")" == "false" ]] ||
+      fail "${record} comes from a build with uncommitted changes"
+  done <<<"${archives}"
+}
+
+# Print the HTTP status of a GET request of the GitHub API, and write the body
+# to a file. Fail when gh gives no status.
+function api_get() {
+  local endpoint="${1}"
+  local body_file="${2}"
+  local err_file response
+  err_file="$(mktemp)"
+  response="$(gh api --include "${endpoint}" 2>"${err_file}")" || true # the status line decides
+  local err
+  err="$(<"${err_file}")"
+  rm -f "${err_file}"
+  if ! [[ "${response}" =~ ^HTTP/[0-9.]+\ ([0-9]{3}) ]]; then
+    fail "gh api ${endpoint}: ${err}"
+  fi
+  # The body follows the first empty line after the headers.
+  sed '1,/^\r\{0,1\}$/d' <<<"${response}" >"${body_file}"
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# Print "<id> <published|draft> <target commit>" of the release with the tag, or
+# nothing when the repository has none. A missing repository fails, or with
+# --dry-run counts as no release.
+function release_state() {
+  local tag="${1}"
+  local dry_run="${2}"
+  local body status
+  body="$(mktemp)"
+  status="$(api_get "repos/${REPO}" "${body}")"
+  case "${status}" in
+  200) ;;
+  404)
+    rm -f "${body}"
+    "${dry_run}" || fail "the repository ${REPO} does not exist"
+    warn "the repository ${REPO} does not exist; every archive counts as new"
+    return
+    ;;
+  *) fail "gh api repos/${REPO}: HTTP ${status}: $(<"${body}")" ;;
+  esac
+  # The tag endpoint finds published releases only; a draft has no tag yet.
+  status="$(api_get "repos/${REPO}/releases/tags/${tag}" "${body}")"
+  case "${status}" in
+  200)
+    jq -r '"\(.id) published \(.target_commitish)"' "${body}"
+    rm -f "${body}"
+    return
+    ;;
+  404) ;;
+  *) fail "gh api repos/${REPO}/releases/tags/${tag}: HTTP ${status}: $(<"${body}")" ;;
+  esac
+  rm -f "${body}"
+  local drafts
+  drafts="$(gh api --paginate "repos/${REPO}/releases" \
+    --jq ".[] | select(.draft and .tag_name == \"${tag}\") | \"\(.id) draft \(.target_commitish)\"")" ||
+    fail "listing the releases of ${REPO} failed"
+  [[ "${drafts}" != *$'\n'* ]] || fail "${REPO} has more than one draft release ${tag}: ${drafts//$'\n'/, }"
+  printf '%s' "${drafts}"
+}
+
+# Print "<id> <state> <sha256> <name>" for each asset of a release. The sha256
+# comes from the digest of GitHub, or from a download where GitHub has none.
+function release_assets() {
+  local release_id="${1}"
+  local assets
+  assets="$(gh api --paginate "repos/${REPO}/releases/${release_id}/assets" \
+    --jq '.[] | "\(.id) \(.state) \(.digest // "-" | ltrimstr("sha256:")) \(.name)"')" ||
+    fail "listing the assets of release ${release_id} failed"
+  local id state sha256 name
+  while read -r id state sha256 name; do
+    [[ -n "${id}" ]] || continue
+    if [[ "${sha256}" == "-" && "${state}" == uploaded ]]; then
+      sha256="$(gh api -H 'Accept: application/octet-stream' "repos/${REPO}/releases/assets/${id}" | sha256sum | cut -d' ' -f1)" ||
+        fail "downloading the asset ${name} to compute its sha256 failed"
     fi
-    jq -r '
-      "Static tree builder libraries with the `tt_build.h` interface \(.archives[0].interface_version), built by commit \(.commit[0:12]) of this repository. The pkg-config files carry the version `\(.archives[0].release)`.\n",
-      "| Archive | Target | Variant | Source | Compiler |",
-      "| --- | --- | --- | --- | --- |",
-      (.archives[] | "| \(.library // "runtime") \(.version // "") | `\(.target)` | \(.variant) | \(if .upstream then "\(.upstream.repository) \(.upstream.commit[0:12])" else ([.libraries[] | "\(.library) \(.version)"] | join(", ")) end) | \(.compiler) |"),
-      "\n`SHA256SUMS` lists the checksums of the archives, and `manifest.json` the build record of every archive, which the archive also holds as `share/build_phylo/build.json`."
-    ' "${manifest}"
-  } >"${notes}"
+    printf '%s %s %s %s\n' "${id}" "${state}" "${sha256}" "${name}"
+  done <<<"${assets}"
+}
+
+# Print the commit of a tag of origin, or nothing when origin has no such tag.
+function origin_tag_commit() {
+  local tag="${1}"
+  local refs
+  # An annotated tag lists the tag object, and with the second pattern the
+  # commit that it points at as <tag>^{}.
+  if ! refs="$(git -C "${ROOT_DIR}" ls-remote --tags origin "refs/tags/${tag}" "refs/tags/${tag}^{}" 2>&1)"; then
+    fail "git ls-remote origin refs/tags/${tag}: ${refs}"
+  fi
+  local sha ref commit=""
+  while read -r sha ref; do
+    case "${ref}" in
+    "refs/tags/${tag}^{}") commit="${sha}" ;;
+    "refs/tags/${tag}") commit="${commit:-${sha}}" ;;
+    esac
+  done <<<"${refs}"
+  printf '%s' "${commit}"
+}
+
+# Fail when origin has the tag at a commit other than the build commit: gh
+# would publish the release at that tag, and not at the build commit.
+function check_tag() {
+  local tag="${1}"
+  local commit="${2}"
+  local tag_commit
+  tag_commit="$(origin_tag_commit "${tag}")"
+  if [[ -n "${tag_commit}" && "${tag_commit}" != "${commit}" ]]; then
+    fail "tag ${tag} of origin points at ${tag_commit}, not at the build commit ${commit}"
+  fi
+}
+
+# Upload files of a folder to a release in paced batches.
+function upload_files() {
+  local tag="${1}"
+  local out_dir="${2}"
+  shift 2
+  local files=("$@")
+  printf 'Uploading %d files to release %s\n' "${#files[@]}" "${tag}" >&2
+  local i
+  for ((i = 0; i < ${#files[@]}; i += UPLOAD_BATCH)); do
+    if ((i > 0)); then
+      sleep "${UPLOAD_PAUSE}"
+    fi
+    if ! (cd "${out_dir}" && gh release upload "${tag}" --repo="${REPO}" -- "${files[@]:i:UPLOAD_BATCH}"); then
+      fail "uploading to release ${tag} failed; run the script again to resume"
+    fi
+  done
 }
 
 main() {
@@ -106,14 +251,12 @@ main() {
   }
 
   local dry_run=false
-  local notes_file=""
 
   # shfmt:off
   while (( $# > 0 )); do
     case "${1}" in
       -h|--help) show_help; exit 0 ;;
       --dry-run) dry_run=true; shift ;;
-      --notes) notes_file="$(realpath "${2:?--notes needs a file}")"; shift 2 ;;
       --) shift; break ;;
       -*) printf "Unknown option: %s\n" "${1}" >&2; exit 1 ;;
       *) break ;;
@@ -121,64 +264,133 @@ main() {
   done
   # shfmt:on
 
-  local build_time="${1:-}"
-  [[ -n "${build_time}" ]] || {
+  (($# == 1)) || {
     show_help >&2
     exit 1
   }
-  local out_dir="${ROOT_DIR}/.out/${build_time}"
-  [[ -d "${out_dir}" ]] || fail "${out_dir} does not exist"
+  local release="${1}"
+  local tag="phylo-${release}"
+  local out_dir="${ROOT_DIR}/.out/${release}"
+  [[ -d "${out_dir}" ]] || fail "${out_dir} does not exist; build the archives with RELEASE_VERSION=${release}"
 
-  local commit
-  commit="$(git -C "${ROOT_DIR}" rev-parse HEAD)"
-  check_commit "${commit}"
-  check_metadata "${out_dir}" "${commit}"
+  check_records "${out_dir}" "${release}"
+  local records=()
+  mapfile -t records < <(find "${out_dir}" -maxdepth 1 -type f -name '*.json' | LC_ALL=C sort)
+  local commits=()
+  mapfile -t commits < <(jq -r '.build_commit' "${records[@]}" | LC_ALL=C sort -u)
+  check_pushed "${dry_run}" "${commits[@]}"
 
-  local metadata=()
-  local meta
-  for meta in "${out_dir}"/*.json; do
-    [[ "${meta##*/}" == "manifest.json" ]] || metadata+=("${meta}")
-  done
-  ((${#metadata[@]} > 0)) || fail "${out_dir} has no archive metadata"
+  local state release_id="" kind="" target=""
+  state="$(release_state "${tag}" "${dry_run}")"
+  [[ -z "${state}" ]] || read -r release_id kind target <<<"${state}"
 
-  local kinds
-  kinds="$(jq -rs 'map(.kind) | unique | join(" ")' "${metadata[@]}")"
-  [[ "${kinds}" == "native" || "${kinds}" == "wasm" ]] ||
-    fail "${out_dir} mixes kinds of archives (${kinds}); build native and WebAssembly archives with different build times"
-  local tag
-  tag="$(jq -rs 'map(.tag) | unique | join(" ")' "${metadata[@]}")"
-  [[ -n "${tag}" && "${tag}" != *" "* ]] || fail "${out_dir} holds archives of several releases: ${tag}"
-  [[ "${tag}" == *"-${build_time}" ]] || fail "the release ${tag} of the archives is not of the build time ${build_time}"
-
-  if gh release view "${tag}" --repo="${REPO}" >/dev/null 2>&1; then
-    fail "release ${tag} exists; a published release is never changed"
+  # The assets of the release by name: "<id> <state> <sha256>".
+  local -A remote=()
+  local id asset_state sha256 name
+  if [[ -n "${release_id}" ]]; then
+    while read -r id asset_state sha256 name; do
+      [[ -n "${id}" ]] || continue
+      remote["${name}"]="${id} ${asset_state} ${sha256}"
+    done < <(release_assets "${release_id}")
   fi
 
-  local manifest="${out_dir}/manifest.json"
-  jq -s --arg repository "${REPO}" --arg commit "${commit}" --arg build_time "${build_time}" \
-    '{repository: $repository, commit: $commit, build_time: $build_time, archives: (sort_by(.target, .variant, .archive, .library))}' \
-    "${metadata[@]}" >"${manifest}"
+  # Every archive that a library archive requires is in the folder or in the
+  # release.
+  local required
+  while read -r required; do
+    [[ -n "${required}" ]] || continue
+    if [[ ! -f "${out_dir}/${required}" && "${remote[${required}]:-}" != *" uploaded "* ]]; then
+      fail "the library archives require ${required}, which is neither in ${out_dir} nor in release ${tag}"
+    fi
+  done < <(jq -r '.requires // [] | .[]' "${records[@]}" | LC_ALL=C sort -u)
 
-  local files=()
-  mapfile -t files < <(jq -r '.archives[].files[]' "${manifest}" | LC_ALL=C sort)
-  (cd "${out_dir}" && sha256sum -- "${files[@]}" >SHA256SUMS)
+  local uploads=() deletions=() conflicts=()
+  local record file action local_sha256 remote_id remote_state remote_sha256
+  for record in "${records[@]}"; do
+    file="$(jq -r '.files[0]' "${record}")"
+    local_sha256="$(sha256sum "${out_dir}/${file}" | cut -d' ' -f1)"
+    action=upload
+    if [[ -n "${remote[${file}]:-}" ]]; then
+      read -r remote_id remote_state remote_sha256 <<<"${remote[${file}]}"
+      if [[ "${remote_state}" != uploaded ]]; then
+        # An upload that did not finish holds no content.
+        deletions+=("${remote_id}")
+      elif [[ "${remote_sha256}" == "${local_sha256}" ]]; then
+        action=present
+      elif [[ "${kind}" == draft ]]; then
+        # A draft has no consumers yet, so its archive is replaced.
+        deletions+=("${remote_id}")
+      else
+        action=conflict
+        conflicts+=("${file}")
+      fi
+    fi
+    if [[ "${action}" == upload ]]; then
+      uploads+=("${file}")
+    fi
+    printf '%-8s  %s  %s=%s\n' "${action}" "${file}" "$(jq -r '.pkg_config.module' "${record}")" "$(jq -r '.pkg_config.version' "${record}")"
+  done
 
-  local notes="${out_dir}/release-notes.md"
-  write_notes "${manifest}" "${notes_file}" "${notes}"
-
-  printf 'Release %s at %s\n' "${tag}" "${commit}"
-  cat "${notes}"
+  if ((${#conflicts[@]} > 0)); then
+    fail "release ${tag} holds archives with other content than ${out_dir}, and a published archive is never replaced: ${conflicts[*]}. Build the changed archives for a new release version"
+  fi
   if "${dry_run}"; then
-    printf '\nDry run: nothing published\n'
+    printf 'Dry run: release %s (%s) gains %d of %d archives; nothing changed\n' \
+      "${tag}" "${kind:-new}" "${#uploads[@]}" "${#records[@]}" >&2
+    return
+  fi
+  if ((${#uploads[@]} == 0)); then
+    printf 'Release %s holds every archive of %s\n' "${tag}" "${out_dir}" >&2
     return
   fi
 
-  (cd "${out_dir}" && gh release create "${tag}" \
-    --repo="${REPO}" \
-    --target="${commit}" \
-    --title="${tag}" \
-    --notes-file="${notes}" \
-    -- "${files[@]}" SHA256SUMS manifest.json)
+  if [[ -z "${release_id}" ]]; then
+    # A new release points at the one commit that built its archives.
+    ((${#commits[@]} == 1)) ||
+      fail "the archives of a new release come from one commit, but ${out_dir} holds archives of ${commits[*]}"
+    target="${commits[0]}"
+    check_tag "${tag}" "${target}"
+    # The id comes from the answer, because the list of releases shows a new
+    # draft only after a delay.
+    release_id="$(gh api --method POST "repos/${REPO}/releases" \
+      -f tag_name="${tag}" -f target_commitish="${target}" -f name="${tag}" -f body="" -F draft=true --jq '.id')" ||
+      fail "creating the draft release ${tag} failed"
+    kind=draft
+  elif [[ "${kind}" == draft ]]; then
+    [[ " ${commits[*]} " == *" ${target} "* ]] ||
+      fail "the draft release ${tag} (${release_id}) points at ${target}, which built none of the archives of ${out_dir}; delete the draft and run again"
+  fi
+
+  for id in "${deletions[@]}"; do
+    gh api --method DELETE "repos/${REPO}/releases/assets/${id}" >/dev/null ||
+      fail "deleting the asset ${id} of release ${tag} failed"
+  done
+  upload_files "${tag}" "${out_dir}" "${uploads[@]}"
+
+  # Every archive of the folder is in the release with its content.
+  remote=()
+  while read -r id asset_state sha256 name; do
+    [[ -n "${id}" ]] || continue
+    remote["${name}"]="${asset_state} ${sha256}"
+  done < <(release_assets "${release_id}")
+  for record in "${records[@]}"; do
+    file="$(jq -r '.files[0]' "${record}")"
+    local_sha256="$(sha256sum "${out_dir}/${file}" | cut -d' ' -f1)"
+    [[ "${remote[${file}]:-}" == "uploaded ${local_sha256}" ]] ||
+      fail "release ${tag} holds ${file} as '${remote[${file}]:-nothing}', not as uploaded with sha256 ${local_sha256}; run the script again to resume"
+  done
+
+  if [[ "${kind}" == draft ]]; then
+    # The tag can appear on origin after the checks above.
+    check_tag "${tag}" "${target}"
+    gh release edit "${tag}" --repo="${REPO}" --draft=false >/dev/null ||
+      fail "publishing the draft release ${tag} failed"
+    local tag_commit
+    tag_commit="$(origin_tag_commit "${tag}")"
+    [[ "${tag_commit}" == "${target}" ]] ||
+      fail "release ${tag} is published, but its tag points at ${tag_commit:-nothing}, not at ${target}"
+  fi
+  printf 'Release %s holds every archive of %s: https://github.com/%s/releases/tag/%s\n' "${tag}" "${out_dir}" "${REPO}" "${tag}" >&2
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

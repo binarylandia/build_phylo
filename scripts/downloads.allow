@@ -1,4 +1,4 @@
 # Files that download, each verifying what it downloads (see scripts/check-downloads)
 docker/files/fetch  verifies each download against the sha256 that the caller passes
 scripts/lib.sh      verifies each source of pins/*.yaml against its sha256 (fetch_verified)
-scripts/release     fetches the refs of origin to check that the commit is pushed
+scripts/release     fetches the refs of origin to check that the commits are pushed, and hashes a release asset without a GitHub digest

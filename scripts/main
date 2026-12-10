@@ -3,23 +3,36 @@
 # Usage: $0
 #
 # Build the archives of CROSS_TARGET with the compilers of its build image,
-# check them, and package them into .out/<build time>/. ./build runs this
+# check them, and package them into .out/<release version>/, the folder of one
+# release that the builds of every target and library fill. ./build runs this
 # script in the image of the target. It packages per variant and library
 # (LIBRARIES selects libraries, by default cmaple and iqtree):
 #
-#   <library>-static<flavor>-<version>-<target>-<build time>.tar.xz
+#   <library>-static<flavor>-<version>-<target>-<release version>.tar.xz
 #     lib/libtt_<library><suffix>.a: the library with the patches of
 #     patches/<library>/ and the tt_build.h shim (shim/<library>/),
 #     include/tt_build.h, the pkg-config file tt_<library><suffix>.pc, and the
 #     licenses, pins, and patches of the library and of the sources that it
 #     compiles (IQ-TREE: the Eigen and Boost headers)
 #
-# and per module (plain, or mt for WebAssembly modules with threads):
+# per module (plain, or mt for WebAssembly modules with threads):
 #
-#   phylo-runtime-static<flavor>-<target>-<build time>.tar.xz
+#   phylo-runtime-static<flavor>-<target>-<release version>.tar.xz
 #     the static runtimes that the library archives of the module share and
 #     link through tt_phylo_runtime.pc: zlib (pins/zlib.yaml) and, on native
 #     targets, the libstdc++ of the target toolchain, with their licenses
+#
+# and on targets whose OpenMP archives link the libomp of staticbourg:
+#
+#   openmp-static-<version>-<target>-<release version>.tar.xz
+#     the archive of staticbourg that the image pins by sha256 (OPENMP_URL,
+#     OPENMP_SHA256), unchanged, so a program needs no staticbourg download
+#
+# A release only gains archives: a build that finds the runtime archive of a
+# module in the release folder links its libraries against that archive and
+# packages none, after it checks that the archive holds the zlib of the pin and
+# the runtime libraries of this image. Delete the runtime archive to build it
+# again.
 #
 # The variants and their names:
 #
@@ -35,23 +48,23 @@
 # omp variant:
 #   libomp   the pkg-config file of the OpenMP archive requires the module
 #            openmp, the static libomp of staticbourg that the image holds in
-#            OPENMP_DIR and the consumer check links; it is no part of the
-#            archives
+#            OPENMP_DIR and the consumer check links; the release carries a copy
 #   libgomp  GCC (OPENMP_CC, OPENMP_CXX) compiles the OpenMP archive, and the
 #            runtime archive ships the static libgomp of the GCC toolchain,
 #            because LLVM builds no static libomp for Windows
 # On WebAssembly, the pkg-config file names -fopenmp, with which emcc links its
 # libopenmp.
 #
-# WebAssembly archive names carry the Emscripten version after the target
-# (wasm32-unknown-emscripten.6.0.13), because Emscripten has no ABI guarantee
-# between versions.
-#
-# The pkg-config files carry the release version, which names the interface
-# version of tt_build.h and the build time, and the Emscripten version on
-# WebAssembly: 1-<build time>, 1-emscripten-6.0.13-<build time>. A consumer
-# accepts exactly the release that it names. Each archive holds its build
-# record as share/build_phylo/build.json.
+# RELEASE_VERSION names the release: <interface version>-<time>, the interface
+# version of tt_build.h and a UTC time in the form of BUILD_TIME, by default
+# the build time. Every build of a release takes the same value, and every
+# pkg-config file of the release carries it as its version; a consumer accepts
+# exactly the release that it names. WebAssembly archive names carry the
+# Emscripten version after the target (wasm32-unknown-emscripten.6.0.13), and
+# their pkg-config files in the variable emscripten_version, because
+# Emscripten has no ABI guarantee between versions. Each archive holds its
+# build record as share/build_phylo/build.json, and the release folder holds a
+# copy as <archive name>.json for scripts/release.
 #
 # The objects of the mt module are compiled with atomics (-pthread), which
 # wasm-ld requires for shared memory. VARIANTS selects variants, by default all
@@ -63,6 +76,7 @@
 #   CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'LIBRARIES=iqtree ./scripts/main'
 #   CROSS_TARGET=wasm32-unknown-emscripten ./build
 #   CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/main'
+#   RELEASE_VERSION=1-2026-12-10_12-00-00 CROSS_TARGET=x86_64-unknown-linux-gnu ./build
 #
 set -euo pipefail
 trap "exit" INT
@@ -641,47 +655,56 @@ function install_runtime() {
   install -D -m 0644 "${zlib_prefix}/include/zconf.h" "${runtime_dir}/include/zconf.h"
   install -D -m 0644 "${zlib_dir}/LICENSE" "${runtime_dir}/share/doc/zlib/LICENSE"
   install -D -m 0644 "${ROOT_DIR}/pins/zlib.yaml" "${runtime_dir}/share/doc/zlib/zlib.yaml"
-  if is_wasm; then
-    return
-  fi
-  local cxx=()
-  read -ra cxx <<<"${CXX}"
+  local toolchain_files
+  toolchain_files="$(toolchain_runtime_files)" || return
   local name
   local file
   local license
   local license_dir
+  while read -r name file; do
+    [[ -n "${name}" ]] || continue
+    install -D -m 0644 "${file}" "${runtime_dir}/lib/${name}"
+    # The license files of the library: share/<license>/<library name>/, or
+    # share/<license>/ for every library of the toolchain; the GCC license for
+    # the static OpenMP runtime of GCC.
+    license_dir="${ROOT_DIR}/share/${CXX_RUNTIME_LICENSE:?}"
+    [[ " ${OPENMP_RUNTIME_LIBS:-} " == *" ${name} "* ]] && license_dir="${ROOT_DIR}/share/gcc"
+    [[ -d "${license_dir}/$(runtime_library_name "${name}")" ]] && license_dir+="/$(runtime_library_name "${name}")"
+    for license in "${license_dir}/"*; do
+      [[ -f "${license}" ]] || continue
+      install -D -m 0644 "${license}" "${runtime_dir}/share/doc/lib$(runtime_library_name "${name}")/${license##*/}"
+    done
+  done <<<"${toolchain_files}"
+}
+
+# Print "<file name> <path>" for each static runtime library of the toolchain
+# that the runtime archive ships: the C++ runtime (CXX_RUNTIME_LIBS) and, on
+# the libgomp targets, the static OpenMP runtime of GCC (OPENMP_RUNTIME_LIBS),
+# which the OpenMP archives link. WebAssembly has none.
+function toolchain_runtime_files() {
+  is_wasm && return
+  local cxx=()
+  local name
+  local file
+  read -ra cxx <<<"${CXX}"
   for name in ${CXX_RUNTIME_LIBS?CXX_RUNTIME_LIBS names the static C++ runtime libraries, empty for the system C++ runtime}; do
     file="$("${cxx[@]}" -print-file-name="${name}")"
     [[ "${file}" == /* && -f "${file}" ]] || {
       printf 'ERROR: %s finds no %s\n' "${CXX}" "${name}" >&2
       return 1
     }
-    install -D -m 0644 "${file}" "${runtime_dir}/lib/${name}"
-    # The license files of the library: share/<license>/<library name>/, or
-    # share/<license>/ for every library of the toolchain.
-    license_dir="${ROOT_DIR}/share/${CXX_RUNTIME_LICENSE:?}"
-    [[ -d "${license_dir}/$(runtime_library_name "${name}")" ]] && license_dir+="/$(runtime_library_name "${name}")"
-    for license in "${license_dir}/"*; do
-      [[ -f "${license}" ]] || continue
-      install -D -m 0644 "${license}" "${runtime_dir}/share/doc/lib$(runtime_library_name "${name}")/${license##*/}"
-    done
+    printf '%s %s\n' "${name}" "${file}"
   done
-  # The static OpenMP runtime of GCC, which the OpenMP archives of the libgomp
-  # targets link, with the GCC license.
-  if [[ "${OPENMP_RUNTIME:-}" == libgomp ]]; then
-    read -ra cxx <<<"${OPENMP_CXX:?}"
-    for name in ${OPENMP_RUNTIME_LIBS:?}; do
-      file="$("${cxx[@]}" -print-file-name="${name}")"
-      [[ "${file}" == /* && -f "${file}" ]] || {
-        printf 'ERROR: %s finds no %s\n' "${OPENMP_CXX}" "${name}" >&2
-        return 1
-      }
-      install -D -m 0644 "${file}" "${runtime_dir}/lib/${name}"
-      for license in "${ROOT_DIR}/share/gcc/"*; do
-        install -D -m 0644 "${license}" "${runtime_dir}/share/doc/lib$(runtime_library_name "${name}")/${license##*/}"
-      done
-    done
-  fi
+  [[ "${OPENMP_RUNTIME:-}" == libgomp ]] || return 0
+  read -ra cxx <<<"${OPENMP_CXX:?}"
+  for name in ${OPENMP_RUNTIME_LIBS:?}; do
+    file="$("${cxx[@]}" -print-file-name="${name}")"
+    [[ "${file}" == /* && -f "${file}" ]] || {
+      printf 'ERROR: %s finds no %s\n' "${OPENMP_CXX}" "${name}" >&2
+      return 1
+    }
+    printf '%s %s\n' "${name}" "${file}"
+  done
 }
 
 # Print the name of a library file without lib and .a: libc++.a -> c++.
@@ -733,18 +756,23 @@ function runtime_metadata() {
       '. + [{file: $file, library: $library, version: $version, source: $toolchain, source_sha256: $toolchain_sha256, sha256: $sha256}]' \
       <<<"${libraries}")"
   done
-  common_metadata "${module}" "${release}" | jq --argjson libraries "${libraries}" '. + {archive: "runtime", libraries: $libraries}'
+  common_metadata "${module}" "${release}" tt_phylo_runtime |
+    jq --argjson libraries "${libraries}" '. + {archive: "runtime", libraries: $libraries}'
 }
 
-# Print the build record fields that every archive of a variant has.
+# Print the build record fields that every archive of a variant has, with the
+# pkg-config module of the archive.
+#   common_metadata <variant> <release> <pkg-config module>
 function common_metadata() {
   local variant="${1}"
   local release="${2}"
+  local module="${3}"
   local tag="phylo-${release}"
   jq -n \
     --arg kind "$(is_wasm && printf wasm || printf native)" \
     --arg variant "${variant}" \
     --arg release "${release}" \
+    --arg module "${module}" \
     --arg tag "${tag}" \
     --arg interface_version "$(interface_version)" \
     --arg compiler "$(compiler_version)" \
@@ -753,15 +781,18 @@ function common_metadata() {
     --arg llvm "${LLVM_RELEASE:-}" \
     --arg target_toolchain "${TARGET_TOOLCHAIN_URL:-}" \
     --arg target_toolchain_sha256 "${TARGET_TOOLCHAIN_SHA256:-}" \
-    '{kind: $kind, variant: $variant, release: $release, tag: $tag, interface_version: $interface_version, compiler: $compiler}
+    '{kind: $kind, variant: $variant, release: $release, tag: $tag, interface_version: $interface_version, compiler: $compiler,
+      pkg_config: {module: $module, version: $release}}
     + (if $kind == "wasm" then {emscripten: $emscripten}
        else {cpu_flags: $cpu_flags, llvm: $llvm, target_toolchain: {url: $target_toolchain, sha256: $target_toolchain_sha256}} end)'
 }
 
 # Print the build record fields of the OpenMP runtime that an OpenMP archive
-# links: libomp of staticbourg or libgomp of the runtime archive on native
-# targets, libopenmp of Emscripten on WebAssembly.
+# links: libomp of staticbourg, whose copy the release carries, or libgomp of
+# the runtime archive on native targets, libopenmp of Emscripten on
+# WebAssembly.
 function openmp_runtime_metadata() {
+  local release="${1}"
   if is_wasm; then
     jq -n --arg emscripten "${EM_VERSION}" \
       '{library: "libopenmp", version: ("Emscripten " + $emscripten), link: "-fopenmp"}'
@@ -774,9 +805,10 @@ function openmp_runtime_metadata() {
   fi
   jq -n \
     --arg version "${OPENMP_VERSION:?}" \
+    --arg asset "$(openmp_copy_name "${release}")" \
     --arg url "${OPENMP_URL:?}" \
     --arg sha256 "${OPENMP_SHA256:?}" \
-    '{library: "libomp", version: $version, pkg_config: ("openmp >= " + $version), checked_with: {url: $url, sha256: $sha256}}'
+    '{library: "libomp", version: $version, pkg_config: ("openmp >= " + $version), asset: $asset, source: $url, source_sha256: $sha256}'
 }
 
 # Print the build record fields of the archive of a library and variant.
@@ -812,10 +844,16 @@ function library_metadata() {
   if variant_openmp "${variant}"; then
     threads="1 to the CPU cores that the OpenMP runtime detects"
     openmp="true"
-    openmp_runtime="$(openmp_runtime_metadata)"
+    openmp_runtime="$(openmp_runtime_metadata "${release}")"
   fi
-  common_metadata "${variant}" "${release}" | jq \
+  # The other archives of the release that a program links with this one.
+  local required_archives=("$(runtime_archive_name "$(variant_module "${variant}")" "${release}")")
+  if libomp_variant "${variant}"; then
+    required_archives+=("$(openmp_copy_name "${release}")")
+  fi
+  common_metadata "${variant}" "${release}" "tt_${library}$(library_suffix "${variant}")" | jq \
     --arg library "${library}" \
+    --argjson requires "$(printf '%s\n' "${required_archives[@]}" | jq -R . | jq -s .)" \
     --arg openmp "${openmp}" \
     --argjson openmp_runtime "${openmp_runtime}" \
     --arg threads "${threads}" \
@@ -849,39 +887,128 @@ function library_metadata() {
       exceptions: (if .kind == "wasm" then "-fwasm-exceptions (legacy encoding)" else "C++ exceptions" end),
       exported_symbols: $interface,
       symbols: $symbols,
-      lto: ($lto == "true")
+      lto: ($lto == "true"),
+      requires: $requires
     }
     + (if $openmp_runtime == null then {} else {openmp_runtime: $openmp_runtime} end)
     + (if $openmp_unavailable == "" then {} else {openmp_unavailable: $openmp_unavailable} end)
     + (if $cpu_dispatch == "" then {} else {cpu_dispatch: $cpu_dispatch} end)'
 }
 
-# Print the folder of the installed runtime archive of a module.
+# Print the folder of the installed runtime archive of a module, which holds
+# the zlib that the libraries of the module compile against.
 function runtime_dir() {
   printf '%s\n' "${BUILD_DIR}/${1}/install/runtime"
 }
 
-# Print the folder of the zlib installation of a module, which the libraries of
-# the module compile against.
-function zlib_prefix() {
-  printf '%s\n' "${BUILD_DIR}/${1}/zlib-install"
+# Print the file name of the runtime archive of a module in a release.
+#   runtime_archive_name <module> <release>
+function runtime_archive_name() {
+  printf 'phylo-runtime-static%s-%s-%s.tar.xz\n' "$(variant_flavor "${1}")" "$(target_name)" "${2}"
 }
 
-# Build and install the runtime archive of a module with its pkg-config file.
+# Print the file name of the copy of the libomp archive of staticbourg in a
+# release.
+function openmp_copy_name() {
+  printf 'openmp-static-%s-%s-%s.tar.xz\n' "${OPENMP_VERSION:?}" "$(target_name)" "${1}"
+}
+
+# Succeed when a variant links the libomp of staticbourg: the native OpenMP
+# variants of the libomp targets.
+function libomp_variant() {
+  ! is_wasm && variant_openmp "${1}" && [[ "${OPENMP_RUNTIME:-}" == libomp ]]
+}
+
+# Print the variables of the pkg-config files of the target: the Emscripten
+# version on WebAssembly, whose archives link only with that version.
+function pkg_config_variables() {
+  if is_wasm; then
+    printf 'emscripten_version=%s\n' "${EM_VERSION:?}"
+  fi
+}
+
+# Install the runtime archive of a module with its pkg-config file: the
+# archive of the release folder when it holds one (reuse_runtime), else a new
+# build. Record a reused module in REUSED_RUNTIMES, whose archive is not
+# packaged again.
 function build_runtime() {
   local module="${1}"
   local release="${2}"
   local build_dir="${BUILD_DIR}/${module}"
   local runtime_dir
   runtime_dir="$(runtime_dir "${module}")"
+  local archive
+  archive="${OUT_DIR}/$(runtime_archive_name "${module}" "${release}")"
   mkdir -p "${build_dir}"
-  build_zlib "${module}" "${build_dir}" "$(zlib_prefix "${module}")"
-  install_runtime "${build_dir}/zlib" "$(zlib_prefix "${module}")" "${runtime_dir}"
+  if [[ -f "${archive}" ]]; then
+    reuse_runtime "${module}" "${release}" "${archive}" "${runtime_dir}" || return
+    REUSED_RUNTIMES["${module}"]=1
+    return
+  fi
+  local zlib_prefix="${build_dir}/zlib-install"
+  build_zlib "${module}" "${build_dir}" "${zlib_prefix}" || return
+  install_runtime "${build_dir}/zlib" "${zlib_prefix}" "${runtime_dir}" || return
   local libs=()
   mapfile -t libs < <(runtime_libs)
   write_pkg_config "${runtime_dir}/lib/pkgconfig/tt_phylo_runtime.pc" tt_phylo_runtime \
     "The static runtimes that the build_phylo archives of $(target_name) link" \
-    "${release}" "" "${libs[0]}" "${libs[1]}" ""
+    "${release}" "" "${libs[0]}" "${libs[1]}" "" "$(pkg_config_variables)"
+}
+
+# Unpack the runtime archive of a module that the release folder holds into
+# the runtime folder, so the libraries of this build link against the archive
+# that the release carries. Fail unless the archive belongs to the release,
+# target, and module, ships the zlib of pins/zlib.yaml built with the flags of
+# the module, and ships the runtime libraries of the toolchain of this image
+# byte for byte, and nothing else.
+#   reuse_runtime <module> <release> <archive> <runtime dir>
+function reuse_runtime() {
+  local module="${1}"
+  local release="${2}"
+  local archive="${3}"
+  local runtime_dir="${4}"
+  local file_name="${archive##*/}"
+  rm -rf "${runtime_dir}"
+  mkdir -p "${runtime_dir}"
+  tar -xJf "${archive}" -C "${runtime_dir}" || return
+  local record="${runtime_dir}/${BUILD_RECORD}"
+  if ! jq -e \
+    --arg release "${release}" \
+    --arg target "${CROSS_TARGET}" \
+    --arg module "${module}" \
+    --arg source_sha256 "$(pin zlib source.sha256)" \
+    --arg cflags "$(variant_cflags "${module}")" \
+    '.archive == "runtime" and .release == $release and .target == $target and .variant == $module
+    and ([.libraries[] | select(.library == "zlib")] | length == 1 and .[0].source_sha256 == $source_sha256 and .[0].cflags == $cflags)' \
+    "${record}" >/dev/null; then
+    printf 'ERROR: %s of the release folder is no runtime archive of release %s for %s (%s), or its zlib differs from pins/zlib.yaml with the flags "%s"; delete it to build it again\n' \
+      "${file_name}" "${release}" "${CROSS_TARGET}" "${module}" "$(variant_cflags "${module}")" >&2
+    return 1
+  fi
+  local toolchain_files
+  toolchain_files="$(toolchain_runtime_files)" || return
+  local names=(libz.a)
+  local name
+  local file
+  while read -r name file; do
+    [[ -n "${name}" ]] || continue
+    names+=("${name}")
+    if ! cmp -s -- "${file}" "${runtime_dir}/lib/${name}"; then
+      printf 'ERROR: %s of the release folder ships another %s than %s of this image; build the libraries for a new release version\n' \
+        "${file_name}" "${name}" "${file}" >&2
+      return 1
+    fi
+  done <<<"${toolchain_files}"
+  local shipped
+  shipped="$(find "${runtime_dir}/lib" -maxdepth 1 -type f -name '*.a' -printf '%f\n' | LC_ALL=C sort)" || return
+  if [[ "${shipped}" != "$(printf '%s\n' "${names[@]}" | LC_ALL=C sort)" ]]; then
+    printf 'ERROR: %s of the release folder ships the libraries %s, expected %s\n' \
+      "${file_name}" "$(tr '\n' ' ' <<<"${shipped}")" "${names[*]}" >&2
+    return 1
+  fi
+  [[ -f "${archive%.tar.xz}.json" ]] || install -m 0644 "${record}" "${archive%.tar.xz}.json"
+  printf 'Reusing %s of the release, built by commit %s at %s\n' \
+    "${file_name}" "$(jq -r '.build_commit[0:12]' "${record}")" "$(jq -r '.build_time' "${record}")"
 }
 
 # Package the runtime archive of a module, after the checks of its libraries.
@@ -891,9 +1018,36 @@ function package_runtime() {
   local runtime_dir
   runtime_dir="$(runtime_dir "${module}")"
   local archive
-  archive="${OUT_DIR}/phylo-runtime-static$(variant_flavor "${module}")-$(target_name)-${build_time}.tar.xz"
+  archive="${OUT_DIR}/$(runtime_archive_name "${module}" "${release}")"
   package_with_record "${runtime_dir}" "${archive}" "$(runtime_metadata "${module}" "${runtime_dir}" "${release}")"
   printf 'Built %s\n' "${archive##*/}"
+}
+
+# Copy the libomp archive of staticbourg that the OpenMP archives of the target
+# link (OPENMP_URL, checked against OPENMP_SHA256) unchanged into the release
+# folder, with its build record beside it for scripts/release.
+function package_openmp_copy() {
+  local release="${1}"
+  local source
+  source="$(fetch_verified "${OPENMP_URL:?}" "${OPENMP_SHA256:?}")" || return
+  local archive
+  archive="${OUT_DIR}/$(openmp_copy_name "${release}")"
+  install -m 0644 "${source}" "${archive}"
+  local contents
+  contents="$(tar -tJf "${archive}" | sed '/\/$/d' | LC_ALL=C sort | jq -R . | jq -s .)" || return
+  local fields
+  fields="$(jq -n \
+    --arg release "${release}" \
+    --arg interface_version "$(interface_version)" \
+    --arg version "${OPENMP_VERSION}" \
+    --arg source "${OPENMP_URL}" \
+    --arg source_sha256 "${OPENMP_SHA256}" \
+    '{kind: "native", variant: "omp", release: $release, tag: ("phylo-" + $release), interface_version: $interface_version,
+      pkg_config: {module: "openmp", version: $version},
+      archive: "openmp", library: "libomp", version: $version, source: $source, source_sha256: $source_sha256,
+      copy: "the archive of binarylandia/staticbourg, unchanged"}')" || return
+  archive_record "${archive}" "${fields}" "${contents}" >"${archive%.tar.xz}.json" || return
+  printf 'Copied %s\n' "${archive##*/}"
 }
 
 # Print the target in archive names: on WebAssembly with the Emscripten version.
@@ -933,7 +1087,7 @@ function build_library_variant() {
     CXX="${OPENMP_CXX:?}"
   fi
 
-  "build_${library}" "${variant}" "${build_dir}" "$(zlib_prefix "${module}")" "${library_dir}"
+  "build_${library}" "${variant}" "${build_dir}" "${runtime_dir}" "${library_dir}"
   install_library_docs "${library}" "${build_dir}" "${library_dir}"
 
   # The pkg-config path of the checks holds the files of the two archives, and
@@ -977,7 +1131,7 @@ function build_library_variant() {
   # shellcheck disable=SC2016 # pkg-config expands ${includedir}
   write_pkg_config "${library_dir}/lib/pkgconfig/${module_name}.pc" "${module_name}" \
     "${description} and the tt_build.h interface of build_phylo" \
-    "${release}" "${requires}" "${pc_libs}" "${pc_libs_private}" '-I${includedir}'
+    "${release}" "${requires}" "${pc_libs}" "${pc_libs_private}" '-I${includedir}' "$(pkg_config_variables)"
 
   local lib="${library_dir}/lib/lib${module_name}.a"
   local interface=()
@@ -1033,7 +1187,7 @@ function build_library_variant() {
   check_consumer "${pc_path}" "${check_modules}" "${build_dir}/consumer-check-${library}" "${variant}" ${macros[@]+"${macros[@]}"}
 
   local archive
-  archive="${OUT_DIR}/${library}-static$(variant_flavor "${variant}")-$(pin "${library}" version)-$(target_name)-${build_time}.tar.xz"
+  archive="${OUT_DIR}/${library}-static$(variant_flavor "${variant}")-$(pin "${library}" version)-$(target_name)-${release}.tar.xz"
   package_with_record "${library_dir}" "${archive}" "$(library_metadata "${library}" "${variant}" "${release}")"
   BUILT_LIBRARIES["${variant}"]+=" ${library}"
   printf 'Built %s\n' "${archive##*/}"
@@ -1046,21 +1200,26 @@ main() {
   : "${AR:?}" "${NM:?}" "${RANLIB:?}"
 
   build_time="${BUILD_TIME:-"$(date -u '+%Y-%m-%d_%H-%M-%S')"}"
+  local interface
+  interface="$(interface_version)"
+  local release="${RELEASE_VERSION:-${interface}-${build_time}}"
+  if [[ ! "${release}" =~ ^${interface}-[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]]; then
+    printf 'ERROR: RELEASE_VERSION=%s is no release version of the interface version %s of tt_build.h: %s-<YYYY-MM-DD_HH-MM-SS>\n' \
+      "${release}" "${interface}" "${interface}" >&2
+    exit 1
+  fi
+  printf 'Release version %s\n' "${release}"
   BUILD_DIR="$(abspath ".build")/${CROSS_TARGET}"
-  OUT_DIR="$(abspath ".out")/${build_time}"
+  OUT_DIR="$(abspath ".out")/${release}"
   EM_VERSION=""
-  local release
-  release="$(interface_version)"
   if is_wasm; then
     local em_root
     em_root="$(dirname "$(readlink -f "$(command -v emcc)")")"
     EM_VERSION="$(<"${em_root}/emscripten-version.txt")"
     EM_VERSION="${EM_VERSION%-git}"
-    release+="-emscripten-${EM_VERSION}"
   else
     : "${OBJDUMP:?}" "${READELF:?}"
   fi
-  release+="-${build_time}"
 
   local variants
   variants="${VARIANTS:-$(default_variants)}"
@@ -1075,6 +1234,8 @@ main() {
       modules+=("$(variant_module "${variant}")")
     fi
   done
+  # The modules whose runtime archive the release folder already held
+  declare -gA REUSED_RUNTIMES=()
   local module
   for module in "${modules[@]}"; do
     build_runtime "${module}" "${release}"
@@ -1102,7 +1263,12 @@ main() {
     done
   done
   for module in "${modules[@]}"; do
-    package_runtime "${module}" "${release}"
+    [[ -n "${REUSED_RUNTIMES[${module}]:-}" ]] || package_runtime "${module}" "${release}"
+  done
+  for variant in ${variants}; do
+    if libomp_variant "${variant}" && [[ -n "${BUILT_LIBRARIES[${variant}]:-}" ]]; then
+      package_openmp_copy "${release}"
+    fi
   done
 }
 
