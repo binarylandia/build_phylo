@@ -6,14 +6,16 @@ in inline assembly, which the WebAssembly backend cannot assemble. On
 Emscripten, the build now compiles with the SIMD instructions of WebAssembly and
 the SSE4.2 emulation of Emscripten (-msimd128 -msse4.2), without the AVX
 kernels, and the detection reports SSE4.2 without CPUID, as it already does for
-sse2neon.h on Arm.
+sse2neon.h on Arm. CMakeLists.txt refuses targets with 32-bit pointers; wasm32
+passes, because IQ-TREE has no 32-bit x86 code there and its 64-bit code already
+builds with a 32-bit long on Windows.
 
 Upstream: not submitted.
 On a version bump: grep vectorclass/instrset_detect.cpp and pll/hardware.c for
 inline assembly and __ARM_NEON guards.
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 900d059..b3de836 100644
+index 900d059..82fa87b 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -232,6 +232,14 @@ if (IQTREE_TARGET_ARM64)
@@ -31,6 +33,19 @@ index 900d059..b3de836 100644
  if (APPLE)
      execute_process(
        COMMAND sw_vers -productVersion
+@@ -504,7 +512,11 @@ SET(STATIC_LIBS "${PROJECT_BINARY_DIR}/libiqtree3.a")
+ # detect 32 or 64 bit binary
+ ##################################################################
+ set (BINARY32 "FALSE")
+-if(CMAKE_SIZEOF_VOID_P EQUAL 4 OR IQTREE_FLAGS MATCHES "m32")
++if(EMSCRIPTEN)
++    # wasm32 has 32-bit pointers and no 32-bit x86 code: the code of 64-bit
++    # targets with 32-bit long (Windows) builds unchanged
++    message("Target binary : WebAssembly (wasm32)")
++elseif(CMAKE_SIZEOF_VOID_P EQUAL 4 OR IQTREE_FLAGS MATCHES "m32")
+     error("32-bit compilation is not supported")
+ else()
+     message("Target binary : 64-bit")
 diff --git a/pll/hardware.c b/pll/hardware.c
 index 8efd448..56c51c4 100644
 --- a/pll/hardware.c
