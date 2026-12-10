@@ -25,7 +25,7 @@ The interface version is `TT_BUILD_INTERFACE_VERSION` of `tt_build.h`; the build
 - During a call, everything that the library writes to `std::cout`, `std::cerr`, and `std::clog` goes to the log callback, line by line, so nothing reaches the stdout and stderr of the process. The shim restores the stream buffers on every exit path, also after an exception
 - The libraries keep global state: the caller runs one call into any of the archives at a time
 - The archive calls the callbacks one at a time: `progress` and `is_cancelled` from the thread of the call, `log` from any thread of the library
-- The same request with the same thread count gives the same tree
+- The same request with 1 thread gives the same tree. With more threads, CMAPLE gives the same tree for the same thread count, and IQ-TREE can give another tree on each call (see below)
 
 Each library has two variants with the same functions, and a program links one of them:
 
@@ -34,11 +34,13 @@ Each library has two variants with the same functions, and a program links one o
 
 The CMAPLE archives read the model name (`JC`, `GTR`, or `UNREST`) and no options, and build the tree with the defaults of the `cmaple` program (normal tree search, no shallow search, bifurcating tree). The OpenMP archive gives the thread count to the parallel placement and to the parallel tree search, as `cmaple -nt <threads>` does, so its tree can differ from the tree of 1 thread.
 
+The IQ-TREE archives call the library entry of IQ-TREE (`build_tree()` of `main/libiqtree_fun.h`, through the C++ entry `build_tree_with_exceptions()` of patch 0003) with the sequences as DNA, the model string of the request (any model of IQ-TREE, such as `GTR+G4`, or `MFP` for ModelFinder; not `MF`, which builds no tree), the seed, the thread count, and the option tokens of the request joined with spaces, which IQ-TREE reads as its command-line options. The options that the request sets through its own fields are rejected with `TT_STATUS_INVALID_PARAMETERS`: `-s`, `--aln`, `--msa`, `-m`, `--model`, `-seed`, `--seed`, `-nt`, `-T`, `--threads`, `-c`, `-ntmax`, `--threads-max`, `-st`, `--seqtype`. IQ-TREE takes seeds below 2^31. An error of IQ-TREE gets the status of the stage in which it happens: `TT_STATUS_INVALID_PARAMETERS` while it reads the options or builds the model, `TT_STATUS_INVALID_INPUT` while it reads the alignment, `TT_STATUS_INTERNAL` during the start trees and the search. The threads of IQ-TREE change its results also at a fixed thread count (seeds per thread under a dynamic schedule, likelihood sums in thread order), so the OpenMP archive can give another tree on each call; the single-threaded archive gives the same tree for the same request.
+
 ## Archives
 
 Each target has one archive per library and variant, and one runtime archive per module:
 
-- `cmaple-static<flavor>-<CMAPLE version>-<target>-<build time>.tar.xz`: `lib/libtt_cmaple<suffix>.a` (CMAPLE and its shim), `include/tt_build.h`, `lib/pkgconfig/tt_cmaple<suffix>.pc`, and in `share/doc/cmaple/` the license, the pin file (upstream commit and source archive), and the patches
+- `<library>-static<flavor>-<version>-<target>-<build time>.tar.xz` for `cmaple` and `iqtree`: `lib/libtt_<library><suffix>.a` (the library and its shim), `include/tt_build.h`, `lib/pkgconfig/tt_<library><suffix>.pc`, and in `share/doc/<library>/` the licenses, the pin file (upstream commit and source archive), and the patches; the IQ-TREE archives also carry the licenses and pins of the Eigen and Boost headers that IQ-TREE compiles, in `share/doc/eigen/` and `share/doc/boost/`
 - `phylo-runtime-static<flavor>-<target>-<build time>.tar.xz`: the static runtimes that every library archive of the module links, with `lib/pkgconfig/tt_phylo_runtime.pc` and their licenses in `share/doc/`
 
 The variants, with the flavor of their archive names and the suffix of their library and pkg-config names. "omp" always marks OpenMP, and "mt" always marks a WebAssembly module with threads:
@@ -69,7 +71,7 @@ The pkg-config file of a library requires the runtime of the same release, so `p
 The OpenMP archives contain no OpenMP runtime; the program links one runtime for all of them:
 
 - Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-10-27_19-17-50`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked staticbourg archive. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it
-- `x86_64-win7-windows-gnu`: the static libgomp of MinGW GCC 16.2.0, which the runtime archive ships, with the winpthreads library of the mingw-w64 sysroot. LLVM builds no static libomp for Windows, so GCC compiles CMAPLE and its shim for this OpenMP archive, and `tt_cmaple_omp.pc` names `-lgomp -lpthread`. A program never links libomp and libgomp together
+- `x86_64-win7-windows-gnu`: the static libgomp of MinGW GCC 16.2.0, which the runtime archive ships, with the winpthreads library of the mingw-w64 sysroot. LLVM builds no static libomp for Windows, so GCC compiles CMAPLE and its shim for this OpenMP archive, and `tt_cmaple_omp.pc` names `-lgomp -lpthread`. A program never links libomp and libgomp together. IQ-TREE has no OpenMP archive here (`IQTREE_OPENMP_UNAVAILABLE` of the build image), because GCC compiles IQ-TREE without its AVX kernels
 - `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`: no OpenMP archive. No static libomp exists for Windows. The GCC-compiled OpenMP archive of `x86_64-win7-windows-gnu` (msvcrt.dll) links into an llvm-mingw program with only system DLLs, but its consumer check ends with "Windows error: Invalid parameter" (the build record field `openmp_unavailable`); binarylandia has no aarch64 MinGW GCC
 - WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. `tt_cmaple_omp.pc` names `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop
 
@@ -100,7 +102,10 @@ Every native target compiles with clang of LLVM 23.1.4 ([binarylandia/build_llvm
 
 ### Link-time optimization
 
-On Linux, the libraries compile with `-flto`, and the relocatable link of each archive (`ld.lld -r --lto-O3`) optimizes the whole library and writes machine code. The archives never hold bitcode, which only the linker of the same LLVM links, while TreeTime links them with rustc and Emscripten. The `cmaple` program of the patched CMAPLE, built for `x86_64-unknown-linux-gnu` with OpenMP, took 746.6 s without and 598.3 s with LTO on the 2000 RSV-A sequences of TreeTime's `data/rsv/a/2000` with 4 threads (one run each, on a shared build machine under load, with the same tree), so LTO stays on where the archive has a relocatable link with LTO. Mach-O and COFF have no relocatable link in lld, so the macOS and Windows archives hold the objects of each source file. WebAssembly stays without LTO, because no timing covers it.
+On Linux, CMAPLE compiles with `-flto`, and the relocatable link of its archive (`ld.lld -r --lto-O3`) optimizes the whole library and writes machine code. The archives never hold bitcode, which only the linker of the same LLVM links, while TreeTime links them with rustc and Emscripten. A library gets LTO only where it runs at least 5 % faster (`LTO_LIBRARIES` of `scripts/main`), timed on the 2000 RSV-A sequences of TreeTime's `data/rsv/a/2000` with 4 threads, one run each, on a shared build machine under load:
+
+- CMAPLE: the `cmaple` program of the patched CMAPLE, built for `x86_64-unknown-linux-gnu` with OpenMP, took 746.6 s without and 598.3 s with LTO, with the same tree, so CMAPLE keeps LTO
+- IQ-TREE: the OpenMP archive for `x86_64-unknown-linux-gnu`, called through `tt_iqtree_build()` with `GTR` and the options `-ninit 2 -n 2 --epsilon 0.05` (1999 sequences, 15225 sites), took 302.8 s without and 310.8 s with LTO, both runs at the same time, so IQ-TREE builds without LTO Mach-O and COFF have no relocatable link in lld, so the macOS and Windows archives hold the objects of each source file. WebAssembly stays without LTO, because no timing covers it.
 
 CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim with the same flags) from the commit of `pins/cmaple.yaml`, with zlib of the runtime archive in place of its bundled zlib 1.2.7, and the patches of `patches/cmaple/`, applied in file name order with `patch --fuzz=0`. Each patch has one purpose, its reason, its upstream status, and the check to repeat on a version bump in its header:
 
@@ -115,19 +120,40 @@ CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim wit
 - `0009-parallel-spr-order.patch`: the parallel tree search applies SPR moves of the same improvement in node order, so the tree does not depend on the thread timing
 - `0010-windows-header-case.patch`: the Windows header is included as `windows.h`, the file name of the mingw-w64 sysroots, so the Windows targets compile on a case-sensitive file system
 
+IQ-TREE builds as a library (`BUILD_LIB`) with its own CMake (`shim/iqtree/CMakeLists.txt` compiles the shim into its library `main`) from the commit of `pins/iqtree.yaml`, without its submodules CMAPLE and LSD2 and without Terraphast and Booster, which no option of the interface reaches, with the Eigen and Boost headers of `pins/eigen.yaml` and `pins/boost.yaml`, the zlib of the runtime archive in place of its bundled zlib 1.2.7 and prebuilt libraries, and the patches of `patches/iqtree/`:
+
+- `0001-cmake-cpu-flags-option.patch`: `IQTREE_CPU_FLAGS=OFF` leaves the CPU flags of the files without a kernel to the build
+- `0002-cmake-library-build.patch`: the library build runs no program step (lld lookup, bundled `libiomp5md.dll`, `strip`, merge scripts)
+- `0003-library-entry-exceptions.patch`: the C++ entry `build_tree_with_exceptions()` throws the errors of the analysis, so the shim tells memory, cancel, and IQ-TREE errors apart
+- `0004-library-no-files.patch`: the library writes no checkpoint, log, distance, tree, or result file
+- `0005-library-console-log.patch`: the library writes its log only to `std::cout` and `std::cerr`, with the verbosity of the `iqtree` program
+- `0006-library-seed.patch`: the seed of the call reaches every random choice, also after the options reset the parameters
+- `0007-library-process-state.patch`: the library leaves the signal handlers and the network library of the process alone
+- `0008-library-errors.patch`: every `exit()` and `abort()` that the library reaches becomes an error
+- `0009-library-progress-and-cancel.patch`: a progress handler sees the stage and the progress of the analysis and can stop it, per start tree, search iteration, NNI round and branch, optimized branch, model optimization round, likelihood computation, row of the ML distance matrix, and step of the PLL parsimony tree, without an exception inside an OpenMP parallel region. On the 2000 RSV-A sequences with 4 threads, the longest time between two `is_cancelled` questions is about 2 s, while PLL reads the alignment
+- `0010-library-c-stdio.patch`: the C stdio output of PLL and the other C code to stdout and stderr goes to `std::cout` and `std::cerr`
+- `0011-avx512-os-support.patch`: the AVX-512 kernels run only where the operating system saves the AVX-512 state (XGETBV)
+- `0012-arm-target-detection.patch`: Arm comes from the compiler target, not from `uname -m` of the build machine, also on Windows
+- `0013-webassembly-target.patch`: IQ-TREE builds for WebAssembly with the SSE4.2 emulation of Emscripten, without CPUID
+- `0014-library-free-on-error.patch`: an analysis that fails or is stopped frees its tree, alignment, and checkpoints, as a finished one does
+
+On x86_64, IQ-TREE keeps its run-time dispatch: it compiles its AVX and AVX+FMA kernels (`tree/phylotreeavx.cpp`, `tree/phylokernelfma.cpp`, `pll/avxLikelihood.c`) with `-mavx` and `-mfma` in their own static libraries, everything else with `-march=x86-64-v2`, and selects the kernel by the CPU at run time.
+
 ## Checks
 
 Every build checks each archive:
 
 - the compile commands of the library and the shim compile with `-flto` exactly on the targets with link-time optimization, carry the CPU flags of the target and none beyond it, and on WebAssembly carry `-fwasm-exceptions` in the legacy encoding
-- on x86_64, the library code uses no AVX registers
+- on x86_64, the library code uses no AVX registers outside its run-time dispatched kernels: every function with AVX instructions is defined in a kernel library and in no other library of the archive, whose copy the link could keep for the code without AVX
 - every member of the library archive is an object file of machine code
 - the library archive defines `tt_<lib>_build` and `tt_<lib>_free_result`, no other external symbol beyond the private prefix of Mach-O and COFF (see [Exported symbols](#exported-symbols)), and no zlib function, also as a local symbol
 - an OpenMP archive has parallel regions (calls of `__kmpc_fork_call` for libomp, `GOMP_parallel` for libgomp), and a single-threaded archive calls no OpenMP function
 - macOS: no object needs a newer macOS than the deployment target; Windows: no object carries an export directive
 - pkg-config, with the pkg-config files of the library and the runtime as its only search path, prints the release version and the folders and libraries of both archives
 - a C program (`scripts/consumer-check.c`) links the library archive, its runtime archive, and for an OpenMP archive the OpenMP runtime with the flags of their pkg-config files, and checks the interface in one process: a tree for a good alignment; `TT_STATUS_INVALID_INPUT` for a letter that the library rejects, which it raises as a C++ exception inside the archive, and for unequal lengths, bad names, and too few sequences; `TT_STATUS_INVALID_PARAMETERS` for a bad model and thread count (2 for a single-threaded archive, more than the CPU cores for an OpenMP archive); the first tree byte for byte again; `TT_STATUS_CANCELLED` for a cancel during the search and at the first question; the first tree again after the cancels; log lines, a progress that grows to 1, and questions to `is_cancelled`. Its stdout and stderr must stay empty
-- an OpenMP archive runs every request of the program with 4 threads, and also builds the tree of a 1200-sequence alignment twice, whose sequences after the first 1000 CMAPLE places in parallel: both trees must be the same
+- an OpenMP archive runs every request of the program with 4 threads. The CMAPLE archive also builds the tree of a 1200-sequence alignment twice, whose sequences after the first 1000 CMAPLE places in parallel: both trees must be the same. The IQ-TREE archive must give a valid tree for each request, not the same tree, because its threads change the result
+- the consumer check of IQ-TREE also links the CMAPLE archive of the same variant and builds a CMAPLE tree in the same program, so the two archives, which both bundle NCL, link together
+- x86_64 Linux: the program also runs all checks in `qemu-x86_64 -cpu Nehalem` (SSE4.2, no AVX), the oldest CPU of the baseline
 - Linux: the glibc program links with the static unwinder and needs no shared library beyond glibc 2.17 (no `libgcc_s.so.1`, no `libstdc++.so.6`), the musl program links statically; both run the checks on the main thread and on a second thread
 - macOS: the program loads only `libSystem` and the `libc++` of the system, with the deployment target as its minimum macOS version
 - Windows: the program links statically and imports only system DLLs: `KERNEL32.dll` and the UCRT on the gnullvm targets, the DLLs of Windows 7 with `msvcrt.dll` on `x86_64-win7-windows-gnu`, and exports nothing
@@ -152,7 +178,7 @@ CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/m
 - `share/gcc/` holds the license of the GCC runtime libraries (GPL-3.0 with the GCC Runtime Library Exception 3.1) from the `releases/gcc-16.2.0` tag of GCC, which the runtime archives carry for `libstdc++.a`
 - Archives list their files in sorted order with one owner and the commit time, so the same files give the same archive
 - `scripts/release` publishes only a build of a clean, pushed commit, and never changes a published release
-- Each release has `SHA256SUMS` and `manifest.json` with the build record of every archive, which the archive also holds as `share/build_phylo/build.json`: target, variant, kind, release version and tag, interface version, compiler and flags, the toolchains of native archives, the Emscripten version of WebAssembly archives; for a library archive the library, its version, upstream commit, source archive and sha256, license, patches, OpenMP, thread count, and the OpenMP runtime that it links; for a runtime archive each library with its version, source, and sha256; the files of the archive, the build image file and its sha256, the build commit, and the build time
+- Each release has `SHA256SUMS` and `manifest.json` with the build record of every archive, which the archive also holds as `share/build_phylo/build.json`: target, variant, kind, release version and tag, interface version, compiler and flags, the toolchains of native archives, the Emscripten version of WebAssembly archives; for a library archive the library, its version, upstream commit, source archive and sha256, license, patches, the header libraries that it compiles (`compiled_sources`), OpenMP, thread count, the OpenMP runtime that it links, and its run-time CPU dispatch (`cpu_dispatch`); for a runtime archive each library with its version, source, and sha256; the files of the archive, the build image file and its sha256, the build commit, and the build time
 
 ### Build caches
 
@@ -160,4 +186,4 @@ The builds keep their caches in `.cache/` of the main checkout, which all worktr
 
 ## License
 
-The archives contain GPL code: CMAPLE is GPL-2.0-or-later, and IQ-TREE compiles GPL-3.0-or-later files. A program that links them is distributable under GPL-3.0-or-later.
+The archives contain GPL code: CMAPLE is GPL-2.0-or-later, and IQ-TREE compiles GPL-3.0-or-later files. A program that links them is distributable under GPL-3.0-or-later. The IQ-TREE archives also contain code under the MIT license (yaml-cpp), the MPL-2.0 (Eigen headers), and the Boost Software License (Boost headers), whose license texts they carry.
