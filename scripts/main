@@ -519,7 +519,16 @@ function private_prefix() {
 #   Mach-O, COFF: lld has no relocatable link for them, so every other external
 #     symbol that the libraries define gets the private prefix of the library,
 #     in definitions and references alike, and the archive holds the members
-#     of the libraries
+#     of the libraries. Where the programs of a COFF target link with GNU ld, a
+#     section named after a symbol (.text$<symbol>, .rdata$.refptr.<symbol>)
+#     and its section symbol get the new name of the symbol too: GNU ld finds
+#     the COMDAT symbol of such a section by the name after the $, and a section
+#     without one is a COMDAT of its section name, so the sections of the
+#     archive linked first would replace the same sections of the other
+#     archives, whose renamed symbols then stay undefined. llvm-objcopy renames
+#     the symbols, and the GNU objcopy of the target (COMDAT_SECTION_OBJCOPY)
+#     the sections, because llvm-objcopy renames no COFF section and GNU
+#     objcopy no section symbol
 #   link_library_archive <work dir> <archive> <library> <static library>...
 function link_library_archive() {
   local work_dir="${1}"
@@ -587,7 +596,31 @@ function link_library_archive() {
         if (prefix != "" && index(name, prefix) == 1) name = substr(name, length(prefix) + 1)
         print $1, prefix private name
       }' <<<"${symbols}" >"${map}"
+    local sections=""
+    if [[ "${format}" == coff && -n "${COMDAT_SECTION_OBJCOPY:-}" ]]; then
+      sections="${work_dir}/private-sections"
+      "${OBJDUMP:?}" --section-headers "${merged}" | awk -v map="${map}" -v renames="${sections}.rsp" '
+        BEGIN { while ((getline line < map) > 0) { split(line, names, " "); renamed[names[1]] = names[2] } }
+        $1 ~ /^[0-9]+$/ && index($2, "$") > 0 && !seen[$2]++ {
+          kind = substr($2, 1, index($2, "$")); symbol = substr($2, index($2, "$") + 1)
+          if (symbol in renamed) {
+            print $2, kind renamed[symbol]
+            print "--rename-section=" $2 "=" kind renamed[symbol] > renames
+          }
+        }' >"${sections}.map" || return
+      cat "${sections}.map" >>"${map}"
+    fi
     "${OBJCOPY:?}" --redefine-syms="${map}" "${merged}" "${archive}" || return
+    if [[ -n "${sections}" ]]; then
+      # Between the two steps, each renamed section symbol differs from the
+      # name of its section, which GNU objcopy reports for every section.
+      local log
+      if ! log="$("${COMDAT_SECTION_OBJCOPY}" "@${sections}.rsp" "${archive}" 2>&1)"; then
+        printf 'ERROR: %s failed to rename the COMDAT sections of %s:\n%s\n' "${COMDAT_SECTION_OBJCOPY}" "${archive}" "${log}" >&2
+        return 1
+      fi
+      grep -v -E ": warning: COMDAT symbol '[^']*' does not match section name '[^']*'$" <<<"${log}" >&2 || (($? == 1)) || return
+    fi
     # The checks list the static libraries of the work folder.
     rm -f "${merged}"
     ;;

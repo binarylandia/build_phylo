@@ -135,6 +135,11 @@ ENV AR="${LLVM_DIR}/bin/llvm-ar"
 ENV LD="${LLVM_DIR}/bin/ld.lld"
 ENV NM="${LLVM_DIR}/bin/llvm-nm"
 ENV OBJCOPY="${LLVM_DIR}/bin/llvm-objcopy"
+# Programs of this target link with GNU ld, which finds the COMDAT symbol of a
+# section .text$<name> by the name after the $, so the archive link renames
+# these sections with their symbols (scripts/main, link_library_archive) with
+# the GNU objcopy of the toolchain: llvm-objcopy renames no COFF section.
+ENV COMDAT_SECTION_OBJCOPY="${GCC_DIR}/bin/${TRIPLET}-objcopy"
 ENV OBJDUMP="${LLVM_DIR}/bin/llvm-objdump"
 ENV RANLIB="${LLVM_DIR}/bin/llvm-ranlib"
 ENV READELF="${LLVM_DIR}/bin/llvm-readelf"
