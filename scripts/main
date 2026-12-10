@@ -832,7 +832,7 @@ function library_metadata() {
     --arg symbols "${symbols}" \
     --arg cpu_dispatch "${cpu_dispatch}" \
     --arg lto "$(lto_enabled "${library}" && printf true || printf false)" \
-    --arg openmp_unavailable "${OPENMP_UNAVAILABLE:-}" \
+    --arg openmp_unavailable "$(library_openmp_unavailable "${library}")" \
     '. + {
       archive: "library",
       library: $library,
@@ -902,10 +902,11 @@ function target_name() {
 }
 
 # Print the reason why a target builds no OpenMP archive of a library, from
-# <LIBRARY>_OPENMP_UNAVAILABLE of the build image, or nothing.
+# <LIBRARY>_OPENMP_UNAVAILABLE or else OPENMP_UNAVAILABLE of the build image, or
+# nothing.
 function library_openmp_unavailable() {
   local name="${1^^}_OPENMP_UNAVAILABLE"
-  printf '%s' "${!name:-}"
+  printf '%s' "${!name:-${OPENMP_UNAVAILABLE:-}}"
 }
 
 # Build, check, and package the archive of a library and variant against the
