@@ -7,7 +7,8 @@
 // tree search, no shallow search, bifurcating tree), and returns the tree in
 // Newick format. An archive built without OpenMP runs with 1 thread; with
 // OpenMP, it runs with the thread count of the request, at most the CPU cores
-// that OpenMP detects.
+// that OpenMP detects, as the cmaple program does with -nt: the parallel
+// placement and the parallel tree search both take the count.
 //
 // TT_LIBRARY_COMMIT names the upstream commit of the build (scripts/main).
 #include "tt_shim.hpp"
@@ -35,8 +36,14 @@
 
 namespace {
 
+#ifdef _OPENMP
+#define TT_THREADING ", OpenMP"
+#else
+#define TT_THREADING ""
+#endif
+
 constexpr const char* kVersion = "CMAPLE " TT_EXPAND(cmaple_VERSION_MAJOR) "." TT_EXPAND(
-    cmaple_VERSION_MINOR) cmaple_VERSION_PATCH " (" TT_LIBRARY_COMMIT ")";
+    cmaple_VERSION_MINOR) cmaple_VERSION_PATCH " (" TT_LIBRARY_COMMIT TT_THREADING ")";
 
 // CMAPLE needs 3 sequences to start its placement.
 constexpr size_t kMinSequences = 3;
@@ -109,7 +116,8 @@ void check_threads(uint32_t threads) {
 #else
   if (threads != 1) {
     throw Failure(TT_STATUS_INVALID_PARAMETERS,
-                  "This CMAPLE archive is built without OpenMP and runs with 1 thread; the request asks for " +
+                  "This CMAPLE archive is built without OpenMP and runs with 1 thread (the OpenMP archive is "
+                  "tt_cmaple_omp); the request asks for " +
                       std::to_string(threads));
   }
 #endif
@@ -138,6 +146,9 @@ void build(const tt_build_request& request, Call& call, std::string& newick) {
   cmaple::Model model(sub_model, cmaple::SeqRegion::SEQ_DNA);
 
   std::unique_ptr<cmaple::Params> params = cmaple::ParamsBuilder().withRandomSeed(request.seed).build();
+  // The thread count of the parallel placement, which takes it from the
+  // parameters, while the tree search takes the argument of infer().
+  params->num_threads = request.num_threads;
   const cmaple::Tree::TreeSearchType search = cmaple::Tree::parseTreeSearchType(params->tree_search_type_str);
   const bool shallow_search = params->shallow_tree_search;
   const cmaple::Tree::TreeType tree_type = cmaple::Tree::parseTreeType(params->tree_format_str);

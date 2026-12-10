@@ -6,6 +6,18 @@
  * archive calls the library, catches every C++ exception, and reports it as a
  * status, so no exception crosses this interface.
  *
+ * Each library has two variants with the same functions; a program links one:
+ *   single-threaded  libtt_<lib>.a, pkg-config module tt_<lib>: runs with 1
+ *                    thread, on every target
+ *   OpenMP           libtt_<lib>_omp.a, pkg-config module tt_<lib>_omp: runs
+ *                    with the thread count of the request, on the targets with
+ *                    threads (native targets and WebAssembly modules with
+ *                    threads), and links an OpenMP runtime: LLVM libomp on
+ *                    native targets (pkg-config module openmp), the libopenmp
+ *                    of Emscripten on WebAssembly (-fopenmp at the link)
+ * The archive names mark the OpenMP variant with "-omp"; "-mt" marks the
+ * archives of WebAssembly modules with threads, of both variants.
+ *
  * A consumer links the archives of exactly one build_phylo release: the
  * pkg-config files of an archive carry the release as their version, and this
  * header is the contract of that release.
@@ -24,15 +36,16 @@
  *     tt_<lib>_free_result(), which frees them after every status
  *
  * Calls
- *   - The libraries keep global state, share the C++ standard streams and, on
- *     native targets, the OpenMP runtime. The consumer runs one call into any
- *     build_phylo archive at a time, for all libraries together. A call of a
- *     function while another call of the same library runs returns
- *     TT_STATUS_INTERNAL
+ *   - The libraries keep global state, share the C++ standard streams and the
+ *     OpenMP runtime. The consumer runs one call into any build_phylo archive
+ *     at a time, for all libraries together. A call of a function while another
+ *     call of the same library runs returns TT_STATUS_INTERNAL
  *   - During a call, the archive sends everything that the library writes to
  *     the C++ standard streams to the log callback, so nothing reaches the
  *     stdout and stderr of the process
- *   - The library may call the callbacks from any of its threads
+ *   - The archive calls the callbacks one at a time, from the thread of the
+ *     call or, for the log callback, from any thread of the library
+ *   - The same request with the same thread count gives the same tree
  */
 #ifndef TT_BUILD_H
 #define TT_BUILD_H
@@ -118,8 +131,9 @@ typedef struct tt_build_request {
   /* The seed of every random choice of the library. A library with a smaller
    * seed type takes the seed modulo its range (IQ-TREE: modulo 2^31). */
   uint64_t seed;
-  /* The number of threads, at least 1. CMAPLE and the WebAssembly archives
-   * accept only 1. */
+  /* The number of threads, at least 1. The single-threaded archives accept
+   * only 1; the OpenMP archives accept 1 to the CPU cores that the OpenMP
+   * runtime detects. A tree can depend on the thread count. */
   uint32_t num_threads;
   /* The callbacks, each may be NULL, and the context passed to each call */
   void *ctx;
@@ -134,7 +148,8 @@ typedef struct tt_build_result {
   /* The tree in Newick format, with the names of the request, on
    * TT_STATUS_OK; empty otherwise */
   tt_str newick;
-  /* The library name and version, for example "CMAPLE 2.0.0 (6942674)" */
+  /* The library name and version, with ", OpenMP" for the OpenMP variant,
+   * for example "CMAPLE 2.0.0 (6942674)" or "CMAPLE 2.0.0 (6942674, OpenMP)" */
   tt_str version;
   /* The error message on failure; empty on TT_STATUS_OK */
   tt_str message;

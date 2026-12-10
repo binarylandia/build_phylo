@@ -4,17 +4,32 @@
 #
 # Build the archives of CROSS_TARGET with the compilers of its build image,
 # check them, and package them into .out/<build time>/. ./build runs this
-# script in the image of the target. Per variant, the build packages:
+# script in the image of the target. It packages per variant:
 #
-#   cmaple-static[-mt]-<CMAPLE version>-<target>-<build time>.tar.xz
-#     lib/libtt_cmaple.a: CMAPLE with the patches of patches/cmaple/ and the
-#     tt_build.h shim (shim/cmaple/), include/tt_build.h, the pkg-config file
-#     tt_cmaple.pc, and the license, pin, and patches of CMAPLE
-#   phylo-runtime-static[-mt]-<target>-<build time>.tar.xz
-#     the static runtimes that the library archives of the target share and
+#   cmaple-static<flavor>-<CMAPLE version>-<target>-<build time>.tar.xz
+#     lib/libtt_cmaple<suffix>.a: CMAPLE with the patches of patches/cmaple/ and
+#     the tt_build.h shim (shim/cmaple/), include/tt_build.h, the pkg-config file
+#     tt_cmaple<suffix>.pc, and the license, pin, and patches of CMAPLE
+#
+# and per module (plain, or mt for WebAssembly modules with threads):
+#
+#   phylo-runtime-static<flavor>-<target>-<build time>.tar.xz
+#     the static runtimes that the library archives of the module share and
 #     link through tt_phylo_runtime.pc: zlib (pins/zlib.yaml) and, on native
-#     targets, the libstdc++ of the target toolchain, and its libgomp when
-#     CMAPLE builds with OpenMP, with their licenses
+#     targets, the libstdc++ of the target toolchain, with their licenses
+#
+# The variants and their names:
+#
+#   variant  flavor   suffix  targets      library threads
+#   plain                     all          1
+#   omp      -omp     _omp    native       OpenMP, with libomp of LLVM
+#   mt       -mt              WebAssembly  1, in a module with threads
+#   mt-omp   -mt-omp  _omp    WebAssembly  OpenMP, with libopenmp of Emscripten
+#
+# The OpenMP runtime is no part of the archives: the pkg-config file of a native
+# OpenMP archive requires the module openmp, the static libomp of staticbourg
+# that the build image holds in OPENMP_DIR and the consumer check links, and on
+# WebAssembly it names -fopenmp, with which emcc links its libopenmp.
 #
 # WebAssembly archive names carry the Emscripten version after the target
 # (wasm32-unknown-emscripten.6.0.13), because Emscripten has no ABI guarantee
@@ -26,22 +41,15 @@
 # accepts exactly the release that it names. Each archive holds its build
 # record as share/build_phylo/build.json.
 #
-# CMAPLE_OPENMP=on builds CMAPLE with OpenMP on native targets, so it runs with
-# the thread count of a request: GCC of the target toolchain compiles CMAPLE and
-# the shim, because clang emits OpenMP calls only for libomp, and the runtime
-# archive carries libgomp. The default, off, builds CMAPLE without OpenMP with
-# clang, and the shim accepts only 1 thread, as on WebAssembly.
-#
-# VARIANTS selects the variants:
-#   plain  native targets and single-threaded WebAssembly modules
-#   mt     WebAssembly modules with threads (-pthread): every object is
-#          compiled with atomics, which wasm-ld requires for shared memory
+# The objects of the mt module are compiled with atomics (-pthread), which
+# wasm-ld requires for shared memory. VARIANTS selects variants, by default all
+# of the target; the runtime archive of each selected module is built once.
 #
 # Examples:
 #   CROSS_TARGET=x86_64-unknown-linux-gnu ./build
+#   CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'VARIANTS=omp ./scripts/main'
 #   CROSS_TARGET=wasm32-unknown-emscripten ./build
-#   CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS=mt ./scripts/main'
-#   CROSS_TARGET=x86_64-unknown-linux-gnu ./build 'CMAPLE_OPENMP=on ./scripts/main'
+#   CROSS_TARGET=wasm32-unknown-emscripten ./build 'VARIANTS="mt mt-omp" ./scripts/main'
 #
 set -euo pipefail
 trap "exit" INT
@@ -54,26 +62,51 @@ source "${BASH_SOURCE%/*}/checks.sh"
 # The optimization flags of every library: the C and C++ code of binarylandia.
 OPT_FLAGS="-g0 -O3 -ftree-vectorize -funroll-loops"
 
+# The thread count of every request of the consumer check of an OpenMP archive.
+OPENMP_CHECK_THREADS=4
+
 # Print the variants of the target.
 function default_variants() {
   if is_wasm; then
-    printf 'plain mt\n'
+    printf 'plain mt mt-omp\n'
   else
-    printf 'plain\n'
+    printf 'plain omp\n'
   fi
 }
 
-# Print the archive name suffix of a variant: plain has none.
+# Print the module of a variant, which selects its runtime archive and compile
+# flags: plain, or mt for WebAssembly modules with threads.
+function variant_module() {
+  local module="${1%omp}"
+  module="${module%-}"
+  printf '%s\n' "${module:-plain}"
+}
+
+# Succeed when a variant builds the libraries with OpenMP.
+function variant_openmp() {
+  [[ "${1}" == "omp" || "${1}" == *-omp ]]
+}
+
+# Print the archive name suffix of a variant or module: plain has none.
 function variant_flavor() {
   [[ "${1}" == "plain" ]] || printf -- '-%s\n' "${1}"
 }
 
-# Print the C and C++ flags of a variant (without the C++ exception mode).
+# Print the library and pkg-config name suffix of a variant: _omp for OpenMP.
+function library_suffix() {
+  if variant_openmp "${1}"; then
+    printf '_omp\n'
+  fi
+}
+
+# Print the C and C++ flags of a variant or module (without the C++ exception
+# mode and OpenMP, which the CMake projects add).
 function variant_cflags() {
-  local variant="${1}"
+  local module
+  module="$(variant_module "${1}")"
   local flags=("${OPT_FLAGS}")
   if is_wasm; then
-    [[ "${variant}" == "mt" ]] && flags+=(-pthread)
+    [[ "${module}" == "mt" ]] && flags+=(-pthread)
   else
     flags+=(-fPIC "${TARGET_CPU_FLAGS:?}")
   fi
@@ -101,20 +134,6 @@ function compiler_version() {
   "${cc[@]}" --version | head -1
 }
 
-function openmp() {
-  [[ "${CMAPLE_OPENMP}" == "on" ]]
-}
-
-# Run a command with CC and CXX set to the compilers of CMAPLE: GCC of the
-# target toolchain for OpenMP with libgomp, else the compilers of the image.
-function with_cmaple_compilers() {
-  if openmp; then
-    CC="${GCC_DIR:?}/bin/${TRIPLET:?}-gcc" CXX="${GCC_DIR}/bin/${TRIPLET}-g++" "$@"
-  else
-    "$@"
-  fi
-}
-
 # Print the CMake arguments that select the compilers and the target: the
 # Emscripten toolchain file on WebAssembly, else CC and CXX with their
 # arguments (--target) as the start of the flags.
@@ -140,9 +159,9 @@ function cmake_target_args() {
   printf '%s\n' "${cxx[*]:1}" >"${CMAKE_CXX_PREFIX_FILE:?}"
 }
 
-# Build the static zlib of the runtime archive into a prefix.
+# Build the static zlib of the runtime archive of a module into a prefix.
 function build_zlib() {
-  local variant="${1}"
+  local module="${1}"
   local build_dir="${2}"
   local prefix="${3}"
   local src_dir="${build_dir}/zlib"
@@ -151,7 +170,7 @@ function build_zlib() {
   local configure=(./configure)
   is_wasm && configure=(emconfigure ./configure)
   local cflags
-  cflags="$(variant_cflags "${variant}")"
+  cflags="$(variant_cflags "${module}")"
   pushd "${src_dir}" >/dev/null
   CC="${CC}" AR="${AR}" RANLIB="${RANLIB}" CFLAGS="${cflags}" ${NICE} "${configure[@]}" --static --prefix="${prefix}" \
     >"${build_dir}/zlib-configure.log" 2>&1 || {
@@ -171,8 +190,9 @@ function build_zlib() {
   }
 }
 
-# Build libtt_cmaple.a: CMAPLE with its own CMake, without OpenMP, LTO, its own
-# CPU flags, and its bundled zlib, plus the shim, merged into one archive.
+# Build libtt_cmaple<suffix>.a: CMAPLE with its own CMake, with OpenMP for an
+# OpenMP variant, without LTO, its own CPU flags, and its bundled zlib, plus the
+# shim, merged into one archive.
 function build_cmaple() {
   local variant="${1}"
   local build_dir="${2}"
@@ -193,18 +213,19 @@ function build_cmaple() {
   : >"${CMAKE_C_PREFIX_FILE}"
   : >"${CMAKE_CXX_PREFIX_FILE}"
   local target_args=()
-  mapfile -t target_args < <(with_cmaple_compilers cmake_target_args)
+  mapfile -t target_args < <(cmake_target_args)
   cflags="$(<"${CMAKE_C_PREFIX_FILE}") ${cflags}"
   cxxflags="$(<"${CMAKE_CXX_PREFIX_FILE}") ${cxxflags}"
 
   local commit
   commit="$(pin cmaple upstream.commit)"
-  # CMAPLE_FLAGS=single builds without OpenMP. Without "static" in
-  # CMAPLE_FLAGS, CMAPLE uses the zlib that ZLIB_INCLUDE_DIR and ZLIB_LIBRARY
-  # name instead of its bundled zlib 1.2.7.
+  # CMAPLE_FLAGS=single builds without OpenMP; without it, CMAPLE adds -fopenmp
+  # to its C++ flags. Without "static" in CMAPLE_FLAGS, CMAPLE uses the zlib
+  # that ZLIB_INCLUDE_DIR and ZLIB_LIBRARY name instead of its bundled zlib
+  # 1.2.7.
   local cmaple_flags="single"
   local openmp_line="OpenMP        : NONE"
-  if openmp; then
+  if variant_openmp "${variant}"; then
     cmaple_flags=""
     openmp_line="OpenMP        : Yes"
   fi
@@ -255,7 +276,8 @@ function build_cmaple() {
     printf 'ERROR: the CMake build of CMAPLE made the libraries\n  %s\nexpected\n  %s\n' "${libs[*]}" "${expected[*]}" >&2
     return 1
   fi
-  local lib="${install_dir}/lib/libtt_cmaple.a"
+  local lib
+  lib="${install_dir}/lib/libtt_cmaple$(library_suffix "${variant}").a"
   mkdir -p "${install_dir}/lib"
   pushd "${cmake_dir}" >/dev/null
   "${AR}" qcL "${lib}" "${libs[@]}"
@@ -271,13 +293,12 @@ function build_cmaple() {
   done
 }
 
-# Install the runtime archive of a variant: zlib and, on native targets, the
+# Install the runtime archive of a module: zlib and, on native targets, the
 # static libstdc++ of the target toolchain, with their licenses.
 function install_runtime() {
-  local variant="${1}"
-  local zlib_dir="${2}"
-  local zlib_prefix="${3}"
-  local runtime_dir="${4}"
+  local zlib_dir="${1}"
+  local zlib_prefix="${2}"
+  local runtime_dir="${3}"
   rm -rf "${runtime_dir}"
   install -D -m 0644 "${zlib_prefix}/lib/libz.a" "${runtime_dir}/lib/libz.a"
   install -D -m 0644 "${zlib_prefix}/include/zlib.h" "${runtime_dir}/include/zlib.h"
@@ -296,15 +317,6 @@ function install_runtime() {
     return 1
   }
   install -D -m 0644 "${stdcxx}" "${runtime_dir}/lib/libstdc++.a"
-  if openmp; then
-    local gomp
-    gomp="$("${GCC_DIR}/bin/${TRIPLET}-gcc" -print-file-name=libgomp.a)"
-    [[ "${gomp}" == /* && -f "${gomp}" ]] || {
-      printf 'ERROR: the GCC of %s has no libgomp.a\n' "${GCC_DIR}" >&2
-      return 1
-    }
-    install -D -m 0644 "${gomp}" "${runtime_dir}/lib/libgomp.a"
-  fi
   local license
   for license in COPYING3 COPYING.RUNTIME; do
     install -D -m 0644 "${ROOT_DIR}/share/gcc/${license}" "${runtime_dir}/share/doc/libstdc++/${license}"
@@ -316,16 +328,14 @@ function runtime_libs() {
   # shellcheck disable=SC2016 # pkg-config expands ${libdir}
   if is_wasm; then
     printf '%s\n' '-L${libdir} -lz' ''
-  elif openmp; then
-    printf '%s\n' '-L${libdir} -lgomp -lstdc++ -lz' '-lm -lpthread -ldl'
   else
     printf '%s\n' '-L${libdir} -lstdc++ -lz' '-lm -lpthread'
   fi
 }
 
-# Print the build record fields of a runtime archive.
+# Print the build record fields of the runtime archive of a module.
 function runtime_metadata() {
-  local variant="${1}"
+  local module="${1}"
   local runtime_dir="${2}"
   local release="${3}"
   local libraries
@@ -334,7 +344,7 @@ function runtime_metadata() {
     --arg zlib_source "$(pin zlib source.url)" \
     --arg zlib_source_sha256 "$(pin zlib source.sha256)" \
     --arg zlib_sha256 "$(sha256sum "${runtime_dir}/lib/libz.a" | cut -d' ' -f1)" \
-    --arg cflags "$(variant_cflags "${variant}")" \
+    --arg cflags "$(variant_cflags "${module}")" \
     '[{file: "lib/libz.a", library: "zlib", version: $zlib, source: $zlib_source, source_sha256: $zlib_source_sha256, sha256: $zlib_sha256, cflags: $cflags}]')"
   if ! is_wasm; then
     libraries="$(jq \
@@ -345,16 +355,7 @@ function runtime_metadata() {
       '. + [{file: "lib/libstdc++.a", library: "libstdc++", version: ("GCC " + $gcc), source: $toolchain, source_sha256: $toolchain_sha256, sha256: $sha256}]' \
       <<<"${libraries}")"
   fi
-  if [[ -f "${runtime_dir}/lib/libgomp.a" ]]; then
-    libraries="$(jq \
-      --arg sha256 "$(sha256sum "${runtime_dir}/lib/libgomp.a" | cut -d' ' -f1)" \
-      --arg gcc "${GCC_VERSION:?}" \
-      --arg toolchain "${TARGET_TOOLCHAIN_URL:?}" \
-      --arg toolchain_sha256 "${TARGET_TOOLCHAIN_SHA256:?}" \
-      '. + [{file: "lib/libgomp.a", library: "libgomp", version: ("GCC " + $gcc), source: $toolchain, source_sha256: $toolchain_sha256, sha256: $sha256}]' \
-      <<<"${libraries}")"
-  fi
-  common_metadata "${variant}" "${release}" | jq --argjson libraries "${libraries}" '. + {archive: "runtime", libraries: $libraries}'
+  common_metadata "${module}" "${release}" | jq --argjson libraries "${libraries}" '. + {archive: "runtime", libraries: $libraries}'
 }
 
 # Print the build record fields that every archive of a variant has.
@@ -379,19 +380,37 @@ function common_metadata() {
        else {cpu_flags: $cpu_flags, llvm: $llvm, target_toolchain: {url: $target_toolchain, sha256: $target_toolchain_sha256}} end)'
 }
 
-# Print the build record fields of the CMAPLE archive.
+# Print the build record fields of the OpenMP runtime that an OpenMP archive
+# links: libomp of staticbourg on native targets, libopenmp of Emscripten on
+# WebAssembly.
+function openmp_runtime_metadata() {
+  if is_wasm; then
+    jq -n --arg emscripten "${EM_VERSION}" \
+      '{library: "libopenmp", version: ("Emscripten " + $emscripten), link: "-fopenmp"}'
+    return
+  fi
+  jq -n \
+    --arg version "${OPENMP_VERSION:?}" \
+    --arg url "${OPENMP_URL:?}" \
+    --arg sha256 "${OPENMP_SHA256:?}" \
+    '{library: "libomp", version: $version, pkg_config: ("openmp >= " + $version), checked_with: {url: $url, sha256: $sha256}}'
+}
+
+# Print the build record fields of the CMAPLE archive of a variant.
 function cmaple_metadata() {
   local variant="${1}"
   local release="${2}"
-  local compiler
-  compiler="$(with_cmaple_compilers compiler_version)"
   local threads="1: built without OpenMP; the shim returns TT_STATUS_INVALID_PARAMETERS for another thread count"
-  if openmp; then
-    threads="1 to the CPU cores that OpenMP detects (libgomp of the runtime archive)"
+  local openmp="false"
+  local openmp_runtime="null"
+  if variant_openmp "${variant}"; then
+    threads="1 to the CPU cores that the OpenMP runtime detects"
+    openmp="true"
+    openmp_runtime="$(openmp_runtime_metadata)"
   fi
   common_metadata "${variant}" "${release}" | jq \
-    --arg compiler "${compiler}" \
-    --arg openmp "$(openmp && printf true || printf false)" \
+    --arg openmp "${openmp}" \
+    --argjson openmp_runtime "${openmp_runtime}" \
     --arg threads "${threads}" \
     --arg version "$(pin cmaple version)" \
     --arg commit "$(pin cmaple upstream.commit)" \
@@ -410,63 +429,117 @@ function cmaple_metadata() {
       source_sha256: $source_sha256,
       license: $license,
       patches: $patches,
-      compiler: $compiler,
       cxxflags: $cflags,
       openmp: ($openmp == "true"),
       threads: $threads,
       exceptions: (if .kind == "wasm" then "-fwasm-exceptions (legacy encoding)" else "C++ exceptions" end)
-    }'
+    }
+    + (if $openmp_runtime == null then {} else {openmp_runtime: $openmp_runtime} end)'
 }
 
-function build_variant() {
-  local variant="${1}"
-  local release="${2}"
-  local flavor
-  flavor="$(variant_flavor "${variant}")"
-  local build_dir="${BUILD_DIR}/${variant}"
-  local install_root="${build_dir}/install"
-  local zlib_prefix="${build_dir}/zlib-install"
-  local runtime_dir="${install_root}/runtime"
-  local cmaple_dir="${install_root}/cmaple"
-  local target_name="${CROSS_TARGET}${EM_VERSION:+.${EM_VERSION}}"
-  mkdir -p "${build_dir}" "${OUT_DIR}"
+# Print the folder of the installed runtime archive of a module.
+function runtime_dir() {
+  printf '%s\n' "${BUILD_DIR}/${1}/install/runtime"
+}
 
-  build_zlib "${variant}" "${build_dir}" "${zlib_prefix}"
-  install_runtime "${variant}" "${build_dir}/zlib" "${zlib_prefix}" "${runtime_dir}"
+# Print the folder of the zlib installation of a module, which the libraries of
+# the module compile against.
+function zlib_prefix() {
+  printf '%s\n' "${BUILD_DIR}/${1}/zlib-install"
+}
+
+# Build and install the runtime archive of a module with its pkg-config file.
+function build_runtime() {
+  local module="${1}"
+  local release="${2}"
+  local build_dir="${BUILD_DIR}/${module}"
+  local runtime_dir
+  runtime_dir="$(runtime_dir "${module}")"
+  mkdir -p "${build_dir}"
+  build_zlib "${module}" "${build_dir}" "$(zlib_prefix "${module}")"
+  install_runtime "${build_dir}/zlib" "$(zlib_prefix "${module}")" "${runtime_dir}"
   local libs=()
   mapfile -t libs < <(runtime_libs)
   write_pkg_config "${runtime_dir}/lib/pkgconfig/tt_phylo_runtime.pc" tt_phylo_runtime \
-    "The static runtimes that the build_phylo archives of ${target_name} link" \
+    "The static runtimes that the build_phylo archives of $(target_name) link" \
     "${release}" "" "${libs[0]}" "${libs[1]}" ""
+}
 
-  build_cmaple "${variant}" "${build_dir}" "${zlib_prefix}" "${cmaple_dir}"
-  # shellcheck disable=SC2016 # pkg-config expands ${libdir} and ${includedir}
-  write_pkg_config "${cmaple_dir}/lib/pkgconfig/tt_cmaple.pc" tt_cmaple \
-    "CMAPLE $(pin cmaple version) ($(pin cmaple upstream.commit | cut -c1-7)) with the tt_build.h interface of build_phylo" \
-    "${release}" "tt_phylo_runtime = ${release}" '-L${libdir} -ltt_cmaple' "" '-I${includedir}'
+# Package the runtime archive of a module, after the checks of its libraries.
+function package_runtime() {
+  local module="${1}"
+  local release="${2}"
+  local runtime_dir
+  runtime_dir="$(runtime_dir "${module}")"
+  local archive
+  archive="${OUT_DIR}/phylo-runtime-static$(variant_flavor "${module}")-$(target_name)-${build_time}.tar.xz"
+  package_with_record "${runtime_dir}" "${archive}" "$(runtime_metadata "${module}" "${runtime_dir}" "${release}")"
+  printf 'Built %s\n' "${archive##*/}"
+}
 
-  local lib="${cmaple_dir}/lib/libtt_cmaple.a"
+# Print the target in archive names: on WebAssembly with the Emscripten version.
+function target_name() {
+  printf '%s\n' "${CROSS_TARGET}${EM_VERSION:+.${EM_VERSION}}"
+}
+
+# Build, check, and package the CMAPLE archive of a variant against the
+# installed runtime archive of its module.
+function build_library_variant() {
+  local variant="${1}"
+  local release="${2}"
+  local build_dir="${BUILD_DIR}/${variant}"
+  local module
+  module="$(variant_module "${variant}")"
+  local runtime_dir
+  runtime_dir="$(runtime_dir "${module}")"
+  local suffix
+  suffix="$(library_suffix "${variant}")"
+  local module_name="tt_cmaple${suffix}"
+  local cmaple_dir="${build_dir}/install/cmaple"
+  mkdir -p "${build_dir}" "${OUT_DIR}"
+
+  build_cmaple "${variant}" "${build_dir}" "$(zlib_prefix "${module}")" "${cmaple_dir}"
+
+  # The pkg-config path of the checks holds the files of the two archives, and
+  # of the libomp of staticbourg for a native OpenMP archive.
   local pc_path="${cmaple_dir}/lib/pkgconfig:${runtime_dir}/lib/pkgconfig"
-  local runtime_flags=("-L${runtime_dir}/lib" -lz)
-  is_wasm || runtime_flags+=(-lstdc++ -lm -lpthread)
-  check_pkg_config "${pc_path}" tt_cmaple "${release}" "-L${cmaple_dir}/lib" -ltt_cmaple "-I${cmaple_dir}/include" "${runtime_flags[@]}"
+  local requires="tt_phylo_runtime = ${release}"
+  # shellcheck disable=SC2016 # pkg-config expands ${libdir}
+  local pc_libs='-L${libdir} -l'"${module_name}"
+  local expected=("-L${cmaple_dir}/lib" "-l${module_name}" "-I${cmaple_dir}/include" "-L${runtime_dir}/lib" -lz)
+  is_wasm || expected+=(-lstdc++ -lm -lpthread)
+  local macros=()
+  local description
+  description="CMAPLE $(pin cmaple version) ($(pin cmaple upstream.commit | cut -c1-7))"
+  if variant_openmp "${variant}"; then
+    description+=" with OpenMP"
+    if is_wasm; then
+      pc_libs+=" -fopenmp"
+      expected+=(-fopenmp)
+    else
+      requires+=", openmp >= ${OPENMP_VERSION:?}"
+      pc_path+=":${OPENMP_DIR:?}/lib/pkgconfig"
+      expected+=("-L${OPENMP_DIR}/lib" -lomp -ldl)
+    fi
+    macros+=("-DTT_CHECK_NUM_THREADS=${OPENMP_CHECK_THREADS}")
+  fi
+  # shellcheck disable=SC2016 # pkg-config expands ${includedir}
+  write_pkg_config "${cmaple_dir}/lib/pkgconfig/${module_name}.pc" "${module_name}" \
+    "${description} and the tt_build.h interface of build_phylo" \
+    "${release}" "${requires}" "${pc_libs}" "" '-I${includedir}'
+
+  local lib="${cmaple_dir}/lib/lib${module_name}.a"
+  check_pkg_config "${pc_path}" "${module_name}" "${release}" "${expected[@]}"
   check_defines "${lib}" tt_cmaple_build tt_cmaple_free_result
   check_defines_none "${lib}" deflate inflate gzopen crc32
+  check_openmp_calls "${lib}" "$(variant_openmp "${variant}" && printf true || printf false)"
   is_wasm || check_no_avx "${lib}"
-  local macros=()
-  if openmp; then
-    runtime_flags+=(-lgomp)
-    macros+=(-DTT_CHECK_MAX_THREADS=0)
-  fi
-  check_consumer "${pc_path}" tt_cmaple "${build_dir}/consumer-check" "${variant}" ${macros[@]+"${macros[@]}"}
+  check_consumer "${pc_path}" "${module_name}" "${build_dir}/consumer-check" "${variant}" ${macros[@]+"${macros[@]}"}
 
-  local runtime_archive="${OUT_DIR}/phylo-runtime-static${flavor}-${target_name}-${build_time}.tar.xz"
-  local cmaple_version
-  cmaple_version="$(pin cmaple version)"
-  local cmaple_archive="${OUT_DIR}/cmaple-static${flavor}-${cmaple_version}-${target_name}-${build_time}.tar.xz"
-  package_with_record "${runtime_dir}" "${runtime_archive}" "$(runtime_metadata "${variant}" "${runtime_dir}" "${release}")"
-  package_with_record "${cmaple_dir}" "${cmaple_archive}" "$(cmaple_metadata "${variant}" "${release}")"
-  printf 'Built %s\n' "${runtime_archive##*/}" "${cmaple_archive##*/}"
+  local archive
+  archive="${OUT_DIR}/cmaple-static$(variant_flavor "${variant}")-$(pin cmaple version)-$(target_name)-${build_time}.tar.xz"
+  package_with_record "${cmaple_dir}" "${archive}" "$(cmaple_metadata "${variant}" "${release}")"
+  printf 'Built %s\n' "${archive##*/}"
 }
 
 main() {
@@ -475,11 +548,6 @@ main() {
   : "${CXX:?CXX names the C++ compiler of the target}"
   : "${AR:?}" "${NM:?}" "${RANLIB:?}"
 
-  CMAPLE_OPENMP="${CMAPLE_OPENMP:-off}"
-  if [[ "${CMAPLE_OPENMP}" != "on" && "${CMAPLE_OPENMP}" != "off" ]] || { is_wasm && openmp; }; then
-    printf 'ERROR: CMAPLE_OPENMP is "%s"; it is on or off, and off on WebAssembly, whose modules have no OpenMP\n' "${CMAPLE_OPENMP}" >&2
-    exit 1
-  fi
   build_time="${BUILD_TIME:-"$(date -u '+%Y-%m-%d_%H-%M-%S')"}"
   BUILD_DIR="$(abspath ".build")/${CROSS_TARGET}"
   OUT_DIR="$(abspath ".out")/${build_time}"
@@ -500,14 +568,25 @@ main() {
   local variants
   variants="${VARIANTS:-$(default_variants)}"
   local variant
+  local modules=()
   for variant in ${variants}; do
     if [[ " $(default_variants) " != *" ${variant} "* ]]; then
       printf 'ERROR: unknown variant "%s" in VARIANTS for %s; known: %s\n' "${variant}" "${CROSS_TARGET}" "$(default_variants)" >&2
       exit 1
     fi
+    if [[ " ${modules[*]} " != *" $(variant_module "${variant}") "* ]]; then
+      modules+=("$(variant_module "${variant}")")
+    fi
+  done
+  local module
+  for module in "${modules[@]}"; do
+    build_runtime "${module}" "${release}"
   done
   for variant in ${variants}; do
-    build_variant "${variant}" "${release}"
+    build_library_variant "${variant}" "${release}"
+  done
+  for module in "${modules[@]}"; do
+    package_runtime "${module}" "${release}"
   done
 }
 

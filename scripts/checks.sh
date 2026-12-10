@@ -86,6 +86,27 @@ function check_no_avx() {
   fi
 }
 
+# Fail unless an OpenMP archive calls the OpenMP runtime (__kmpc_fork_call,
+# which clang emits for a parallel region), and unless a single-threaded
+# archive calls no OpenMP function.
+#   check_openmp_calls <archive> <true|false: built with OpenMP>
+function check_openmp_calls() {
+  local lib="${1}"
+  local openmp="${2}"
+  local symbols
+  symbols="$("${NM}" --undefined-only --format=just-symbols "${lib}")" || return
+  local calls
+  calls="$(LC_ALL=C sort -u <<<"${symbols}" | { grep -E '^(__kmpc_|omp_)' || (($? == 1)); })" || return
+  if [[ "${openmp}" == "true" ]] && ! grep -qx '__kmpc_fork_call' <<<"${calls}"; then
+    printf 'ERROR: %s is an OpenMP archive, but has no parallel region (no call of __kmpc_fork_call)\n' "${lib}" >&2
+    return 1
+  fi
+  if [[ "${openmp}" == "false" && -n "${calls}" ]]; then
+    printf 'ERROR: %s is a single-threaded archive, but calls OpenMP: %s\n' "${lib}" "$(paste -sd ' ' - <<<"${calls}")" >&2
+    return 1
+  fi
+}
+
 # Print the names of the defined external symbols of an archive, sorted.
 function defined_symbols() {
   "${NM}" --defined-only --extern-only --format=just-symbols "${1}" | LC_ALL=C sort -u
@@ -187,8 +208,10 @@ function run_consumer_check() {
 
 # Link the consumer check program against an installed library archive and the
 # runtime archive of its target with the flags that their pkg-config files
-# print, as a consumer does, check its system dependencies, and run it.
-#   check_consumer <pkg-config path> <module> <work dir> <variant> [-D... macros of the library]
+# print, as a consumer does, check its system dependencies, and run it. The
+# macros select the library and the thread count of each request
+# (TT_CHECK_NUM_THREADS, see scripts/consumer-check.c).
+#   check_consumer <pkg-config path> <module> <work dir> <variant> [-D... macros]
 function check_consumer() {
   local pc_path="${1}"
   local module="${2}"
@@ -206,12 +229,16 @@ function check_consumer() {
   if is_wasm; then
     # The link of TreeTime's modules: rustc passes -fwasm-exceptions to emcc, and
     # -sDEFAULT_TO_CXX links libc++ and libc++abi into a program whose main is
-    # not C++. The threaded module runs the checks again on a pthread.
+    # not C++. The threaded module runs the checks again on a pthread. Its
+    # pthread pool holds that pthread and the OpenMP threads of both threads
+    # that call the library, because a thread that a blocked thread starts
+    # beyond the pool never runs: PTHREAD_POOL_SIZE_STRICT=2 makes that an
+    # error instead of a hang.
     local link=(
       -O2 -fwasm-exceptions -sDEFAULT_TO_CXX -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=8MB -sEXIT_RUNTIME
     )
-    if [[ "${variant}" == "mt" ]]; then
-      link+=(-pthread -sPTHREAD_POOL_SIZE=1 -DTT_CHECK_THREADS)
+    if [[ "${variant}" == mt || "${variant}" == mt-* ]]; then
+      link+=(-pthread -sPTHREAD_POOL_SIZE=8 -sPTHREAD_POOL_SIZE_STRICT=2 -DTT_CHECK_SECOND_THREAD)
     fi
     local program="${work_dir}/consumer-check.js"
     printf '{"type": "commonjs"}\n' >"${work_dir}/package.json"
@@ -230,7 +257,7 @@ function check_consumer() {
   fi
   local consumer_cc
   read -ra consumer_cc <<<"${CONSUMER_CC:-${CC}}"
-  "${consumer_cc[@]}" "${link[@]}" -DTT_CHECK_THREADS ${macros[@]+"${macros[@]}"} -o "${program}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
+  "${consumer_cc[@]}" "${link[@]}" -DTT_CHECK_SECOND_THREAD ${macros[@]+"${macros[@]}"} -o "${program}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
   check_system_dependencies "${program}" || return
   if ! target_runs; then
     printf 'Linked %s without running it: %s\n' "${program##*/}" "${TARGET_NO_RUN}"

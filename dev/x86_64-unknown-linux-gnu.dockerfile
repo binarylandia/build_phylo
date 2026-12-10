@@ -81,6 +81,22 @@ RUN set -euxo pipefail >/dev/null \
 && rm /tmp/download \
 && ${GCC_DIR}/bin/${TRIPLET}-gcc -v
 
+# The static OpenMP runtime of LLVM 23.1.4 (libomp) that binarylandia/staticbourg
+# builds with the clang, sysroot, and CPU baseline of this image. The OpenMP
+# archives require it through its pkg-config module openmp, and their consumer
+# check links it; programs that link the OpenMP archives install it from the
+# same staticbourg release.
+ENV OPENMP_VERSION="23.1.4"
+ENV OPENMP_URL="https://github.com/binarylandia/staticbourg/releases/download/2026-10-27_19-17-50/openmp-23.1.4-static-x86_64-unknown-linux-gnu-2026-10-27_19-17-50.tar.xz"
+ENV OPENMP_SHA256="10e623d1ac9898f951b76a5a1bd61669d3ef310651d4611431d6c13995685309"
+ENV OPENMP_DIR="/opt/openmp"
+RUN set -euxo pipefail >/dev/null \
+&& mkdir -p "${OPENMP_DIR}" \
+&& fetch "${OPENMP_URL}" "${OPENMP_SHA256}" /tmp/download \
+&& tar -C "${OPENMP_DIR}" -xJf /tmp/download \
+&& rm /tmp/download \
+&& PKG_CONFIG_LIBDIR="${OPENMP_DIR}/lib/pkgconfig" pkg-config --exact-version="${OPENMP_VERSION}" openmp
+
 # The CPU baseline of the programs that link the archives: x86-64-v2 (SSE4.2,
 # POPCNT, CMPXCHG16B; Intel Nehalem, AMD Bulldozer, or newer).
 ENV TARGET_CPU_FLAGS="-march=x86-64-v2"

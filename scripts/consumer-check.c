@@ -14,6 +14,8 @@
 //     TT_STATUS_CANCELLED, and the first request still gives the same tree after
 //   - the log callback receives the output of the library, the progress grows
 //     to 1, and the library asks is_cancelled
+//   - with several threads per request: an alignment large enough for the
+//     parallel placement of CMAPLE gives the same tree twice
 //
 // It writes nothing to stdout and stderr when every check passes, so the caller
 // can check that the library wrote nothing there either. It prints each failed
@@ -23,11 +25,11 @@
 // TT_CHECK_FREE name its functions, TT_CHECK_MODEL a model it accepts,
 // TT_CHECK_BAD_MODEL one it rejects, TT_CHECK_REJECTED_LETTER a letter that it
 // rejects with a message that contains TT_CHECK_REJECTED_MESSAGE, and
-// TT_CHECK_VERSION_PREFIX the start of its version. TT_CHECK_MAX_THREADS is the
-// largest thread count that the archive accepts (default 1), or 0 when the
-// archive takes any thread count up to the CPU cores; a request with 2 threads
-// must then build a tree. With TT_CHECK_THREADS, the checks run again on a
-// second thread.
+// TT_CHECK_VERSION_PREFIX the start of its version. Every request asks for
+// TT_CHECK_NUM_THREADS threads (default 1). A single-threaded archive must
+// reject 2 threads, and an OpenMP archive (TT_CHECK_NUM_THREADS above 1) a
+// count above the CPU cores. With TT_CHECK_SECOND_THREAD, the checks run again
+// on a second thread.
 
 #include <tt_build.h>
 
@@ -37,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef TT_CHECK_THREADS
+#ifdef TT_CHECK_SECOND_THREAD
 #include <pthread.h>
 #endif
 
@@ -51,11 +53,21 @@
 #define TT_CHECK_VERSION_PREFIX "CMAPLE "
 #endif
 
-#ifndef TT_CHECK_MAX_THREADS
-#define TT_CHECK_MAX_THREADS 1
+#ifndef TT_CHECK_NUM_THREADS
+#define TT_CHECK_NUM_THREADS 1
 #endif
 
-enum { kSequences = 24, kSites = 240, kNameSize = 8 };
+// A thread count that the archive rejects: 2 for a single-threaded archive,
+// else a count above the CPU cores of any machine.
+#if TT_CHECK_NUM_THREADS > 1
+#define TT_CHECK_REJECTED_THREADS (1u << 20)
+#else
+#define TT_CHECK_REJECTED_THREADS 2u
+#endif
+
+// The alignment of most checks, and the large alignment, whose sequences after
+// the first 1000 CMAPLE places in parallel.
+enum { kSequences = 24, kLargeSequences = 1200, kSites = 240, kNameSize = 8 };
 
 static int failures = 0;
 
@@ -71,10 +83,11 @@ static int failures = 0;
 
 // The alignment of a request, which a check may change.
 typedef struct alignment {
-  char names[kSequences][kNameSize];
-  char sequences[kSequences][kSites];
-  tt_str name_strs[kSequences];
-  tt_str sequence_strs[kSequences];
+  int count;
+  char (*names)[kNameSize];
+  char (*sequences)[kSites];
+  tt_str *name_strs;
+  tt_str *sequence_strs;
 } alignment;
 
 // What the callbacks saw during one call.
@@ -95,16 +108,51 @@ static uint32_t next_random(uint32_t *state) {
   return *state >> 8;
 }
 
-// Fill an alignment that evolves along a random tree: each sequence copies an
-// earlier one and mutates a few of its sites. Some sites hold a gap or an
-// ambiguous code.
-static void make_alignment(alignment *aln) {
+// Allocate an alignment of count sequences, or exit when memory runs out.
+static alignment *alloc_alignment(int count) {
+  alignment *aln = calloc(1, sizeof(alignment));
+  if (aln != NULL) {
+    aln->count = count;
+    aln->names = calloc((size_t)count, sizeof(*aln->names));
+    aln->sequences = calloc((size_t)count, sizeof(*aln->sequences));
+    aln->name_strs = calloc((size_t)count, sizeof(tt_str));
+    aln->sequence_strs = calloc((size_t)count, sizeof(tt_str));
+  }
+  if (aln == NULL || aln->names == NULL || aln->sequences == NULL || aln->name_strs == NULL ||
+      aln->sequence_strs == NULL) {
+    fprintf(stderr, "FAIL: cannot allocate an alignment of %d sequences\n", count);
+    exit(1);
+  }
+  return aln;
+}
+
+static void free_alignment(alignment *aln) {
+  free(aln->names);
+  free(aln->sequences);
+  free(aln->name_strs);
+  free(aln->sequence_strs);
+  free(aln);
+}
+
+// Point the strings of an alignment at its names and sequences.
+static void point_strings(alignment *aln) {
+  for (int i = 0; i < aln->count; i++) {
+    aln->name_strs[i] = (tt_str){aln->names[i], strlen(aln->names[i])};
+    aln->sequence_strs[i] = (tt_str){aln->sequences[i], kSites};
+  }
+}
+
+// Make an alignment of count sequences that evolves along a random tree: each
+// sequence copies an earlier one and mutates a few of its sites. Some sites
+// hold a gap or an ambiguous code.
+static alignment *make_alignment(int count) {
   static const char bases[] = "ACGT";
+  alignment *aln = alloc_alignment(count);
   uint32_t state = 12345;
   for (int s = 0; s < kSites; s++) {
     aln->sequences[0][s] = bases[next_random(&state) % 4];
   }
-  for (int i = 1; i < kSequences; i++) {
+  for (int i = 1; i < count; i++) {
     const int parent = (int)(next_random(&state) % (uint32_t)i);
     memcpy(aln->sequences[i], aln->sequences[parent], kSites);
     for (int k = 0; k < 4; k++) {
@@ -115,20 +163,20 @@ static void make_alignment(alignment *aln) {
   aln->sequences[5][10] = '-';
   aln->sequences[7][20] = 'N';
   aln->sequences[9][30] = 'R';
-  for (int i = 0; i < kSequences; i++) {
+  for (int i = 0; i < count; i++) {
     snprintf(aln->names[i], kNameSize, "s%d", i);
-    aln->name_strs[i] = (tt_str){aln->names[i], strlen(aln->names[i])};
-    aln->sequence_strs[i] = (tt_str){aln->sequences[i], kSites};
   }
+  point_strings(aln);
+  return aln;
 }
 
 // Copy an alignment, with its strings pointing into the copy.
-static void copy_alignment(alignment *dst, const alignment *src) {
-  *dst = *src;
-  for (int i = 0; i < kSequences; i++) {
-    dst->name_strs[i].ptr = dst->names[i];
-    dst->sequence_strs[i].ptr = dst->sequences[i];
-  }
+static alignment *copy_alignment(const alignment *src) {
+  alignment *dst = alloc_alignment(src->count);
+  memcpy(dst->names, src->names, (size_t)src->count * sizeof(*src->names));
+  memcpy(dst->sequences, src->sequences, (size_t)src->count * sizeof(*src->sequences));
+  point_strings(dst);
+  return dst;
 }
 
 static void on_log(void *ctx, tt_log_level level, const char *msg, size_t len) {
@@ -159,14 +207,14 @@ static int32_t on_is_cancelled(void *ctx) {
 
 static tt_build_request make_request(const alignment *aln, probe *p) {
   return (tt_build_request){
-      .num_sequences = kSequences,
+      .num_sequences = (size_t)aln->count,
       .names = aln->name_strs,
       .sequences = aln->sequence_strs,
       .model = {TT_CHECK_MODEL, strlen(TT_CHECK_MODEL)},
       .num_options = 0,
       .options = NULL,
       .seed = 42,
-      .num_threads = 1,
+      .num_threads = TT_CHECK_NUM_THREADS,
       .ctx = p,
       .log = on_log,
       .progress = on_progress,
@@ -259,7 +307,7 @@ static long expect_tree(const char *where, const alignment *aln, char **first, s
     return 0;
   }
   const tt_str tree = {newick, newick_len};
-  for (int i = 0; i < kSequences; i++) {
+  for (int i = 0; i < aln->count; i++) {
     CHECK(where, has_leaf(tree, aln->names[i]), "the tree has no leaf %s", aln->names[i]);
   }
   CHECK(where, p.log_lines > 0, "the log callback received nothing");
@@ -291,82 +339,75 @@ static void expect_cancel(const char *where, const alignment *aln, long cancel_a
 // The checks in their order. first holds the tree of the first request of the
 // process, which every later request must reproduce, also on another thread.
 static void run_checks(const char *where, char **first, size_t *first_len) {
-  alignment aln;
-  make_alignment(&aln);
+  alignment *aln = make_alignment(kSequences);
   char label[128];
 
   snprintf(label, sizeof(label), "%s, first request", where);
-  const long questions = expect_tree(label, &aln, first, first_len);
+  const long questions = expect_tree(label, aln, first, first_len);
 
   {
-    alignment bad;
-    copy_alignment(&bad, &aln);
-    bad.sequences[3][17] = TT_CHECK_REJECTED_LETTER;
+    alignment *bad = copy_alignment(aln);
+    bad->sequences[3][17] = TT_CHECK_REJECTED_LETTER;
     probe p = {0};
-    const tt_build_request request = make_request(&bad, &p);
+    const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, a letter that the library rejects", where);
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, TT_CHECK_REJECTED_MESSAGE);
+    free_alignment(bad);
   }
   {
-    alignment bad;
-    copy_alignment(&bad, &aln);
-    bad.sequence_strs[2].len = kSites - 1;
+    alignment *bad = copy_alignment(aln);
+    bad->sequence_strs[2].len = kSites - 1;
     probe p = {0};
-    const tt_build_request request = make_request(&bad, &p);
+    const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, sequences of unequal length", where);
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    free_alignment(bad);
   }
   {
-    alignment bad;
-    copy_alignment(&bad, &aln);
-    bad.name_strs[4] = (tt_str){"s 4", 3};
+    alignment *bad = copy_alignment(aln);
+    bad->name_strs[4] = (tt_str){"s 4", 3};
     probe p = {0};
-    const tt_build_request request = make_request(&bad, &p);
+    const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, a name with a space", where);
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    free_alignment(bad);
   }
   {
-    alignment bad;
-    copy_alignment(&bad, &aln);
-    bad.name_strs[6] = bad.name_strs[1];
+    alignment *bad = copy_alignment(aln);
+    bad->name_strs[6] = bad->name_strs[1];
     probe p = {0};
-    const tt_build_request request = make_request(&bad, &p);
+    const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, a repeated name", where);
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    free_alignment(bad);
   }
   {
     probe p = {0};
-    tt_build_request request = make_request(&aln, &p);
+    tt_build_request request = make_request(aln, &p);
     request.num_sequences = 2;
     snprintf(label, sizeof(label), "%s, 2 sequences", where);
     expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
   }
   {
     probe p = {0};
-    tt_build_request request = make_request(&aln, &p);
+    tt_build_request request = make_request(aln, &p);
     request.model = (tt_str){TT_CHECK_BAD_MODEL, strlen(TT_CHECK_BAD_MODEL)};
     snprintf(label, sizeof(label), "%s, a model that the library rejects", where);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
   }
   {
     probe p = {0};
-    tt_build_request request = make_request(&aln, &p);
+    tt_build_request request = make_request(aln, &p);
     request.num_threads = 0;
     snprintf(label, sizeof(label), "%s, 0 threads", where);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
   }
   {
     probe p = {0};
-    tt_build_request request = make_request(&aln, &p);
-#if TT_CHECK_MAX_THREADS > 0
-    request.num_threads = TT_CHECK_MAX_THREADS + 1;
-    snprintf(label, sizeof(label), "%s, %d threads", where, TT_CHECK_MAX_THREADS + 1);
+    tt_build_request request = make_request(aln, &p);
+    request.num_threads = TT_CHECK_REJECTED_THREADS;
+    snprintf(label, sizeof(label), "%s, %u threads", where, TT_CHECK_REJECTED_THREADS);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
-#else
-    request.num_threads = 2;
-    snprintf(label, sizeof(label), "%s, 2 threads", where);
-    expect_status(label, &request, TT_STATUS_OK, NULL);
-#endif
   }
   {
     snprintf(label, sizeof(label), "%s, a NULL request", where);
@@ -377,20 +418,35 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
   }
 
   snprintf(label, sizeof(label), "%s, first request again", where);
-  expect_tree(label, &aln, first, first_len);
+  expect_tree(label, aln, first, first_len);
 
   if (questions > 2) {
     snprintf(label, sizeof(label), "%s, cancel during the search", where);
-    expect_cancel(label, &aln, questions / 2);
+    expect_cancel(label, aln, questions / 2);
   }
   snprintf(label, sizeof(label), "%s, cancel at the first question", where);
-  expect_cancel(label, &aln, 1);
+  expect_cancel(label, aln, 1);
 
   snprintf(label, sizeof(label), "%s, first request after the cancels", where);
-  expect_tree(label, &aln, first, first_len);
+  expect_tree(label, aln, first, first_len);
+  free_alignment(aln);
 }
 
-#ifdef TT_CHECK_THREADS
+#if TT_CHECK_NUM_THREADS > 1
+// Build the tree of the large alignment twice: with several threads, CMAPLE
+// places its sequences after the first 1000 in parallel.
+static void run_large_checks(void) {
+  alignment *aln = make_alignment(kLargeSequences);
+  char *first = NULL;
+  size_t first_len = 0;
+  expect_tree("large alignment", aln, &first, &first_len);
+  expect_tree("large alignment again", aln, &first, &first_len);
+  free(first);
+  free_alignment(aln);
+}
+#endif
+
+#ifdef TT_CHECK_SECOND_THREAD
 typedef struct thread_args {
   char **first;
   size_t *first_len;
@@ -407,7 +463,10 @@ int main(void) {
   char *first = NULL;
   size_t first_len = 0;
   run_checks("main thread", &first, &first_len);
-#ifdef TT_CHECK_THREADS
+#if TT_CHECK_NUM_THREADS > 1
+  run_large_checks();
+#endif
+#ifdef TT_CHECK_SECOND_THREAD
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 8u << 20);
