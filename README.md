@@ -136,7 +136,7 @@ IQ-TREE builds as a library (`BUILD_LIB`) with its own CMake (`shim/iqtree/CMake
 - `0010-library-c-stdio.patch`: the C stdio output of PLL and the other C code to stdout and stderr goes to `std::cout` and `std::cerr`
 - `0011-avx512-os-support.patch`: the AVX-512 kernels run only where the operating system saves the AVX-512 state (XGETBV)
 - `0012-arm-target-detection.patch`: Arm comes from the compiler target, not from `uname -m` of the build machine, also on Windows
-- `0013-webassembly-target.patch`: IQ-TREE builds for WebAssembly with the SSE4.2 emulation of Emscripten, without CPUID
+- `0013-webassembly-target.patch`: IQ-TREE builds for WebAssembly (wasm32, which its CMake refused as a 32-bit target) with the SSE4.2 emulation of Emscripten, without CPUID and the MXCSR flush-to-zero setting, and with compiler builtins in place of the x86 bit-scan assembly
 - `0014-library-free-on-error.patch`: an analysis that fails or is stopped frees its tree, alignment, and checkpoints, as a finished one does
 - `0015-mingw-build.patch`: IQ-TREE builds with MinGW on a case-sensitive file system: `windows.h` in lower case, and CPUID by inline assembly in place of the MSVC intrinsic
 - `0016-aligned-alloc-name.patch`: the aligned allocation template of IQ-TREE is `iqtree_aligned_alloc`, because its name `aligned_alloc` is ambiguous with the `std::aligned_alloc` that libc++ declares for the UCRT of llvm-mingw, which has no `aligned_alloc`

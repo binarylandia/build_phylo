@@ -8,7 +8,10 @@ the SSE4.2 emulation of Emscripten (-msimd128 -msse4.2), without the AVX
 kernels, and the detection reports SSE4.2 without CPUID, as it already does for
 sse2neon.h on Arm. CMakeLists.txt refuses targets with 32-bit pointers; wasm32
 passes, because IQ-TREE has no 32-bit x86 code there and its 64-bit code already
-builds with a 32-bit long on Windows.
+builds with a 32-bit long on Windows. WebAssembly has no MXCSR, so vectorclass
+and PLL leave the flush-to-zero setting out there as on Arm, and the bit scans
+of vectorclass use compiler builtins in place of x86 assembly on every target
+that is not x86.
 
 Upstream: not submitted.
 On a version bump: grep vectorclass/instrset_detect.cpp and pll/hardware.c for
@@ -70,6 +73,19 @@ index 8efd448..56c51c4 100644
    hw->vendor[12] = 0;
    hw->has_mmx    = 1;
    hw->has_sse    = 1;
+diff --git a/pll/utils.c b/pll/utils.c
+index 7aa3a2d..433e669 100644
+--- a/pll/utils.c
++++ b/pll/utils.c
+@@ -3505,7 +3505,7 @@ int pllInitModel (pllInstance * tr, partitionList * partitions)
+   
+ #if ! (defined(__ppc) || defined(__powerpc__) || defined(PPC))
+ #if (defined(__AVX) || defined(__SSE3))
+-#if !defined(__ARM_NEON) // flush zero always on in NEON
++#if !defined(__ARM_NEON) && !defined(__EMSCRIPTEN__) // flush zero always on in NEON, no MXCSR in WebAssembly
+   _mm_setcsr( _mm_getcsr() | _MM_FLUSH_ZERO_ON);
+ #endif
+ #endif
 diff --git a/vectorclass/instrset_detect.cpp b/vectorclass/instrset_detect.cpp
 index ba714ed..5d18a84 100755
 --- a/vectorclass/instrset_detect.cpp
@@ -119,3 +135,48 @@ index ba714ed..5d18a84 100755
  #else
      iset = 0;                                              // default value
      int abcd[4] = {0,0,0,0};                               // cpuid results
+diff --git a/vectorclass/vectorf128.h b/vectorclass/vectorf128.h
+index 39026ce..1131e25 100755
+--- a/vectorclass/vectorf128.h
++++ b/vectorclass/vectorf128.h
+@@ -1201,7 +1201,7 @@ static inline Vec4f exp2(Vec4i const & n) {
+ //        11: round towards zero (truncate)
+ // 15: Flush to Zero
+ 
+-#if !defined(__ARM_NEON)
++#if !defined(__ARM_NEON) && !defined(__EMSCRIPTEN__) // no MXCSR on Arm and WebAssembly
+ // Function get_control_word:
+ // Read the MXCSR control word
+ static inline uint32_t get_control_word() {
+diff --git a/vectorclass/vectori128.h b/vectorclass/vectori128.h
+index ea90389..a173b00 100755
+--- a/vectorclass/vectori128.h
++++ b/vectorclass/vectori128.h
+@@ -5375,7 +5375,12 @@ static inline uint32_t vml_popcnt (uint32_t a) {
+ 
+ 
+ // Define bit-scan-forward function. Gives index to lowest set bit
+-#if defined (__GNUC__) || defined(__clang__)
++#if (defined (__GNUC__) || defined(__clang__)) && !defined(__i386__) && !defined(__x86_64__)
++// no x86 instruction to assemble (Arm, WebAssembly)
++static inline uint32_t bit_scan_forward (uint32_t a) {
++    return __builtin_ctz(a);
++}
++#elif defined (__GNUC__) || defined(__clang__)
+ static inline uint32_t bit_scan_forward (uint32_t a) __attribute__ ((pure));
+ static inline uint32_t bit_scan_forward (uint32_t a) {	
+     uint32_t r;
+@@ -5391,7 +5396,12 @@ static inline uint32_t bit_scan_forward (uint32_t a) {
+ #endif
+ 
+ // Define bit-scan-reverse function. Gives index to highest set bit = floor(log2(a))
+-#if defined (__GNUC__) || defined(__clang__)
++#if (defined (__GNUC__) || defined(__clang__)) && !defined(__i386__) && !defined(__x86_64__)
++// no x86 instruction to assemble (Arm, WebAssembly)
++static inline uint32_t bit_scan_reverse (uint32_t a) {
++    return 31 - __builtin_clz(a);
++}
++#elif defined (__GNUC__) || defined(__clang__)
+ static inline uint32_t bit_scan_reverse (uint32_t a) __attribute__ ((pure));
+ static inline uint32_t bit_scan_reverse (uint32_t a) {	
+     uint32_t r;
