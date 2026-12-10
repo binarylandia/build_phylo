@@ -54,10 +54,10 @@ RUN set -euxo pipefail >/dev/null \
 && ln -s "${NODE_DIR}/bin/node" "/usr/local/bin/node" \
 && node --version
 
-# The Bun of TreeTime's tool pins, which runs the single-threaded TreeTime module
-# in its tests.
 ARG BUN_VERSION="1.4.5"
 ARG BUN_SHA256="94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb"
+# The Bun of TreeTime's tool pins, which runs the single-threaded TreeTime module
+# in its tests.
 RUN set -euxo pipefail >/dev/null \
 && fetch "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" "${BUN_SHA256}" /tmp/bun.zip \
 && unzip -q -j /tmp/bun.zip "bun-linux-x64/bun" -d /usr/local/bin \
