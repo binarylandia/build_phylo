@@ -14,10 +14,10 @@ On a version bump: check that the sort after the parallel region of
 improveEntireTreeParallel() still is a strict total order.
 
 diff --git a/tree/tree.h b/tree/tree.h
-index 1d3a92c..948f894 100644
+index 9a9fdc0..eb79db6 100644
 --- a/tree/tree.h
 +++ b/tree/tree.h
-@@ -2566,10 +2566,16 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
+@@ -2563,10 +2563,16 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
          std::cout << "All threads found " << all_SPR_found_vec.size() << " SPR moves." << std::endl;
      }
      

@@ -12,16 +12,23 @@ the aLRT-SH replicates of count_aRLT_SH_branch()) and the two critical
 constructs that allocate (addLessInfoSeqs() in seekSamplePlacement() and the
 merge of the SPR moves). Builds without OpenMP run the same code serially.
 
+Inside a parallel region, only thread 0 of the outermost region (the thread
+that called the inference) calls the progress handler of patch 0007, and only
+inside run(), which keeps what the handler throws: per outdated node of the
+parallel SPR search and per sample of the parallel placement, so a cancel stops
+these regions within one node or sample. The serial loop that applies the SPR
+moves of the parallel search asks the handler per move.
+
 Upstream: not submitted.
 On a version bump: grep for "pragma omp" in tree/ and utils/ and check that the
 body of every parallel region and every critical construct that can throw runs
 in DeferredException::run().
 
 diff --git a/tree/tree.cpp b/tree/tree.cpp
-index 0ad4abc..c7547ec 100644
+index 0ad4abc..a53d503 100644
 --- a/tree/tree.cpp
 +++ b/tree/tree.cpp
-@@ -758,9 +758,11 @@ void cmaple::Tree::doPlacementTemplate(const int num_threads, std::ostream& out_
+@@ -758,9 +758,12 @@ void cmaple::Tree::doPlacementTemplate(const int num_threads, std::ostream& out_
                chunk_size = num_seqs - i;
            }
            
@@ -30,10 +37,11 @@ index 0ad4abc..c7547ec 100644
            for (size_t j = 0; j < chunk_size; ++j)
            {
 +            parallel_exception.run([&] {
++              progressCheckpoint();
                // get the actual index of sequence
                size_t index = i + j;
                
-@@ -810,7 +812,9 @@ void cmaple::Tree::doPlacementTemplate(const int num_threads, std::ostream& out_
+@@ -810,7 +813,9 @@ void cmaple::Tree::doPlacementTemplate(const int num_threads, std::ostream& out_
                    selected_node_index_vec[j] = selected_node_index;
                    lower_regions_vec[j] = std::move(lower_regions);
                }
@@ -43,7 +51,7 @@ index 0ad4abc..c7547ec 100644
        }
        
        // sequentially seek placement (again from the found placement if found or from the root) and place the sample
-@@ -10378,10 +10382,12 @@ PositionType cmaple::Tree::count_aRLT_SH_branch(
+@@ -10378,10 +10383,12 @@ PositionType cmaple::Tree::count_aRLT_SH_branch(
    assert(isinf(lh_diff_3) || fabs(lh_diff_3 - nodelh.getLhDiff3()) < 1e-3);
  #endif
  
@@ -57,7 +65,7 @@ index 0ad4abc..c7547ec 100644
      int thread_id = 0;
  #ifdef _OPENMP
      thread_id = omp_get_thread_num();
-@@ -10392,6 +10398,7 @@ PositionType cmaple::Tree::count_aRLT_SH_branch(
+@@ -10392,6 +10399,7 @@ PositionType cmaple::Tree::count_aRLT_SH_branch(
      std::uniform_int_distribution<> rng_distrib(0, static_cast<int>(seq_length) - 1);
  #pragma omp for
      for (PositionType i = 0; i < params->aLRT_SH_replicates; ++i) {
@@ -65,7 +73,7 @@ index 0ad4abc..c7547ec 100644
        // reset all LTX*
        RealNumType LT1_star{0}, LT2_star{0}, LT3_star{0};
  
-@@ -10437,8 +10444,10 @@ PositionType cmaple::Tree::count_aRLT_SH_branch(
+@@ -10437,8 +10445,10 @@ PositionType cmaple::Tree::count_aRLT_SH_branch(
        if (nodelh.getHalf_aLRT() >
            (CS_first - CS_second + params->aLRT_SH_half_epsilon))
          ++sh_count;
@@ -77,7 +85,7 @@ index 0ad4abc..c7547ec 100644
    return sh_count;
  }
 diff --git a/tree/tree.h b/tree/tree.h
-index c1cab47..1d3a92c 100644
+index c1cab47..9a9fdc0 100644
 --- a/tree/tree.h
 +++ b/tree/tree.h
 @@ -2519,10 +2519,11 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
@@ -93,15 +101,16 @@ index c1cab47..1d3a92c 100644
          int thread_id = 0;
          #ifdef _OPENMP
          thread_id = omp_get_thread_num();
-@@ -2531,6 +2532,7 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
+@@ -2531,6 +2532,8 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
          #pragma omp for schedule(dynamic)
          for (size_t i = 0; i < outdated_nodes.size(); ++i)
          {
 +          parallel_exception.run([&] {
++            progressCheckpoint();
              cmaple::Index& index = outdated_nodes[i];
              PhyloNode& node = nodes[index.getVectorIndex()];
              node.setOutdated(false);
-@@ -2538,19 +2540,23 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
+@@ -2538,22 +2541,22 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
              // do SPR moves to improve the tree
              improveSubTree<num_states>(index, node, tree_search_type,
                                             short_range_search, SPR_found_vec, true);
@@ -122,12 +131,22 @@ index c1cab47..1d3a92c 100644
          }
      }
 -    
+-    // the parallel region above has no checkpoint, because an exception must
+-    // not leave it
+-    progressCheckpoint();
 +    parallel_exception.rethrow();
-+
-     // the parallel region above has no checkpoint, because an exception must
-     // not leave it
-     progressCheckpoint();
-@@ -2687,10 +2693,12 @@ void cmaple::Tree::seekSamplePlacement(
+ 
+     if (cmaple::verbose_mode >= cmaple::VB_DEBUG && tree_search_type != FAST_TREE_SEARCH)
+     {
+@@ -2576,6 +2579,7 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
+     if (tree_search_type != FAST_TREE_SEARCH)
+     {
+         for (const auto &item : all_SPR_found_vec) {
++            progressCheckpoint();
+             const cmaple::Index& index = item.first;
+             PhyloNode& node = nodes[index.getVectorIndex()];
+             
+@@ -2687,10 +2691,12 @@ void cmaple::Tree::seekSamplePlacement(
          (current_node.getPartialLh(TOP)->compareWithSample(
               *sample_regions_at_node, seq_length, aln,
              collapse_only_ident_seqs) == 1)) {
@@ -141,8 +160,78 @@ index c1cab47..1d3a92c 100644
        selected_node_index = Index();
        return;
      }
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index 73a1b90..3641139 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -30,6 +30,9 @@
+ #include <new>
+ #include <stdexcept>
+ #include "timeutil.h"
++#ifdef _OPENMP
++#include <omp.h>
++#endif
+ 
+ // #include <filesystem>
+ 
+@@ -1821,6 +1824,24 @@ void* progress_ctx = nullptr;
+ double progress_base = 0;
+ double progress_width = 1;
+ double progress_last = 0;
++// the count of DeferredException::run() calls active on this thread
++thread_local int deferred_runs = 0;
++
++// The handler runs only on the thread of the inference: outside parallel
++// regions, or as thread 0 of the outermost region inside
++// DeferredException::run(), which keeps what the handler throws.
++bool mayReportProgress() {
++  if (!progress_handler) {
++    return false;
++  }
++#ifdef _OPENMP
++  const int level = omp_get_level();
++  return level == 0 ||
++         (level == 1 && omp_get_thread_num() == 0 && deferred_runs > 0);
++#else
++  return true;
++#endif
++}
+ }  // namespace
+ 
+ void cmaple::setProgressHandler(ProgressHandler handler, void* ctx) {
+@@ -1832,17 +1853,28 @@ void cmaple::setProgressHandler(ProgressHandler handler, void* ctx) {
+ }
+ 
+ void cmaple::reportProgress(double fraction) {
++  if (!mayReportProgress()) {
++    return;
++  }
+   fraction = std::min(std::max(fraction, 0.0), 1.0);
+   progress_last = progress_base + progress_width * fraction;
+-  progressCheckpoint();
++  progress_handler(progress_ctx, progress_last);
+ }
+ 
+ void cmaple::progressCheckpoint() {
+-  if (progress_handler) {
++  if (mayReportProgress()) {
+     progress_handler(progress_ctx, progress_last);
+   }
+ }
+ 
++cmaple::DeferredException::RunScope::RunScope() {
++  ++deferred_runs;
++}
++
++cmaple::DeferredException::RunScope::~RunScope() {
++  --deferred_runs;
++}
++
+ cmaple::ProgressScope::ProgressScope(double start, double end)
+     : saved_base(progress_base), saved_width(progress_width) {
+   progress_base = saved_base + saved_width * start;
 diff --git a/utils/tools.h b/utils/tools.h
-index 503f685..6ee410f 100644
+index 503f685..0fb5770 100644
 --- a/utils/tools.h
 +++ b/utils/tools.h
 @@ -28,16 +28,19 @@
@@ -165,7 +254,7 @@ index 503f685..6ee410f 100644
  #include <random>
  #include <regex>
  #include <set>
-@@ -1490,6 +1493,49 @@ class ProgressScope {
+@@ -1490,6 +1493,60 @@ class ProgressScope {
    double saved_width;
  };
  
@@ -174,6 +263,8 @@ index 503f685..6ee410f 100644
 + * construct throws. An exception must not leave these constructs, because the
 + * OpenMP runtime then ends the program: run() catches it inside the construct,
 + * and rethrow() throws it after the construct on the thread that started it.
++ * Inside run(), thread 0 of the outermost parallel region calls the progress
++ * handler at each progressCheckpoint(), so the handler can stop a long region.
 + */
 +class DeferredException {
 + public:
@@ -186,6 +277,7 @@ index 503f685..6ee410f 100644
 +    if (failed_.load(std::memory_order_relaxed)) {
 +      return;
 +    }
++    RunScope scope;
 +    try {
 +      function();
 +    } catch (...) {
@@ -207,6 +299,14 @@ index 503f685..6ee410f 100644
 +  }
 +
 + private:
++  /**
++   * Marks the calling thread as inside run() while it exists
++   */
++  struct RunScope {
++    RunScope();
++    ~RunScope();
++  };
++
 +  std::atomic<bool> failed_{false};
 +  std::mutex mutex_;
 +  std::exception_ptr exception_;

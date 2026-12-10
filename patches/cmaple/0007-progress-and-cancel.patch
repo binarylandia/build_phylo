@@ -7,10 +7,7 @@ round of the tree search, and per node of each traversal of the SPR search
 (improveEntireTree) and of the branch length optimization
 (optimizeBranchIter). The handler may throw to stop the inference. Placement
 takes the fractions 0 to 0.4, the SPR search 0.4 to 0.9, and the final branch
-length optimization 0.9 to 1. In builds with OpenMP, the parallel searches call
-the handler only between their parallel regions, because an exception that
-leaves a parallel region ends the process; a cancel then takes effect after the
-parallel pass.
+length optimization 0.9 to 1.
 
 Upstream: not submitted.
 On a version bump: check that each loop above still has its call, and run the
