@@ -74,10 +74,10 @@ index 8efd448..56c51c4 100644
    hw->has_mmx    = 1;
    hw->has_sse    = 1;
 diff --git a/pll/utils.c b/pll/utils.c
-index 7aa3a2d..433e669 100644
+index dfbb673..a845ee9 100644
 --- a/pll/utils.c
 +++ b/pll/utils.c
-@@ -3505,7 +3505,7 @@ int pllInitModel (pllInstance * tr, partitionList * partitions)
+@@ -3507,7 +3507,7 @@ int pllInitModel (pllInstance * tr, partitionList * partitions)
    
  #if ! (defined(__ppc) || defined(__powerpc__) || defined(PPC))
  #if (defined(__AVX) || defined(__SSE3))

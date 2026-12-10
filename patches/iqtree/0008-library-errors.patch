@@ -1,21 +1,27 @@
 Every exit() and abort() that the library entry reaches returns an error.
 
-In BUILD_LIB: ASSERT throws std::logic_error; the help and version options raise
+In BUILD_LIB: ASSERT throws std::logic_error, also when NDEBUG is defined; the help and version options raise
 an error before they print and exit; the numerical halts (stopping rule, eigen
 decomposition, nrerror, L-BFGS-B, eigenvector check), the candidate split
 lookup, the "Tree logl gets worse" check (which also wrote debug.tree), and
 --symtest-only call outError(). The program keeps its behaviour.
 
-Not converted, with reason: C assert() of PLL, NCL, and IQ-TREE (internal
-invariants, active because IQ-TREE's release flags define no NDEBUG); exits
-reachable only in other run modes (-pll model init in pll/utils.c, PLL
+The C assert() of PLL, NCL, yaml-cpp, and IQ-TREE checks internal invariants
+and calls abort(); most of it sits in the C code of PLL, which cannot throw, so
+the build of the archives defines NDEBUG and compiles these checks out. Two
+asserts with side effects keep their side effect without NDEBUG: the taxon
+lookup of linkTaxa() in pll/utils.c and the read position of
+treeReadTopologyString() in pll/restartHashTable.c.
+
+Not converted, with reason: exits reachable only in other run modes (-pll model init in pll/utils.c, PLL
 checkpoint restart, MPI, WH test -w, terrace analysis, MyReader for NEXUS files,
 mutsel); bionj.cpp (BioNj reads its input file; the default BIONJ is StartTree
 from utils/starttree).
 
 Upstream: not submitted.
 On a version bump: grep the library code for exit( and abort( and compare with
-the lists above.
+the lists above, and grep for assert( with a side effect (an assignment, ++,
+--, or a call that writes).
 
 diff --git a/lbfgsb/lbfgsb_new.cpp b/lbfgsb/lbfgsb_new.cpp
 index a8fe1a8..b9f1102 100644
@@ -95,6 +101,36 @@ index c1cb4df..b4bb6c4 100644
  					abort();
  				}
  			}
+diff --git a/pll/restartHashTable.c b/pll/restartHashTable.c
+index 544964b..054d017 100644
+--- a/pll/restartHashTable.c
++++ b/pll/restartHashTable.c
+@@ -305,7 +305,9 @@ void treeReadTopologyString(char *treeString, pllInstance *tr)
+   
+   p = tr->nodep[(tr->nextnode)++]; 
+    
+-  assert(fp[position++] == '(');  
++  char first = fp[position++];
++  assert(first == '(');
++  (void) first;
+     
+   if (! addElementLenString(fp, tr, p, &position))                 
+     assert(0);
+diff --git a/pll/utils.c b/pll/utils.c
+index 7aa3a2d..dfbb673 100644
+--- a/pll/utils.c
++++ b/pll/utils.c
+@@ -2173,7 +2173,9 @@ linkTaxa (pllInstance * pInst, pllNewickTree * nTree, int taxaExist)
+       {
+         if (taxaExist)
+          {
+-           assert (pllHashSearch (pInst->nameHash, nodeInfo->name, (void **) &child));
++           int found = pllHashSearch (pInst->nameHash, nodeInfo->name, (void **) &child);
++           assert (found);
++           (void) found;
+          }
+         else
+          {
 diff --git a/tree/candidateset.cpp b/tree/candidateset.cpp
 index 2e64342..c8bfc31 100644
 --- a/tree/candidateset.cpp
@@ -208,7 +244,7 @@ index 10f1898..6eb0cd3 100644
  #ifdef IQ_TREE
                  usage_iqtree(argv, strcmp(argv[cnt], "--help") == 0);
 diff --git a/utils/tools.h b/utils/tools.h
-index f0050b9..5704080 100644
+index f0050b9..db79e0d 100644
 --- a/utils/tools.h
 +++ b/utils/tools.h
 @@ -36,6 +36,7 @@
@@ -219,7 +255,7 @@ index f0050b9..5704080 100644
  #include <random>
  
  //#include <sys/time.h>
-@@ -54,7 +55,12 @@ inline void _my_assert(const char* expression, const char *func, const char* fil
+@@ -54,10 +55,15 @@ inline void _my_assert(const char* expression, const char *func, const char* fil
      char *sfile = (char*)strrchr(file, '/');
      if (!sfile) sfile = (char*)file; else sfile++;
      cerr << sfile << ":" << line << ": " << func << ": Assertion `" << expression << "' failed." << endl;
@@ -231,4 +267,8 @@ index f0050b9..5704080 100644
 +#endif
  }
   
- #ifdef NDEBUG
+-#ifdef NDEBUG
++#if defined(NDEBUG) && !defined(BUILD_LIB)
+ #define ASSERT(EXPRESSION) ((void)0)
+ #else
+     #if defined(__GNUC__) || defined(__clang__)

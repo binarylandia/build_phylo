@@ -419,8 +419,11 @@ function build_iqtree() {
 
   local cflags
   local cxxflags
-  cflags="$(library_cflags iqtree "${variant}")"
-  cxxflags="$(variant_cxxflags iqtree "${variant}")"
+  # NDEBUG compiles out the C assert() of IQ-TREE, PLL, and NCL, which calls
+  # abort() and would end the calling program; IQ-TREE's ASSERT keeps throwing
+  # in the library (patch 0008).
+  cflags="$(library_cflags iqtree "${variant}") -DNDEBUG"
+  cxxflags="$(variant_cxxflags iqtree "${variant}") -DNDEBUG"
   CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
   CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
   : >"${CMAKE_C_PREFIX_FILE}"
