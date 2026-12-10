@@ -53,10 +53,17 @@ std::atomic<bool> busy{false};
 void handle_progress(void* ctx, double fraction) { static_cast<Call*>(ctx)->checkpoint(fraction); }
 
 // While it exists, CMAPLE reports its progress to the call and prints its steps
-// (the medium verbose mode), which the stream capture sends to the log.
+// (the medium verbose mode), which the stream capture sends to the log. The
+// destructor also restores the OpenMP settings of the process that CMAPLE
+// changes: the thread count of parallel regions and the nesting of active
+// regions.
 class Session {
  public:
   explicit Session(Call& call) : saved_verbose_mode_(cmaple::verbose_mode) {
+#ifdef _OPENMP
+    saved_threads_ = omp_get_max_threads();
+    saved_active_levels_ = omp_get_max_active_levels();
+#endif
     cmaple::verbose_mode = cmaple::VB_MED;
     cmaple::setProgressHandler(&handle_progress, &call);
   }
@@ -64,6 +71,10 @@ class Session {
   ~Session() {
     cmaple::setProgressHandler(nullptr, nullptr);
     cmaple::verbose_mode = saved_verbose_mode_;
+#ifdef _OPENMP
+    omp_set_num_threads(saved_threads_);
+    omp_set_max_active_levels(saved_active_levels_);
+#endif
   }
 
   Session(const Session&) = delete;
@@ -71,6 +82,10 @@ class Session {
 
  private:
   cmaple::VerboseMode saved_verbose_mode_;
+#ifdef _OPENMP
+  int saved_threads_ = 1;
+  int saved_active_levels_ = 1;
+#endif
 };
 
 cmaple::ModelBase::SubModel dna_model(std::string_view name) {
@@ -129,7 +144,7 @@ void build(const tt_build_request& request, Call& call, std::string& newick) {
     throw Failure(TT_STATUS_INVALID_PARAMETERS,
                   "CMAPLE takes no options; the request has " + std::to_string(request.num_options));
   }
-  const cmaple::ModelBase::SubModel sub_model = dna_model(view_of(request.model));
+  const cmaple::ModelBase::SubModel sub_model = dna_model(parameter_text(request.model, "The model"));
   check_alignment(request, kMinSequences);
 
   const Session session(call);

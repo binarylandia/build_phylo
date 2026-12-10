@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -28,6 +29,7 @@
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -66,6 +68,11 @@ tt_str view_of(const std::string& text) { return tt_str{text.data(), text.size()
 std::string_view view_of(const tt_str& text) {
   return text.len == 0 ? std::string_view{} : std::string_view{text.ptr, text.len};
 }
+
+// The text of a request parameter, which the library reads as a C string:
+// TT_STATUS_INVALID_PARAMETERS for a null pointer with a length and for a NUL
+// byte, which would end the text early.
+std::string_view parameter_text(const tt_str& text, const std::string& label);
 
 void free_result(tt_build_result* result) {
   if (result == nullptr) {
@@ -193,7 +200,8 @@ void check_alignment(const tt_build_request& request, size_t min_sequences) {
   }
 }
 
-// The callbacks of a request.
+// The callbacks of a request, which the consumer receives one at a time from
+// any thread of the library.
 class Call {
  public:
   explicit Call(const tt_build_request& request) : request_(request) {}
@@ -201,18 +209,25 @@ class Call {
   // Send one line to the log callback.
   void log(tt_log_level level, std::string_view line) const {
     if (request_.log != nullptr) {
+      const std::lock_guard<std::mutex> lock(mutex_);
       request_.log(request_.ctx, level, line.data(), line.size());
     }
   }
 
-  // Report the fraction of the work done when it grew, and throw Cancelled when
-  // the consumer cancels the call.
+  // Report the fraction of the work done, clamped to 0 to 1, when it grew, and
+  // throw Cancelled when the consumer cancels the call.
   void checkpoint(double fraction) {
-    if (request_.progress != nullptr && fraction > reported_) {
-      reported_ = fraction;
-      request_.progress(request_.ctx, fraction);
+    bool cancelled = false;
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      fraction = std::isnan(fraction) ? 0.0 : std::clamp(fraction, 0.0, 1.0);
+      if (request_.progress != nullptr && fraction > reported_) {
+        reported_ = fraction;
+        request_.progress(request_.ctx, fraction);
+      }
+      cancelled = request_.is_cancelled != nullptr && request_.is_cancelled(request_.ctx) != 0;
     }
-    if (request_.is_cancelled != nullptr && request_.is_cancelled(request_.ctx) != 0) {
+    if (cancelled) {
       throw Cancelled();
     }
   }
@@ -226,22 +241,40 @@ class Call {
 
  private:
   const tt_build_request& request_;
+  // Serializes the callbacks
+  mutable std::mutex mutex_;
   double reported_ = -1;
   tt_status failure_status_ = TT_STATUS_INTERNAL;
 };
 
+std::string_view parameter_text(const tt_str& text, const std::string& label) {
+  if (text.ptr == nullptr && text.len != 0) {
+    throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " has a null pointer with a length");
+  }
+  const std::string_view view = view_of(text);
+  if (view.find('\0') != std::string_view::npos) {
+    throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " has a NUL byte");
+  }
+  return view;
+}
+
 // A stream buffer that sends each line written to it to the log callback. The
-// buffers of the three streams share one mutex, because threads of a library
-// write at the same time, and the consumer receives one log call at a time.
+// buffers of the three streams share one mutex for their pending lines, because
+// threads of a library write at the same time; the log callback runs after the
+// mutex is released.
 class LogLineBuffer : public std::streambuf {
  public:
   LogLineBuffer(const Call& call, tt_log_level level, std::mutex& mutex) : call_(call), level_(level), mutex_(mutex) {}
 
   // Send the last line, also without a line end.
   void flush_pending() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!line_.empty()) {
-      emit();
+    std::string line;
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      line.swap(line_);
+    }
+    if (!line.empty()) {
+      emit(line);
     }
   }
 
@@ -256,32 +289,38 @@ class LogLineBuffer : public std::streambuf {
   }
 
   std::streamsize xsputn(const char* data, std::streamsize count) override {
-    std::lock_guard<std::mutex> lock(mutex_);
-    for (std::streamsize i = 0; i < count; ++i) {
-      if (data[i] == '\n') {
-        emit();
-      } else {
-        line_.push_back(data[i]);
+    std::vector<std::string> lines;
+    {
+      const std::lock_guard<std::mutex> lock(mutex_);
+      for (std::streamsize i = 0; i < count; ++i) {
+        if (data[i] == '\n') {
+          lines.emplace_back();
+          lines.back().swap(line_);
+        } else {
+          line_.push_back(data[i]);
+        }
       }
+    }
+    for (std::string& line : lines) {
+      emit(line);
     }
     return count;
   }
 
  private:
-  // Send the line without its carriage return, at the level that its prefix
+  // Send a line without its carriage return, at the level that its prefix
   // names (ERROR, WARNING), else at the level of the stream.
-  void emit() {
-    if (!line_.empty() && line_.back() == '\r') {
-      line_.pop_back();
+  void emit(std::string& line) const {
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
     }
     tt_log_level level = level_;
-    if (line_.rfind("ERROR", 0) == 0) {
+    if (line.rfind("ERROR", 0) == 0) {
       level = TT_LOG_ERROR;
-    } else if (line_.rfind("WARNING", 0) == 0) {
+    } else if (line.rfind("WARNING", 0) == 0) {
       level = TT_LOG_WARNING;
     }
-    call_.log(level, line_);
-    line_.clear();
+    call_.log(level, line);
   }
 
   const Call& call_;
@@ -291,50 +330,66 @@ class LogLineBuffer : public std::streambuf {
 };
 
 // While it exists, std::cout and std::clog write to the log callback at the
-// info level and std::cerr at the warning level. The destructor restores the
-// original stream buffers and format settings (flags, precision, width, fill)
-// on every exit path, also after an exception, and so also repairs a library
-// that redirects std::cout or changes its format and does not restore them.
+// info level and std::cerr at the warning level. The constructor saves the
+// format settings (flags, precision, width, fill) before it swaps a stream
+// buffer, so a failure leaves the streams as they were. The destructor restores
+// the original stream buffers and format settings on every exit path without
+// throwing, also after an exception, and so also repairs a library that
+// redirects std::cout or changes its format and does not restore them.
 class StreamCapture {
  public:
   explicit StreamCapture(const Call& call)
-      : out_(call, TT_LOG_INFO, mutex_),
-        err_(call, TT_LOG_WARNING, mutex_),
-        log_(call, TT_LOG_INFO, mutex_),
-        saved_out_(std::cout.rdbuf(&out_)),
-        saved_err_(std::cerr.rdbuf(&err_)),
-        saved_log_(std::clog.rdbuf(&log_)) {
+      : out_(call, TT_LOG_INFO, mutex_), err_(call, TT_LOG_WARNING, mutex_), log_(call, TT_LOG_INFO, mutex_) {
     out_format_.copyfmt(std::cout);
     err_format_.copyfmt(std::cerr);
     log_format_.copyfmt(std::clog);
+    saved_out_ = std::cout.rdbuf(&out_);
+    saved_err_ = std::cerr.rdbuf(&err_);
+    saved_log_ = std::clog.rdbuf(&log_);
   }
 
   ~StreamCapture() {
-    std::cout.rdbuf(saved_out_);
-    std::cerr.rdbuf(saved_err_);
-    std::clog.rdbuf(saved_log_);
-    std::cout.copyfmt(out_format_);
-    std::cerr.copyfmt(err_format_);
-    std::clog.copyfmt(log_format_);
-    std::cout.clear();
-    std::cerr.clear();
-    std::clog.clear();
-    out_.flush_pending();
-    err_.flush_pending();
-    log_.flush_pending();
+    restore(std::cout, saved_out_, out_format_);
+    restore(std::cerr, saved_err_, err_format_);
+    restore(std::clog, saved_log_, log_format_);
+    flush(out_);
+    flush(err_);
+    flush(log_);
   }
 
   StreamCapture(const StreamCapture&) = delete;
   StreamCapture& operator=(const StreamCapture&) = delete;
 
  private:
+  // Give a stream its buffer and format settings back. A format setting that
+  // fails to copy keeps the value of the library.
+  static void restore(std::ostream& stream, std::streambuf* buffer, const std::ios& format) noexcept {
+    stream.rdbuf(buffer);
+    try {
+      stream.copyfmt(format);
+    } catch (...) {
+    }
+    try {
+      stream.clear();
+    } catch (...) {
+    }
+  }
+
+  // Send the last line of a buffer; a line that fails to send is dropped.
+  static void flush(LogLineBuffer& buffer) noexcept {
+    try {
+      buffer.flush_pending();
+    } catch (...) {
+    }
+  }
+
   std::mutex mutex_;
   LogLineBuffer out_;
   LogLineBuffer err_;
   LogLineBuffer log_;
-  std::streambuf* saved_out_;
-  std::streambuf* saved_err_;
-  std::streambuf* saved_log_;
+  std::streambuf* saved_out_ = nullptr;
+  std::streambuf* saved_err_ = nullptr;
+  std::streambuf* saved_log_ = nullptr;
   // The format settings of the streams, in streams without a buffer
   std::ios out_format_{nullptr};
   std::ios err_format_{nullptr};
