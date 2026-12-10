@@ -1,0 +1,108 @@
+Write the intermediate debug trees only from the cmaple program.
+
+At the verbose modes VB_MAX and VB_DEBUG, the inference writes
+<prefix>_init.treefile, _shallow_search, _topo, and _opt_blengths into the
+working directory (prefix "debug" without Params). A library call must not
+write files. The new Params::write_debug_trees (default false) guards these
+writes, and parseArg() sets it for the cmaple program. The rate matrix files of
+model_dna_rate_variation.cpp are written only with site-specific rates, which
+the shim does not enable.
+
+Upstream: not submitted.
+On a version bump: grep tree/ and model/ for ofstream and check that every
+write is guarded or reachable only from the cmaple program.
+
+diff --git a/tree/tree.cpp b/tree/tree.cpp
+index 0606527..b164b18 100644
+--- a/tree/tree.cpp
++++ b/tree/tree.cpp
+@@ -987,9 +987,11 @@ void cmaple::Tree::doPlacementTemplate(const int num_threads, std::ostream& out_
+             params ? cmaple::Tree::parseTreeType(params->tree_format_str)
+                    : BIN_TREE;
+ 
+-        ofstream out = ofstream(prefix + "_init.treefile");
+-        out << exportNewick(tree_format);
+-        out.close();
++        if (params && params->write_debug_trees) {
++          ofstream out = ofstream(prefix + "_init.treefile");
++          out << exportNewick(tree_format);
++          out.close();
++        }
+     }
+     start = getRealTime();
+     
+@@ -1194,9 +1196,11 @@ void cmaple::Tree::applySPRTemplate(
+           params ? cmaple::Tree::parseTreeType(params->tree_format_str)
+                  : BIN_TREE;
+ 
+-      ofstream out = ofstream(prefix + "_shallow_search.treefile");
+-      out << exportNewick(tree_format);
+-      out.close();
++      if (params && params->write_debug_trees) {
++        ofstream out = ofstream(prefix + "_shallow_search.treefile");
++        out << exportNewick(tree_format);
++        out.close();
++      }
+     }
+   }
+ 
+@@ -1258,9 +1262,11 @@ void cmaple::Tree::applySPRTemplate(
+         params ? cmaple::Tree::parseTreeType(params->tree_format_str)
+                : BIN_TREE;
+ 
+-    ofstream out = ofstream(prefix + "_topo.treefile");
+-    out << exportNewick(tree_format);
+-    out.close();
++    if (params && params->write_debug_trees) {
++      ofstream out = ofstream(prefix + "_topo.treefile");
++      out << exportNewick(tree_format);
++      out.close();
++    }
+   }
+ 
+   // Restore the source cout
+@@ -1524,9 +1530,11 @@ void cmaple::Tree::optimizeBranchTemplate(std::ostream& out_stream) {
+         params ? cmaple::Tree::parseTreeType(params->tree_format_str)
+                : BIN_TREE;
+ 
+-    ofstream out = ofstream(prefix + "_opt_blengths.treefile");
+-    out << exportNewick(tree_format);
+-    out.close();
++    if (params && params->write_debug_trees) {
++      ofstream out = ofstream(prefix + "_opt_blengths.treefile");
++      out << exportNewick(tree_format);
++      out.close();
++    }
+   }
+ 
+   // Restore the source cout
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index 7a300f9..b687aab 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -806,6 +806,7 @@ std::unique_ptr<cmaple::Params> cmaple::ParamsBuilder::build() {
+ }
+ 
+ void cmaple::parseArg(int argc, char* argv[], Params& params) {
++  params.write_debug_trees = true;
+   for (int cnt = 1; cnt < argc; ++cnt) {
+     try {
+       if (strcmp(argv[cnt], "--help") == 0 || strcmp(argv[cnt], "-h") == 0 ||
+diff --git a/utils/tools.h b/utils/tools.h
+index 40dac01..261cb58 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -662,6 +662,13 @@ class Params {
+   */
+   std::string output_prefix;
+ 
++  /**
++  *  TRUE to write the intermediate trees of the inference to files named
++  after output_prefix when the verbose mode is VB_MAX or VB_DEBUG. The cmaple
++  program sets it; a program that calls CMAPLE as a library gets no files
++  */
++  bool write_debug_trees = false;
++
+   /**
+   *  TRUE to allow replace the input tree by its NNI neighbor (with a higher lh)
+   when computing aLRT-SH

@@ -1,0 +1,81 @@
+Make outError() throw instead of exit() when CMAPLE runs as a library.
+
+outError() prints the error and calls exit(2), which would end the program
+that calls CMAPLE. With the new global cmaple::exit_on_error false (the
+default), it throws std::runtime_error with the message, or std::bad_alloc for
+ERR_NO_MEMORY, which the caller catches. The cmaple program sets it to true in
+main(), so the program prints and exits as before.
+
+The other exit() and _exit() calls of the library code are in parseArg(),
+quickStartGuide(), usage_cmaple(), outstreambuf::open(), and print_backtrace(),
+which only the cmaple program calls.
+
+Upstream: not submitted.
+On a version bump: grep the library code (all but main/ and unittest/) for
+exit( and abort( and check that only the functions above call them.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index 6a0f1ae..923c02e 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -87,6 +87,7 @@ void funcAbort(int signal_number) {
+ /** ############## Redirect output to a log file ############## **/
+ 
+ auto main(int argc, char* argv[]) -> int {
++  cmaple::exit_on_error = true;
+   std::unique_ptr<cmaple::Params> params = cmaple::ParamsBuilder().build();
+   parseArg(argc, argv, *params);
+ 
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index 0c08f43..d28eee6 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -24,6 +24,10 @@
+  ***************************************************************************/
+ 
+ #include "tools.h"
++
++#include <cstring>
++#include <new>
++#include <stdexcept>
+ #include "timeutil.h"
+ 
+ // #include <filesystem>
+@@ -53,7 +57,15 @@ void cmaple::printCopyright(ostream& out) {
+         Output an error to screen, then exit program
+         @param error error message
+  */
++bool cmaple::exit_on_error = false;
++
+ void cmaple::outError(const char* error, bool quit) {
++  if (quit && !exit_on_error) {
++    if (strcmp(error, ERR_NO_MEMORY) == 0) {
++      throw std::bad_alloc();
++    }
++    throw std::runtime_error(error);
++  }
+   if (error == ERR_NO_MEMORY) {
+     // print_stacktrace(cerr);
+   }
+diff --git a/utils/tools.h b/utils/tools.h
+index 6413baa..a3e507d 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -1012,7 +1012,16 @@ class ParamsBuilder {
+ /*--------------------------------------------------------------*/
+ 
+ /**
+-    Print error message then exit program
++    TRUE: outError() with quit prints the error and exits the program, as the
++    cmaple program does (main() sets it). FALSE (default): outError() with quit
++    throws std::bad_alloc for ERR_NO_MEMORY and std::runtime_error with the
++    error for any other error, so a program that calls CMAPLE as a library
++    keeps running and handles the error
++ */
++extern bool exit_on_error;
++
++/**
++    Print error message then exit program, or throw (see exit_on_error)
+  */
+ void outError(const char* error, bool quit = true);
+ 

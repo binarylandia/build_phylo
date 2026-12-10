@@ -1,0 +1,123 @@
+Require a random seed for a Tree instead of taking the clock.
+
+Params took the microseconds of the clock as the default seed, so a library
+call without withRandomSeed() gave results that depend on the time of the run.
+A Tree now throws std::invalid_argument when its Params have no seed
+(ran_seed_given). The cmaple program keeps its behavior: parseArg() takes the
+clock when --seed is missing. The unit tests construct trees without a seed and
+would need withRandomSeed() to run with this patch.
+
+Upstream: not submitted.
+On a version bump: grep for ran_seed and gettimeofday and check that no other
+default seed exists.
+
+diff --git a/tree/tree.cpp b/tree/tree.cpp
+index 95ce7b2..0606527 100644
+--- a/tree/tree.cpp
++++ b/tree/tree.cpp
+@@ -30,6 +30,13 @@ void cmaple::Tree::initTree(Alignment* n_aln,
+     params = std::move(n_params);
+   else
+     params = cmaple::ParamsBuilder().build();
++
++  // Results must not depend on the time of the run
++  if (!params->ran_seed_given) {
++    throw std::invalid_argument(
++        "No random seed. Please set one with "
++        "ParamsBuilder().withRandomSeed(<seed>)!");
++  }
+   aln = nullptr;
+   model = nullptr;
+   cumulative_rate = nullptr;
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index d28eee6..7a300f9 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -651,13 +651,6 @@ cmaple::Params::Params() {
+   deep_long_bl_search = false;
+   deep_long_bl_search_thresh = 0;
+   shuffle_less_info_seqs = true;
+-
+-  // initialize random seed based on current time
+-  struct timeval tv;
+-  struct timezone tz;
+-  gettimeofday(&tv, &tz);
+-  // ran_seed = (unsigned) (tv.tv_sec+tv.tv_usec);
+-  ran_seed = static_cast<uint64_t>(tv.tv_usec);
+ }
+ 
+ cmaple::ParamsBuilder::ParamsBuilder() : params_ptr(new Params()) {}
+@@ -665,6 +658,7 @@ cmaple::ParamsBuilder::ParamsBuilder() : params_ptr(new Params()) {}
+ auto cmaple::ParamsBuilder::withRandomSeed(const uint64_t& seed)
+     -> cmaple::ParamsBuilder& {
+   params_ptr->ran_seed = seed;
++  params_ptr->ran_seed_given = true;
+ 
+   // return
+   return *this;
+@@ -1408,6 +1402,7 @@ void cmaple::parseArg(int argc, char* argv[], Params& params) {
+ 
+         try {
+           params.ran_seed = static_cast<uint64_t>(abs(convert_int(argv[cnt])));
++          params.ran_seed_given = true;
+         } catch (std::invalid_argument e) {
+           outError(e.what());
+         }
+@@ -1562,6 +1557,15 @@ void cmaple::parseArg(int argc, char* argv[], Params& params) {
+     quickStartGuide();
+   }
+ 
++  // without --seed, initialize the random seed based on current time
++  if (!params.ran_seed_given) {
++    struct timeval tv;
++    struct timezone tz;
++    gettimeofday(&tv, &tz);
++    params.ran_seed = static_cast<uint64_t>(tv.tv_usec);
++    params.ran_seed_given = true;
++  }
++
+   // validate options
+   if (!params.aln_path.length()) {
+     outError("Please supply an alignment file via -aln <ALN_FILENAME>");
+diff --git a/utils/tools.h b/utils/tools.h
+index a3e507d..40dac01 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -644,13 +644,18 @@ class Params {
+   uint32_t num_threads;
+ 
+   /**
+-  * A seed number for random generators. Default: the clock of the PC. Be
+-  careful! To make the results reproducible, users should specify the seed
+-  number. It is used for (1) the replicates of aLRT-SH and (2) the order in
+-  which less-informative sequences are written to the outputs (see
+-  shuffle_less_info_seqs).
++  * A seed number for random generators. It is used for (1) the replicates of
++  aLRT-SH and (2) the order in which less-informative sequences are written to
++  the outputs (see shuffle_less_info_seqs). A Tree requires it
++  (ran_seed_given); the cmaple program takes the clock of the PC when --seed is
++  missing.
+   */
+-  uint64_t ran_seed;
++  uint64_t ran_seed = 0;
++
++  /**
++  * TRUE when ran_seed was set (ParamsBuilder::withRandomSeed(), --seed)
++  */
++  bool ran_seed_given = false;
+ 
+   /**
+   *  prefix output
+@@ -856,9 +861,9 @@ class ParamsBuilder {
+    */
+   ParamsBuilder();
+ 
+-  /*! \brief Specify a seed number for random generators. Default: the clock of
+-   * the PC. Be careful! To make the results reproducible, users should specify
+-   * the seed number. The seed number is used for the replicates of aLRT-SH
++  /*! \brief Specify a seed number for random generators. A Tree requires it,
++   * so that its results do not depend on the time of the run. The seed number
++   * is used for the replicates of aLRT-SH
+    * and for the order in which less-informative sequences are written when a
+    * tree is exported (see withShuffleLessInfoSeqs()).
+    * @param[in] seed A non-negative number

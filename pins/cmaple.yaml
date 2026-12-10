@@ -1,0 +1,18 @@
+# The CMAPLE source of every target: the merge of iqtree/cmaple#53 after 2.0.0,
+# which orders the less-informative sequences of the output by the seed.
+# scripts/main downloads the GitHub archive of the commit, checks its sha256,
+# and applies patches/cmaple/ in file name order.
+name: "cmaple"
+version: "2.0.0"
+license: "GPL-2.0-or-later"
+license_files:
+  - "LICENSE"
+upstream:
+  repository: "https://github.com/iqtree/cmaple"
+  commit: "6942674807f2e3d5471360cdf0ff19aa13314293"
+source:
+  url: "https://github.com/iqtree/cmaple/archive/6942674807f2e3d5471360cdf0ff19aa13314293.tar.gz"
+  sha256: "3eb573ccb52fd1bfeeb14f03130f96bce15a37f9538e966a7d1e0c7e9ee60eb2"
+# Each submodule as path, repository, commit, url, and sha256 of its archive,
+# unpacked into path of the source. CMAPLE has none.
+submodules: []

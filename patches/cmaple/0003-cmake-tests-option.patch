@@ -1,0 +1,43 @@
+Add the option CMAPLE_BUILD_TESTS to skip GoogleTest and the unit tests.
+
+CMakeLists.txt downloads GoogleTest with FetchContent at every configure run,
+without a checksum. The build of the archives needs no unit tests and runs no
+unverified download, so it sets CMAPLE_BUILD_TESTS=OFF.
+
+Upstream: not submitted.
+On a version bump: check that the configure log has no FetchContent download.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c545944..19aece7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -289,6 +289,10 @@ endif(ZLIB_FOUND)
+ ##################################################################
+ # fetch GoogleTest framework when CMake runs
+ ##################################################################
++## CMAPLE_BUILD_TESTS=OFF skips the download of GoogleTest and the unit tests,
++## for builds without network access.
++option(CMAPLE_BUILD_TESTS "Download GoogleTest and define the unit tests" ON)
++if (CMAPLE_BUILD_TESTS)
+ SET(BUILD_GMOCK OFF CACHE BOOL "Disable compilation of googlemock" FORCE)
+ SET(INSTALL_GTEST OFF CACHE BOOL "Disable installation of googletest" FORCE)
+ 
+@@ -300,6 +304,7 @@ FetchContent_Declare(
+ # For Windows: Prevent overriding the parent project's compiler/linker settings
+ set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+ FetchContent_MakeAvailable(googletest)
++endif()
+ 
+ ##################################################################
+ # subdirectories containing necessary libraries for the build
+@@ -318,7 +323,9 @@ add_subdirectory(model)
+ add_subdirectory(alignment)
+ add_subdirectory(tree)
+ add_subdirectory(maple)
+-add_subdirectory(unittest)
++if (CMAPLE_BUILD_TESTS)
++  add_subdirectory(unittest)
++endif()
+ 
+ 
+ ##################################################################

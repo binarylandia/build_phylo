@@ -1,0 +1,38 @@
+Keep a link-time optimization setting given on the CMake command line.
+
+CMakeLists.txt sets CMAKE_INTERPROCEDURAL_OPTIMIZATION as a normal variable,
+which hides -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF. With LTO, the objects of
+a static library hold LLVM bitcode or GCC GIMPLE instead of machine code, which
+only the linker of the same compiler version can link; the consumers of these
+archives link with other linkers (rustc, wasm-ld of rustc's emcc call).
+
+Upstream: not submitted.
+On a version bump: check that CMakeLists.txt still sets the variable only when
+it is undefined, and that the archive objects are ELF or wasm objects, not
+bitcode (scripts/main checks this).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 683bdb2..85a8fb7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -81,11 +81,15 @@ if(POLICY CMP0135)
+     set(CMAKE_POLICY_DEFAULT_CMP0135 NEW)
+ endif()
+ 
+-if (((${CMAKE_SYSTEM_PROCESSOR} MATCHES "arm" OR ${CMAKE_SYSTEM_PROCESSOR} MATCHES "aarch") AND (NOT APPLE AND UNIX))
+-    OR WIN32)
+-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION FALSE) # Disable IPO (LTO) for Linux ARM
+-else()
+-    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE) # Enable IPO (LTO) by default
++# A value given on the command line (-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF)
++# takes precedence over the default below.
++if (NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
++  if (((${CMAKE_SYSTEM_PROCESSOR} MATCHES "arm" OR ${CMAKE_SYSTEM_PROCESSOR} MATCHES "aarch") AND (NOT APPLE AND UNIX))
++      OR WIN32)
++      set(CMAKE_INTERPROCEDURAL_OPTIMIZATION FALSE) # Disable IPO (LTO) for Linux ARM
++  else()
++      set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE) # Enable IPO (LTO) by default
++  endif()
+ endif()
+ 
+ # The version number.

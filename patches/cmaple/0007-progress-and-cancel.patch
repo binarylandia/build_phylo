@@ -1,0 +1,244 @@
+Report the progress of Tree::infer() to a handler that can stop it.
+
+CMAPLE has no progress or cancellation API, so a caller cannot show progress
+or stop a long inference. setProgressHandler() installs a handler that the
+inference calls with the fraction of its work done: per placed sample, per
+round of the tree search, and per node of each traversal of the SPR search
+(improveEntireTree) and of the branch length optimization
+(optimizeBranchIter). The handler may throw to stop the inference. Placement
+takes the fractions 0 to 0.4, the SPR search 0.4 to 0.9, and the final branch
+length optimization 0.9 to 1. In builds with OpenMP, the parallel searches call
+the handler only between their parallel regions, because an exception that
+leaves a parallel region ends the process; a cancel then takes effect after the
+parallel pass.
+
+Upstream: not submitted.
+On a version bump: check that each loop above still has its call, and run the
+cancel case of scripts/consumer-check.c.
+
+diff --git a/tree/tree.cpp b/tree/tree.cpp
+index b164b18..0ad4abc 100644
+--- a/tree/tree.cpp
++++ b/tree/tree.cpp
+@@ -621,20 +621,30 @@ void cmaple::Tree::doInferenceTemplate(
+   streambuf* src_cout = cout.rdbuf();
+   cout.rdbuf(out_stream.rdbuf());
+ 
++  reportProgress(0);
++
+   // 1. Do placement to build an initial tree
+-  doPlacement(num_threads, out_stream);
++  {
++    ProgressScope progress_scope(0, 0.4);
++    doPlacement(num_threads, out_stream);
++  }
+ 
+   // 1.5 Calculate rates if rate variation
+   doRateEstimation(out_stream);
+ 
+   // 2. Optimize the tree with SPR if there is any new nodes added to the tree
+-  applySPR(num_threads, tree_search_type, shallow_tree_search,
+-           compute_SPRTA, out_stream);
++  {
++    ProgressScope progress_scope(0.4, 0.9);
++    applySPR(num_threads, tree_search_type, shallow_tree_search,
++             compute_SPRTA, out_stream);
++  }
+ 
+   // 3. Optimize branch lengths (if needed)
+   if (!fixed_blengths) {
++    ProgressScope progress_scope(0.9, 1);
+     optimizeBranch(out_stream);
+   }
++  reportProgress(1);
+ 
+   // output log-likelihood of the tree
+   if (cmaple::verbose_mode >= cmaple::VB_DEBUG) {
+@@ -819,6 +829,7 @@ void cmaple::Tree::doPlacementTemplate(const int num_threads, std::ostream& out_
+           }
+           
+           // show progress
++          reportProgress(static_cast<double>(i) / static_cast<double>(num_seqs));
+           if (cmaple::verbose_mode >= cmaple::VB_MED) {
+               if (i + 1 - count_every_1K >= 1000)
+               {
+@@ -1180,7 +1191,10 @@ void cmaple::Tree::applySPRTemplate(
+     }
+ 
+     // apply short-range SPR search
+-    optimizeTreeTopology<num_states>(num_threads, tree_search_type, true);
++    {
++      ProgressScope progress_scope(0, 0.2);
++      optimizeTreeTopology<num_states>(num_threads, tree_search_type, true);
++    }
+     // exportOutput(output_file + "_short_search.treefile");
+ 
+     // reset the SPR flags so that we can start a deeper SPR search later
+@@ -1233,7 +1247,10 @@ void cmaple::Tree::applySPRTemplate(
+                 "a FAST tree search.");
+     }
+ 
+-    optimizeTreeTopology<num_states>(num_threads, tree_search_type);
++    {
++      ProgressScope progress_scope(shallow_tree_search ? 0.2 : 0, 1);
++      optimizeTreeTopology<num_states>(num_threads, tree_search_type);
++    }
+     // exportOutput(output_file + "_topo.treefile");
+   }
+ 
+@@ -1341,6 +1358,8 @@ void cmaple::Tree::optimizeTreeTopology(const int num_threads,
+     short_range_search ? 1 : ((num_threads == 1?0:1) + params->num_tree_improvement);
+ 
+   for (int i = 0; i < num_tree_improvement; ++i) {
++    reportProgress(static_cast<double>(i) / num_tree_improvement);
++
+     // first, set all nodes outdated
+     // no need to do so anymore as new nodes were already marked as outdated
+     // resetSPRFlags(true, true);
+@@ -7283,6 +7302,8 @@ PositionType cmaple::Tree::optimizeBranchIter() {
+ 
+   // traverse downward the tree
+   while (!node_stack.empty()) {
++    progressCheckpoint();
++
+     // pick the top node from the stack
+     Index node_index = node_stack.top();
+     node_stack.pop();
+diff --git a/tree/tree.h b/tree/tree.h
+index 25eea88..c1cab47 100644
+--- a/tree/tree.h
++++ b/tree/tree.h
+@@ -2392,6 +2392,8 @@ RealNumType cmaple::Tree::improveEntireTree(const TreeSearchType tree_search_typ
+ 
+   // traverse downward the tree
+   while (!node_stack.empty()) {
++    progressCheckpoint();
++
+     // pick the top node from the stack
+     Index index = node_stack.top();
+     node_stack.pop();
+@@ -2549,6 +2551,10 @@ RealNumType cmaple::Tree::improveEntireTreeParallel(const TreeSearchType tree_se
+         }
+     }
+     
++    // the parallel region above has no checkpoint, because an exception must
++    // not leave it
++    progressCheckpoint();
++
+     if (cmaple::verbose_mode >= cmaple::VB_DEBUG && tree_search_type != FAST_TREE_SEARCH)
+     {
+         std::cout << "All threads found " << all_SPR_found_vec.size() << " SPR moves." << std::endl;
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index b687aab..73a1b90 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include "tools.h"
+ 
++#include <algorithm>
+ #include <cstring>
+ #include <new>
+ #include <stdexcept>
+@@ -1814,6 +1815,45 @@ void cmaple::setNumThreads(const int num_threads) {
+   }
+ }
+ 
++namespace {
++cmaple::ProgressHandler progress_handler = nullptr;
++void* progress_ctx = nullptr;
++double progress_base = 0;
++double progress_width = 1;
++double progress_last = 0;
++}  // namespace
++
++void cmaple::setProgressHandler(ProgressHandler handler, void* ctx) {
++  progress_handler = handler;
++  progress_ctx = ctx;
++  progress_base = 0;
++  progress_width = 1;
++  progress_last = 0;
++}
++
++void cmaple::reportProgress(double fraction) {
++  fraction = std::min(std::max(fraction, 0.0), 1.0);
++  progress_last = progress_base + progress_width * fraction;
++  progressCheckpoint();
++}
++
++void cmaple::progressCheckpoint() {
++  if (progress_handler) {
++    progress_handler(progress_ctx, progress_last);
++  }
++}
++
++cmaple::ProgressScope::ProgressScope(double start, double end)
++    : saved_base(progress_base), saved_width(progress_width) {
++  progress_base = saved_base + saved_width * start;
++  progress_width = saved_width * (end - start);
++}
++
++cmaple::ProgressScope::~ProgressScope() {
++  progress_base = saved_base;
++  progress_width = saved_width;
++}
++
+ void cmaple::resetStream(std::istream& instream) {
+   instream.clear();
+   instream.seekg(0, ios::beg);
+diff --git a/utils/tools.h b/utils/tools.h
+index 261cb58..503f685 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -1445,6 +1445,51 @@ std::unique_ptr<T> make_unique(Args&&... args) {
+  */
+ void resetStream(std::istream& instream);
+ 
++/**
++ * Handler of the progress of an inference: Tree::infer() calls it with the
++ * fraction of its work done (0 to 1) for each placed sample and for each node
++ * of each traversal of the tree search and the branch length optimization. The
++ * handler may throw an exception to stop the inference; the tree is then in an
++ * undefined state and must be discarded. The parallel searches of builds with
++ * OpenMP call it only between their parallel regions, because an exception
++ * must not leave a parallel region.
++ */
++typedef void (*ProgressHandler)(void* ctx, double fraction);
++
++/**
++ * Set the progress handler and its context, and reset the progress to 0
++ * @param handler the handler, or nullptr for none
++ * @param ctx passed to each call of the handler
++ */
++void setProgressHandler(ProgressHandler handler, void* ctx);
++
++/**
++ * Report the fraction (0 to 1) of the work of the innermost ProgressScope
++ */
++void reportProgress(double fraction);
++
++/**
++ * Report the last fraction again: a point where the handler can stop the
++ * inference
++ */
++void progressCheckpoint();
++
++/**
++ * A step of the work: while it exists, the fractions of reportProgress() map
++ * to [start, end] of the enclosing step
++ */
++class ProgressScope {
++ public:
++  ProgressScope(double start, double end);
++  ~ProgressScope();
++  ProgressScope(const ProgressScope&) = delete;
++  ProgressScope& operator=(const ProgressScope&) = delete;
++
++ private:
++  double saved_base;
++  double saved_width;
++};
++
+ /**
+  * Print backtrace
+  */

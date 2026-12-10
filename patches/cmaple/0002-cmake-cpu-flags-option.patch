@@ -1,0 +1,29 @@
+Add the option CMAPLE_CPU_FLAGS to leave the CPU flags to CMAKE_CXX_FLAGS.
+
+CMakeLists.txt adds -msse ... -mavx on every x86 target and -march on Arm. The
+archives must run on the CPU baseline of their consumers (x86-64-v2 has no
+AVX), and Emscripten, whose CMake toolchain reports the processor x86, rejects
+SSE and AVX flags without -msimd128. The build sets CMAPLE_CPU_FLAGS=OFF and
+passes the CPU flags of the target in CMAKE_CXX_FLAGS.
+
+Upstream: not submitted.
+On a version bump: check that no other add_compile_options adds CPU flags.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 85a8fb7..c545944 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -218,7 +218,12 @@ endif()
+ ##################################################################
+ 
+ ## enable 'SSE/AVX' on x86-64, 'neon' on arm to achive faster computations (mainly the Matrix::dotProduct())
+-if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
++## CMAPLE_CPU_FLAGS=OFF leaves the CPU flags to CMAKE_CXX_FLAGS, for builds
++## that must run on CPUs without AVX or for another target than the build host.
++option(CMAPLE_CPU_FLAGS "Add the SIMD flags of the target architecture (SSE to AVX on x86, -march on Arm)" ON)
++if (NOT CMAPLE_CPU_FLAGS)
++  message("CPU flags     : from CMAKE_CXX_FLAGS")
++elseif (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+   if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86")
+     add_compile_options(-msse -msse2 -msse3 -mssse3 -msse4 -msse4.1 -msse4.2 -mavx) # needed for simde instructions
+   elseif (${CMAKE_SYSTEM_PROCESSOR} MATCHES "arm" OR ${CMAKE_SYSTEM_PROCESSOR} MATCHES "aarch")
