@@ -51,12 +51,12 @@ Each target has one archive per library and variant, one runtime archive per mod
 
 The variants, with the flavor of their archive names and the suffix of their library and pkg-config names. "omp" always marks OpenMP, and "mt" always marks a WebAssembly module with threads:
 
-| Variant  | Flavor    | Suffix | Targets      | Runtime archive | Library threads                          |
-| -------- | --------- | ------ | ------------ | --------------- | ---------------------------------------- |
-| `plain`  |           |        | all          | plain           | 1                                        |
-| `omp`    | `-omp`    | `_omp` | native       | plain           | OpenMP, with LLVM libomp                 |
-| `mt`     | `-mt`     |        | WebAssembly  | `-mt`           | 1, in a module with threads              |
-| `mt-omp` | `-mt-omp` | `_omp` | WebAssembly  | `-mt`           | OpenMP, with the libopenmp of Emscripten |
+| Variant  | Flavor    | Suffix | Targets     | Runtime archive | Library threads                          |
+| -------- | --------- | ------ | ----------- | --------------- | ---------------------------------------- |
+| `plain`  |           |        | all         | plain           | 1                                        |
+| `omp`    | `-omp`    | `_omp` | native      | plain           | OpenMP, with LLVM libomp                 |
+| `mt`     | `-mt`     |        | WebAssembly | `-mt`           | 1, in a module with threads              |
+| `mt-omp` | `-mt-omp` | `_omp` | WebAssembly | `-mt`           | OpenMP, with the libopenmp of Emscripten |
 
 The objects of the `mt` module are compiled with atomics (`-pthread`), which `wasm-ld` requires for shared memory. WebAssembly archive names carry the Emscripten version after the target (`wasm32-unknown-emscripten.6.0.13`).
 
@@ -186,6 +186,10 @@ Every build checks each archive:
 ## Known limits
 
 - An OpenMP archive whose OpenMP runtime fails an allocation of its own, while it initializes or starts the threads of a parallel region, ends the program or hangs instead of returning `TT_STATUS_OUT_OF_MEMORY`: the static libomp formats a message about the failure, which allocates again (`__kmp_msg_format` and `__kmp_str_buf_detach` call each other until the stack overflows), or during its initialization waits for the lock of its message catalog that it already holds. A failed allocation of a library returns `TT_STATUS_OUT_OF_MEMORY`, also inside a parallel region
+- IQ-TREE: when SPRNG fails to allocate its random stream (`init_rng()` returns `NULL`), `init_random()` keeps the null stream, and the next random draw or the cleanup of the call dereferences it, which ends the program instead of returning `TT_STATUS_OUT_OF_MEMORY`. A fix checks the stream after `init_random()` and returns the status
+- FastTree: the stop flag `ftStop` of `patches/fasttree/0006-parallel-region-errors.patch` is a `volatile int` that threads write inside the critical section `FastTreeStop` but read outside it, which is a data race when one thread stops the call (an error or a cancellation) while others run. A fix reads and writes the flag with atomic operations and keeps the first error
+- FastTree: a sequence name with a space, a control character, or one of `( ) [ ] : ; , ' "` returns `TT_STATUS_INVALID_INPUT`, because the names go into the Newick result unquoted. A caller with such names passes its own identifiers and maps the result back
+- IQ-TREE archives: `share/doc` lacks the disclaimer of `sprng/lcg64.c` and the additional terms in the header of `lbfgsb/lbfgsb_new.cpp`, which apply to the linked program. A fix adds both texts to the installed notices before the next release
 
 ## Building and releasing
 

@@ -286,12 +286,13 @@ main() {
 
   # The assets of the release by name: "<id> <state> <sha256>".
   local -A remote=()
-  local id asset_state sha256 name
+  local id asset_state sha256 name assets
   if [[ -n "${release_id}" ]]; then
+    assets="$(release_assets "${release_id}")" || exit
     while read -r id asset_state sha256 name; do
       [[ -n "${id}" ]] || continue
       remote["${name}"]="${id} ${asset_state} ${sha256}"
-    done < <(release_assets "${release_id}")
+    done <<<"${assets}"
   fi
 
   # Every archive that a library archive requires is in the folder or in the
@@ -339,7 +340,7 @@ main() {
       "${tag}" "${kind:-new}" "${#uploads[@]}" "${#records[@]}" >&2
     return
   fi
-  if ((${#uploads[@]} == 0)); then
+  if ((${#uploads[@]} == 0)) && [[ "${kind}" != draft ]]; then
     printf 'Release %s holds every archive of %s\n' "${tag}" "${out_dir}" >&2
     return
   fi
@@ -369,10 +370,11 @@ main() {
 
   # Every archive of the folder is in the release with its content.
   remote=()
+  assets="$(release_assets "${release_id}")" || exit
   while read -r id asset_state sha256 name; do
     [[ -n "${id}" ]] || continue
     remote["${name}"]="${asset_state} ${sha256}"
-  done < <(release_assets "${release_id}")
+  done <<<"${assets}"
   for record in "${records[@]}"; do
     file="$(jq -r '.files[0]' "${record}")"
     local_sha256="$(sha256sum "${out_dir}/${file}" | cut -d' ' -f1)"
