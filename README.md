@@ -66,6 +66,7 @@ CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim wit
 - `0005-seed-required.patch`: a tree needs an explicit seed, in place of the clock
 - `0006-no-debug-tree-files.patch`: only the `cmaple` program writes the intermediate debug trees
 - `0007-progress-and-cancel.patch`: the inference reports its progress to a handler that can stop it, per placed sample and per node of each search traversal, and never inside an OpenMP parallel region
+- `0008-parallel-region-exceptions.patch`: an exception inside an OpenMP parallel region or critical construct is caught there and rethrown after the construct, so it reaches the shim instead of ending the program
 
 ## Checks
 
