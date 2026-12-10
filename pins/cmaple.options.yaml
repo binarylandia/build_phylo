@@ -1,0 +1,2115 @@
+# The options of CMAPLE at the commit of pins/cmaple.yaml: the reference for exposing an
+# option through the tt_build.h interface. Each option names its upstream flag,
+# type, range, default, and what calling the library in-process needs for it.
+tool: "cmaple"
+upstream:
+  repository: "https://github.com/iqtree/cmaple"
+  commit: "6942674807f2e3d5471360cdf0ff19aa13314293"
+  version: "2.0.0"
+sources:
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L802-L1580 (argument parser parseArg and dependency checks)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1624-L1741 (usage text usage_cmaple)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L568-L649 (Params defaults)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L651-L800 (ParamsBuilder methods)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L365-L846 (struct Params members and doc comments)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L852-L1009 (class ParamsBuilder)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.h#L15-L316 (class Tree public API)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/model/model.h#L55-L75 (class Model)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/alignment/alignment.h#L27-L147 (class Alignment)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/maple/cmaple.h#L31-L33 (isEffective)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/maple/cmaple.cpp#L68-L277 (runCMAPLE: how the program maps options to API calls)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322 (thresholds derived from Params at Tree construction)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/CMapleLib.md?plain=1#L43-L88 (library documentation)"
+  - "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/doc/html/ (generated API documentation, second source)"
+options:
+  - name: "alignment"
+    upstream: "-aln"
+    aliases: ["--aln", "-s", "--diff", "-diff"]
+    category: "input"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "required: the program exits with an error when it is missing (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1554-L1556)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "cmaple::Alignment(aln_filename | aln_stream, ref_seq, format, seqtype) constructor or Alignment::read(); the stream overload needs no file. The parser rejects a value that starts with '-'. '--diff'/'-diff' are kept only for compatibility (code comment)"
+    since: null
+    deprecated: false
+    description: "Input alignment file in PHYLIP, FASTA, or MAPLE format"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L811-L834"
+  - name: "alignment_format"
+    upstream: "--format"
+    aliases: ["-format"]
+    category: "input"
+    relevance: "environment"
+    type: "enum"
+    items: null
+    values:
+      - {value: "AUTO", description: "detect the format from the content"}
+      - {value: "MAPLE", description: "MAPLE format"}
+      - {value: "PHYLIP", description: "PHYLIP format"}
+      - {value: "FASTA", description: "FASTA format"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "AUTO"
+    default_note: "value is matched case-insensitively (Alignment::parseAlnFormat); the parser does not validate it, runCMAPLE throws for an unknown value"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Alignment constructor / Alignment::read() argument 'format' (Alignment::InputType IN_AUTO, IN_MAPLE, IN_PHYLIP, IN_FASTA)"
+    since: null
+    deprecated: false
+    description: "Set the alignment format (PHYLIP/FASTA/MAPLE)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L936-L944"
+  - name: "sequence_type"
+    upstream: "-st"
+    aliases: ["--seqtype"]
+    category: "data_type"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - {value: "AUTO", description: "detect from the alignment"}
+      - {value: "DNA", description: "nucleotide data, 4 states"}
+      - {value: "AA", description: "protein data, 20 states"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "AUTO"
+    default_note: "matched case-insensitively (SeqRegion::parseSeqType); an unknown value makes runCMAPLE throw"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "argument 'seqtype' of the Alignment constructor and of the Model constructor (SeqRegion::SEQ_AUTO, SEQ_DNA, SEQ_PROTEIN). Model(DEFAULT, SEQ_AUTO) throws, so a library caller must pass the detected type (Alignment::getSeqType()) or a concrete model to Model; the Tree constructor throws when the state counts of model and alignment differ (tree/tree.cpp#L345)"
+    since: null
+    deprecated: false
+    description: "Specify a sequence type (DNA/AA)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L902-L910"
+  - name: "reference_file"
+    upstream: "-ref"
+    aliases: ["--reference"]
+    category: "input"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "no reference file: a MAPLE alignment carries its reference; for FASTA and PHYLIP a reference is generated from the alignment"
+    requires: ["reference_name"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The parser takes one value '<REF_FILENAME>,<REF_SEQNAME>' split at the first comma; both parts must be non-empty. The documented API takes the reference sequence itself (argument 'ref_seq' of the Alignment constructor); reading it from a file uses Alignment::readRefSeq(file, name), a public member outside the documented API (runCMAPLE comment: 'not yet exposed to APIs')"
+    since: null
+    deprecated: false
+    description: "Alignment file that contains the reference genome"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L956-L983"
+  - name: "reference_name"
+    upstream: "-ref"
+    aliases: ["--reference"]
+    category: "input"
+    relevance: "build"
+    type: "string"
+    items: null
+    values: null
+    pattern: "second part of '<REF_FILENAME>,<REF_SEQNAME>': everything after the first comma, non-empty (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L965-L979)"
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: ["reference_file"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "see reference_file; with the documented API the caller passes the reference sequence string to the Alignment constructor instead"
+    since: null
+    deprecated: false
+    description: "Name of the reference sequence inside reference_file"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L956-L983"
+  - name: "input_tree"
+    upstream: "-t"
+    aliases: ["--tree"]
+    category: "start_tree"
+    relevance: "build"
+    type: "tree"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "no input tree: the tree is built by stepwise placement"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree(aln, model, tree_filename | tree_stream, fixed_blengths, params) or Tree::load(); NEWICK, bifurcating or multifurcating, with or without branch lengths, may lack taxa. An incomplete tree gets the missing taxa by placement. With a complete tree, infer() does no placement and (NORMAL search) no SPR on the existing nodes, only branch-length optimization"
+    since: null
+    deprecated: false
+    description: "Specify a starting tree for tree search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L946-L954"
+  - name: "fixed_branch_lengths"
+    upstream: "--blfix"
+    aliases: ["-blfix", "-fixbr", "--fixbr", "--fixed-blength"]
+    category: "branch_lengths"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: ["input_tree"]
+    excludes: []
+    implies: []
+    applies_when: "only with an input tree that is complete and has all branch lengths; otherwise CMAPLE disables it with a warning (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L433-L443, https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L77-L82)"
+    in_process: "api"
+    in_process_note: "argument 'fixed_blengths' of the Tree constructor or Tree::load(); when TRUE, infer() skips optimizeBranch()"
+    since: null
+    deprecated: false
+    description: "Keep branch lengths unchanged"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1027-L1033"
+  - name: "ignore_input_annotations"
+    upstream: "--ignore-annotation"
+    aliases: ["-ignore-annotation"]
+    category: "start_tree"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: ["input_tree"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::ignore_input_annotations; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read when the input tree is parsed"
+    since: null
+    deprecated: false
+    description: "Ignore annotations (NEWICK comments) from the input tree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L894-L900"
+  - name: "input_tree_branch_length_scale"
+    upstream: "--blength-scale-factor"
+    aliases: ["-blength-scale-factor"]
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 1.0
+    default_note: null
+    requires: ["input_tree"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::blength_scaling_factor; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read when the input tree is loaded (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L425-L429), so it must be set before the Tree constructor or Tree::load()"
+    since: null
+    deprecated: false
+    description: "Multiply all branch lengths of the input tree by this factor"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1504-L1521"
+  - name: "allow_rerooting"
+    upstream: "--no-reroot"
+    aliases: ["-no-reroot"]
+    category: "rooting"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "the flag sets FALSE. Without an input tree CMAPLE forces TRUE with a warning (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L989-L995)"
+    requires: ["input_tree"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::allow_rerooting; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. With SPRTA on, the root search still runs to compute root supports, but the root moves only when this is TRUE (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L998-L1031, https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L13651)"
+    since: null
+    deprecated: false
+    description: "Allow CMAPLE to reroot the tree; FALSE keeps the root of the input tree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1022-L1026"
+  - name: "model"
+    upstream: "-m"
+    aliases: ["--model"]
+    category: "model"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - {value: "DEFAULT", description: "GTR for DNA, LG for protein data"}
+      - {value: "JC", description: "DNA: Jukes-Cantor"}
+      - {value: "GTR", description: "DNA: general time-reversible"}
+      - {value: "UNREST", description: "DNA: unrestricted (non-reversible)"}
+      - {value: "GTR20", description: "protein model"}
+      - {value: "NONREV", description: "protein model"}
+      - {value: "LG", description: "protein model"}
+      - {value: "WAG", description: "protein model"}
+      - {value: "JTT", description: "protein model"}
+      - {value: "Q.PFAM", description: "protein model"}
+      - {value: "Q.BIRD", description: "protein model"}
+      - {value: "Q.MAMMAL", description: "protein model"}
+      - {value: "Q.INSECT", description: "protein model"}
+      - {value: "Q.PLANT", description: "protein model"}
+      - {value: "Q.YEAST", description: "protein model"}
+      - {value: "JTTDCMUT", description: "protein model"}
+      - {value: "DCMUT", description: "protein model"}
+      - {value: "VT", description: "protein model"}
+      - {value: "PMB", description: "protein model"}
+      - {value: "BLOSUM62", description: "protein model"}
+      - {value: "DAYHOFF", description: "protein model"}
+      - {value: "MTREV", description: "protein model"}
+      - {value: "MTART", description: "protein model"}
+      - {value: "MTZOA", description: "protein model"}
+      - {value: "MTMET", description: "protein model"}
+      - {value: "MTVER", description: "protein model"}
+      - {value: "MTINV", description: "protein model"}
+      - {value: "MTMAM", description: "protein model"}
+      - {value: "FLAVI", description: "protein model"}
+      - {value: "HIVB", description: "protein model"}
+      - {value: "HIVW", description: "protein model"}
+      - {value: "FLU", description: "protein model"}
+      - {value: "RTREV", description: "protein model"}
+      - {value: "CPREV", description: "protein model"}
+      - {value: "NQ.PFAM", description: "protein model"}
+      - {value: "NQ.BIRD", description: "protein model"}
+      - {value: "NQ.MAMMAL", description: "protein model"}
+      - {value: "NQ.INSECT", description: "protein model"}
+      - {value: "NQ.PLANT", description: "protein model"}
+      - {value: "NQ.YEAST", description: "protein model"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "DEFAULT"
+    default_note: "DEFAULT selects GTR for DNA and LG for protein data (model/model.cpp#L29-L56). Names are matched case-insensitively, except 'DEFAULT', which must be upper case: 'default' is UNKNOWN (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/model/modelbase.cpp#L623-L648)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "JC, GTR, UNREST: DNA only; all other names: protein only"
+    in_process: "api"
+    in_process_note: "first argument of the Model constructor (cmaple::ModelBase::SubModel; enum names use '_' where the string uses '.', e.g. Q_PFAM). The parser does not validate; runCMAPLE throws for an unknown name. Model parameters are estimated from the data"
+    since: null
+    deprecated: false
+    description: "Substitution model name"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1003-L1011"
+  - name: "fix_model_parameters"
+    upstream: "Model::fixParameters"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "library only; no program option. Keeps the model parameters unchanged, e.g. to reuse a model estimated on one tree for other trees"
+    since: null
+    deprecated: false
+    description: "Keep the model parameters unchanged"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/model/model.h#L75"
+  - name: "mutation_update_period"
+    upstream: "--mut-update"
+    aliases: ["-mut-update"]
+    category: "model"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: "sample placements"
+    default: 25
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withMutationUpdatePeriod (throws std::invalid_argument when <= 0)"
+    since: null
+    deprecated: false
+    description: "Set the period (number of sample placements) to update the substitution rate matrix"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1127-L1144"
+  - name: "site_rate_model"
+    upstream: "--site-rate"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - {value: "NONE", description: "no rate variation"}
+      - {value: "SCALAR", description: "site-specific scalar rates (Params::rate_variation)"}
+      - {value: "MATRIX", description: "site-specific exchangeability matrices (Params::site_specific_rate_matrix)"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "NONE"
+    default_note: "matched case-insensitively. SCALAR sets only rate_variation and MATRIX sets only site_specific_rate_matrix, so '--site-rate SCALAR --site-rate MATRIX' sets both and the parser then exits with 'Unable to use both' (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1577-L1579)"
+    requires: []
+    excludes: []
+    implies: ["NONE: rate_variation=false, site_specific_rate_matrix=false", "SCALAR: rate_variation=true", "MATRIX: site_specific_rate_matrix=true"]
+    applies_when: "DNA only: a protein Model with rate variation throws 'We don't support rate variation for protein models yet' (model/model.cpp#L66-L71)"
+    in_process: "api"
+    in_process_note: "needs two consistent settings, and ParamsBuilder has no method for either: (1) the Params members rate_variation and site_specific_rate_matrix (public data member Params::rate_variation / site_specific_rate_matrix; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor), which make Tree run rate estimation; (2) the Model constructor arguments site_spec_matrix = (SCALAR or MATRIX) and site_spec_scalar_rate = (SCALAR), plus seq_length = length of the reference genome. The constructor argument names do not match their effect: 'site_spec_matrix' switches on any rate-variation model. If the Params flags are set but the Model was built without rate variation, Tree casts the model to ModelDNARateVariation without a check (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L1266-L1269): undefined behavior"
+    since: null
+    deprecated: false
+    description: "Specify site rate variation model (NONE/SCALAR/MATRIX)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1443-L1461"
+  - name: "rate_variation"
+    upstream: "--rate-variation"
+    aliases: ["-rv"]
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: ["site_specific_rate_matrix"]
+    implies: []
+    applies_when: "DNA only"
+    in_process: "api"
+    in_process_note: "same Params member as site_rate_model=SCALAR; see site_rate_model for the Model constructor arguments that must agree"
+    since: null
+    deprecated: false
+    description: "Allow a rate multiplier for each genomic site (same as --site-rate SCALAR)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1431-L1435"
+  - name: "site_specific_rate_matrix"
+    upstream: "-ssr"
+    aliases: ["--site-specific-rates", "--site-specific-rate-matrix", "--site-specific-matrix"]
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: ["rate_variation"]
+    implies: []
+    applies_when: "DNA only"
+    in_process: "api"
+    in_process_note: "same Params member as site_rate_model=MATRIX; the alias '--site-specific-rates' selects matrices, not scalar rates"
+    since: null
+    deprecated: false
+    description: "Allow an independent rate matrix for each genomic site (same as --site-rate MATRIX)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1436-L1442"
+  - name: "waiting_time_pseudocount"
+    upstream: "--waiting-time-pseudocount"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 0.1
+    default_note: "usage text says 'default: 1'; the code default is 0.1 (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L634, model/model.h Model() default 0.1). The parser accepts any number, also negative"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "site_rate_model=MATRIX (used only in the per-site matrix estimation, model/model_dna_rate_variation.cpp#L684-L687)"
+    in_process: "api"
+    in_process_note: "Model constructor argument 'wt_pseudocount'; the Params member is only copied into the Model by runCMAPLE"
+    since: null
+    deprecated: false
+    description: "Pseudocount for waiting times when estimating site-specific rate matrices"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1464-L1475"
+  - name: "rate_em_max_steps"
+    upstream: "--rv-max-EM-steps"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 20
+    default_note: "the parser accepts any integer; the EM loop also stops when the log-likelihood changes by <= 1 (model/model_dna_rate_variation.cpp#L122)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "site_rate_model=MATRIX"
+    in_process: "api"
+    in_process_note: "Model constructor argument 'max_num_EM_steps'; the Params member is only copied into the Model by runCMAPLE"
+    since: null
+    deprecated: false
+    description: "Maximum number of EM steps when estimating rates with --site-rate MATRIX"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1477-L1488"
+  - name: "estimate_rates_during_spr"
+    upstream: "--estimate-rates-during-SPR"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "site_rate_model=SCALAR or MATRIX"
+    in_process: "api"
+    in_process_note: "public data member Params::estimate_rates_during_SPR; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor"
+    since: null
+    deprecated: false
+    description: "Re-estimate rates after every SPR tree traversal (default: only after the initial tree construction)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1490-L1493"
+  - name: "rates_file"
+    upstream: "--rates-filename"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: "one line per reference site, 12 space-separated off-diagonal rates in the order A>C A>G A>T C>A C>G C>T G>A G>C G>T T>A T>C T>G (model/model_dna_rate_variation.cpp#L844-L922)"
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "no file: rates are estimated from the data"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "site_rate_model=SCALAR or MATRIX; ignored otherwise because only the rate-variation model reads it"
+    in_process: "api"
+    in_process_note: "Model constructor argument 'rates_filename', read in the constructor. Errors (missing file, wrong field count, wrong line count) only print to std::cerr and do not throw: the run continues with partly set matrices"
+    since: null
+    deprecated: false
+    description: "File with rates for each genomic site; rates are then taken from the file and not inferred"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1495-L1502"
+  - name: "tree_search"
+    upstream: "--search"
+    aliases: ["-search"]
+    category: "search"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - {value: "FAST", description: "no tree search, placement only"}
+      - {value: "NORMAL", description: "SPR moves considered only at newly added nodes"}
+      - {value: "EXHAUSTIVE", description: "SPR moves considered at all nodes"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "NORMAL"
+    default_note: "matched case-insensitively; an unknown value throws in Tree::applySPR. With SPRTA on, NORMAL acts as EXHAUSTIVE (warning at https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L1216-L1222) and FAST runs one SPR round to compute the supports"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::infer() argument 'tree_search_type' (Tree::FAST_TREE_SEARCH, NORMAL_TREE_SEARCH, EXHAUSTIVE_TREE_SEARCH)"
+    since: null
+    deprecated: false
+    description: "Set tree search type (FAST/NORMAL/EXHAUSTIVE)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1012-L1020"
+  - name: "shallow_search"
+    upstream: "--shallow-search"
+    aliases: ["-shallow-search"]
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::infer() argument 'shallow_tree_search'"
+    since: null
+    deprecated: false
+    description: "Perform a shallow (short-range) tree search before a deeper tree search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1244-L1248"
+  - name: "num_tree_traversals"
+    upstream: "ParamsBuilder::withNumTreeTraversal"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1
+    default_note: "the search runs this many traversals plus one when num_threads != 1 (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L1327-L1328); it stops earlier when the improvement is below stop_search_thresh"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withNumTreeTraversal (throws when <= 0); Params::num_tree_improvement. No program option"
+    since: null
+    deprecated: false
+    description: "Number of times the tree is traversed looking for topological improvements (SPR moves)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L926"
+  - name: "spr_thresh"
+    upstream: "ParamsBuilder::withSPRThresh"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: -0.1
+    default_note: "code default -0.1 (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L603); the doc comment says -1e-5. A node is tried for SPR moves when its placement cost (log-likelihood) is below this value (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L8014-L8024)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withSPRThresh throws std::invalid_argument for values <= 0, so the negative default and every negative value are reachable only through the public member Params::thresh_placement_cost. A positive value makes every node a candidate. No program option"
+    since: null
+    deprecated: false
+    description: "Skip SPR moves at nodes whose placement cost exceeds this threshold"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L936"
+  - name: "spr_thresh_short_search"
+    upstream: "Params::thresh_placement_cost_short_search"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: -1
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "shallow_search=true"
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_placement_cost_short_search; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. No program option and no builder method"
+    since: null
+    deprecated: false
+    description: "Placement-cost threshold for re-placing nodes during the short-range search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L609"
+  - name: "stop_search_thresh"
+    upstream: "ParamsBuilder::withStopTreeSearchThresh"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: "log-likelihood"
+    default: 1
+    default_note: "also the stop threshold of the branch-length optimization rounds (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L1486)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withStopTreeSearchThresh (throws when <= 0); Params::thresh_entire_tree_improvement. No program option"
+    since: null
+    deprecated: false
+    description: "Stop the tree search when one iteration improves the total log likelihood by less than this threshold"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L946"
+  - name: "thresh_prob"
+    upstream: "--thresh-prob"
+    aliases: ["-thresh-prob"]
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 1e-08
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withThreshProb (throws when <= 0); read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect for its square threshold_prob2; threshold_prob itself is read live"
+    since: null
+    deprecated: false
+    description: "Relative probability threshold to ignore states with very low probabilities (approximation parameter)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1050-L1067"
+  - name: "failure_limit_sample"
+    upstream: "--failure-limit"
+    aliases: ["-fail-limit"]
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 5
+    default_note: "temporarily set to 3 during parallel placement (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L802-L804)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::failure_limit_sample; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. The parser reads the next argument without checking that it exists"
+    since: null
+    deprecated: false
+    description: "Limit of failed attempts when seeking a placement for a sample"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1194-L1208"
+  - name: "failure_limit_subtree"
+    upstream: "--failure-limit-subtree"
+    aliases: ["-fail-limit-stree"]
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 4
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::failure_limit_subtree; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. The parser reads the next argument without checking that it exists"
+    since: null
+    deprecated: false
+    description: "Limit of failed attempts when seeking a placement for a subtree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1210-L1224"
+  - name: "failure_limit_subtree_short_search"
+    upstream: "Params::failure_limit_subtree_short_search"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "shallow_search=true"
+    in_process: "api"
+    in_process_note: "public data member Params::failure_limit_subtree_short_search; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Limit of failed attempts when seeking a placement for a subtree in the short-range search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L442"
+  - name: "strict_stop_placement_sample"
+    upstream: "--non-strict-stop-init"
+    aliases: ["-non-strict-stop-init"]
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "the flag sets FALSE"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::strict_stop_seeking_placement_sample; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor"
+    since: null
+    deprecated: false
+    description: "Apply strict stop rules when seeking a placement for a new sample"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1226-L1230"
+  - name: "strict_stop_placement_subtree"
+    upstream: "--strict-stop-subtree"
+    aliases: ["-strict-stop-stree"]
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::strict_stop_seeking_placement_subtree; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor"
+    since: null
+    deprecated: false
+    description: "Apply strict stop rules when seeking a placement for a subtree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1232-L1236"
+  - name: "strict_stop_placement_subtree_short_search"
+    upstream: "Params::strict_stop_seeking_placement_subtree_short_search"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "shallow_search=true"
+    in_process: "api"
+    in_process_note: "public data member Params::strict_stop_seeking_placement_subtree_short_search; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. No program option and no builder method"
+    since: null
+    deprecated: false
+    description: "Apply strict stop rules when seeking a placement for a subtree in the short-range search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L459"
+  - name: "thresh_log_lh_sample_factor"
+    upstream: "Params::thresh_log_lh_sample_factor"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 18
+    default_note: "the threshold used is factor * ln(reference length)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_log_lh_sample_factor; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Factor for the log-likelihood threshold to keep exploring the subtree when seeking a placement of a sample"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L465"
+  - name: "thresh_log_lh_subtree_factor"
+    upstream: "Params::thresh_log_lh_subtree_factor"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 14
+    default_note: "the threshold used is factor * ln(reference length)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_log_lh_subtree_factor; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Factor for the log-likelihood threshold to keep exploring the subtree when seeking a placement of a subtree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L477"
+  - name: "thresh_log_lh_subtree_short_search_factor"
+    upstream: "Params::thresh_log_lh_subtree_short_search_factor"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 6
+    default_note: "the threshold used is factor * ln(reference length)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "shallow_search=true"
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_log_lh_subtree_short_search_factor; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Factor for the log-likelihood threshold to keep exploring the subtree when seeking a placement of a subtree in the short-range search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L489"
+  - name: "thresh_log_lh_failure"
+    upstream: "Params::thresh_log_lh_failure"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: "log-likelihood"
+    default: 0.01
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_log_lh_failure; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Log-likelihood threshold to count a failure when seeking a placement"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L500"
+  - name: "thresh_diff_update"
+    upstream: "Params::thresh_diff_update"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1e-07
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_diff_update; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Threshold to decide whether a changed partial likelihood differs from its former value"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L537"
+  - name: "thresh_diff_fold_update"
+    upstream: "Params::thresh_diff_fold_update"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1.001
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_diff_fold_update; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Fold threshold to decide whether a changed partial likelihood differs from its former value"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L543"
+  - name: "thresh_opt_diff_factor"
+    upstream: "--thresh-opt-diff-fac"
+    aliases: ["-thresh-opt-diff-fac"]
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 1.0
+    default_note: "the threshold used is factor * ln(reference length)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::thresh_loglh_optimal_diff_fac; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. The usage text lists it under SPRTA, but the code also uses it in every subtree placement search (Tree::examineSubtreePlacementMidBranch, https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L3657-L3659)"
+    since: null
+    deprecated: false
+    description: "Relative factor to decide whether an SPR is close to the optimal one"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1069-L1087"
+  - name: "deep_long_bl_search"
+    upstream: "--deep-long-bl-search"
+    aliases: ["-deep-long-bl-search"]
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "the branch-length threshold is (ln L + 5) / L for reference length L"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::deep_long_bl_search; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect (the threshold is computed only when it is TRUE at that time)"
+    since: null
+    deprecated: false
+    description: "Always run full branch-length optimization when placing on branches longer than a length threshold"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1524-L1528"
+  - name: "local_references"
+    upstream: "--disable-local-ref"
+    aliases: ["-disable-local-ref"]
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "the flag sets FALSE"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withLocalRef; Params::local_refs"
+    since: null
+    deprecated: false
+    description: "Use multiple local references along the tree instead of one global reference at the root"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1298-L1302"
+  - name: "min_desc_ref"
+    upstream: "--min-desc-ref"
+    aliases: ["-min-desc-ref"]
+    category: "speed"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 50
+    default_note: null
+    requires: ["local_references"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::min_desc_ref; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. The doc comment calls it the 'maximum number of positive-branch descendants'; the code uses it as a minimum (corrected descendants >= min_desc_ref, https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L6472-L6474)"
+    since: null
+    deprecated: false
+    description: "Minimum number of descendants (with positive branch lengths) of a subtree with a local reference"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1262-L1278"
+  - name: "min_mut_ref"
+    upstream: "--min-mut-ref"
+    aliases: ["-min-mut-ref"]
+    category: "speed"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 2
+    default_note: null
+    requires: ["local_references"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::min_mut_ref; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor"
+    since: null
+    deprecated: false
+    description: "Minimum number of mutations required for a local reference"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1280-L1296"
+  - name: "min_taxa_parallel_placement"
+    upstream: "--min-taxa-parallel"
+    aliases: ["-min-taxa-parallel"]
+    category: "speed"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1000
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "num_threads != 1 in an OpenMP build"
+    in_process: "api"
+    in_process_note: "public data member Params::min_taxa_parallel_placement; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. The parser reads the next argument without checking that it exists. The parallel search changes the placement order rules (failure limit 3), so it can change the tree"
+    since: null
+    deprecated: false
+    description: "Minimum number of taxa on the tree to enable the parallel placement search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1146-L1160"
+  - name: "samples_per_thread"
+    upstream: "--samples-per-thread"
+    aliases: ["-samples-per-thread"]
+    category: "speed"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 5
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "num_threads != 1 in an OpenMP build"
+    in_process: "api"
+    in_process_note: "public data member Params::num_samples_per_thread; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; chunk size = samples_per_thread * threads (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L720-L722). The parser reads the next argument without checking that it exists"
+    since: null
+    deprecated: false
+    description: "Number of samples processed per thread in the parallel placement search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1162-L1176"
+  - name: "upward_search_extension"
+    upstream: "--upward-search-extend"
+    aliases: ["-upward-search-extend"]
+    category: "speed"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 5
+    default_note: "code default 5 (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L580); the doc comment says 2"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "num_threads != 1 in an OpenMP build"
+    in_process: "api"
+    in_process_note: "public data member Params::upward_search_extension; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor. The parser reads the next argument without checking that it exists"
+    since: null
+    deprecated: false
+    description: "Steps upwards to extend the sequential placement search that starts from the placement found by the parallel search"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1178-L1192"
+  - name: "min_branch_length"
+    upstream: "--min-blength"
+    aliases: ["-min-bl"]
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1e-12
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: "substitutions per site"
+    default: null
+    default_note: "unset (member value -1): the minimum is min_blength_factor / reference length"
+    requires: []
+    excludes: ["min_blength_factor"]
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withFixedMinBlength accepts any value > 0; the parser requires > 1e-12; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect"
+    since: null
+    deprecated: false
+    description: "Set the minimum branch length"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L985-L1001"
+  - name: "min_blength_factor"
+    upstream: "ParamsBuilder::withMinBlengthFactor"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 0.2
+    default_note: "minimum branch length = factor / reference length; ignored when min_branch_length is set"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withMinBlengthFactor (throws when <= 0); read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. No program option"
+    since: null
+    deprecated: false
+    description: "Factor to compute the minimum branch length"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L888"
+  - name: "max_blength_factor"
+    upstream: "ParamsBuilder::withMaxBlengthFactor"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 40
+    default_note: "maximum branch length = factor / reference length"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withMaxBlengthFactor (throws when <= 0); read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. No program option"
+    since: null
+    deprecated: false
+    description: "Factor to compute the maximum branch length"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L899"
+  - name: "min_blength_mid_factor"
+    upstream: "Params::min_blength_mid_factor"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 4.1
+    default_note: "minimum mid-branch length = factor / reference length"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::min_blength_mid_factor; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read once in Tree::setupBlengthThresh() when the Tree is constructed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L286-L322), so a later change has no effect. No program option, no builder method, no validation"
+    since: null
+    deprecated: false
+    description: "Factor for the minimum branch length (mid-branch point) to try for placement"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.h#L526"
+  - name: "alrt"
+    upstream: "--alrt"
+    aliases: ["-alrt", "--branch-support", "-branch-support"]
+    category: "support"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "call Tree::computeBranchSupport() after Tree::infer(); Params::compute_aLRT_SH is read only by runCMAPLE"
+    since: null
+    deprecated: false
+    description: "Compute branch supports (aLRT-SH)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1304-L1310"
+  - name: "alrt_replicates"
+    upstream: "--replicates"
+    aliases: ["-rep"]
+    category: "support"
+    relevance: "report"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1000
+    default_note: null
+    requires: ["alrt"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::computeBranchSupport() argument 'num_replicates' (throws when <= 0)"
+    since: null
+    deprecated: false
+    description: "Set the number of replicates for computing branch supports (aLRT-SH)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1359-L1375"
+  - name: "alrt_epsilon"
+    upstream: "--epsilon"
+    aliases: ["-eps"]
+    category: "support"
+    relevance: "report"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 0.1
+    default_note: "the parser stores half the value in Params::aLRT_SH_half_epsilon (default 0.05) and does not check the range; the API rejects values < 0"
+    requires: ["alrt"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::computeBranchSupport() argument 'epsilon' (throws when < 0)"
+    since: null
+    deprecated: false
+    description: "Set the epsilon value for computing branch supports (aLRT-SH)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1377-L1389"
+  - name: "alrt_allow_replace_tree"
+    upstream: "--replace-intree"
+    aliases: ["-repl-tree"]
+    category: "support"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "program: TRUE without an input tree, FALSE with an input tree unless the flag is given, always FALSE when SPRTA is computed (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/maple/cmaple.cpp#L164-L172); API default TRUE"
+    requires: ["alrt"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::computeBranchSupport() argument 'allow_replacing_ML_tree'; the program's rules above are in runCMAPLE only and must be reproduced by a library caller"
+    since: null
+    deprecated: false
+    description: "Allow CMAPLE to replace the tree by a higher-likelihood NNI neighbor found when computing branch supports"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1045-L1048"
+  - name: "sprta"
+    upstream: "--sprta"
+    aliases: ["-sprta"]
+    category: "support"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "SPRTA changes the search: NORMAL acts as EXHAUSTIVE, the root search always runs, and aLRT may not replace the tree"
+    requires: []
+    excludes: []
+    implies: ["output_nexus=true (program writes <prefix>.treefile.nex, https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/maple/cmaple.cpp#L192)", "alrt_allow_replace_tree=false"]
+    applies_when: null
+    in_process: "api"
+    in_process_note: "needs two consistent settings: ParamsBuilder::withComputeSPRTA (read during placement, https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L998) and the Tree::infer()/applySPR() argument 'compute_SPRTA', which overwrites the member at the start of the SPR step (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L1114-L1115)"
+    since: null
+    deprecated: false
+    description: "Compute SPRTA supports"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1312-L1316"
+  - name: "sprta_zero_branches"
+    upstream: "--sprta-zero-branch"
+    aliases: ["-sprta-zero-branch"]
+    category: "support"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "also makes SPR moves be evaluated at nodes with zero-length branches (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L8014-L8024) and collapses only identical sequences (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L12858-L12859), so it can change the tree"
+    requires: ["sprta"]
+    excludes: []
+    implies: ["sprta_less_info_seqs=true"]
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withComputeSPRTAZeroBranches (sets both compute_SPRTA_zero_length_branches and print_SPRTA_less_info_seqs). The 'requires sprta' check exists only in the parser (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1559-L1564)"
+    since: null
+    deprecated: false
+    description: "Compute SPRTA supports for zero-length branches"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1318-L1326"
+  - name: "sprta_less_info_seqs"
+    upstream: "--sprta-less-info-seqs"
+    aliases: ["-sprta-less-info-seqs"]
+    category: "support"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: ["sprta"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::print_SPRTA_less_info_seqs; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor; read by exportNewick/exportNexus. The 'requires sprta' check exists only in the parser"
+    since: null
+    deprecated: false
+    description: "Print SPRTA supports for less-informative sequences"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1328-L1332"
+  - name: "sprta_alternative_sprs"
+    upstream: "--sprta-other-places"
+    aliases: ["-sprta-other-places"]
+    category: "support"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: ["sprta"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withOutAlterSPR. The program writes <prefix>.treefile.tsv with Tree::exportTSV(), a public member outside the documented API. The 'requires sprta' check exists only in the parser"
+    since: null
+    deprecated: false
+    description: "Output alternative SPRs and their SPRTA supports"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1334-L1338"
+  - name: "sprta_min_support_alt"
+    upstream: "--min-sup-alt"
+    aliases: ["-min-sup-alt"]
+    category: "support"
+    relevance: "report"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 0.01
+    default_note: null
+    requires: ["sprta", "sprta_alternative_sprs"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "public data member Params::min_support_alt_branches; Params is outside the documented API (doxygen \\cond PRIVATE) but its members are public: set the member on the object that ParamsBuilder::build() returns, then pass that object to the Tree constructor"
+    since: null
+    deprecated: false
+    description: "Minimum SPRTA support to output an alternative SPR"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1340-L1357"
+  - name: "num_threads"
+    upstream: "-nt"
+    aliases: ["-c", "-T", "--threads"]
+    category: "threads"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1
+    default_note: "0 means all CPU cores (program value 'AUTO', case-insensitive); the parser rejects other values < 1. With num_threads != 1 the search runs one extra traversal (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L1328) and placement can run in parallel, so the tree can depend on the thread count"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "needs two consistent settings: the num_threads argument of Tree::infer(), doPlacement(), applySPR() and computeBranchSupport() (sets the process-global OpenMP thread count with omp_set_num_threads; throws when < 0, when above the detected cores, or when != 1 in a build without OpenMP), and the public member Params::num_threads (no builder method), which alone decides parallel placement and its chunk size (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L718-L733)"
+    since: null
+    deprecated: false
+    description: "Set the number of threads; AUTO uses all available CPU cores"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1411-L1429"
+  - name: "seed"
+    upstream: "--seed"
+    aliases: ["-seed"]
+    category: "random"
+    relevance: "report"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "microseconds of the current clock time (0 to 999999), so runs are not reproducible by default (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L643-L648)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withRandomSeed (uint64_t; the doc says it throws for negative values, which an unsigned type cannot hold). The parser takes abs() of a 32-bit int. aLRT replicates use (unsigned int) seed + thread id, so only the low 32 bits count (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L10355)"
+    since: null
+    deprecated: false
+    description: "Seed for random generators: aLRT-SH replicates and the output order of less-informative sequences"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1391-L1402"
+  - name: "shuffle_less_info_seqs"
+    upstream: "--no-shuffle-less-info-seqs"
+    aliases: ["-no-shuffle-less-info-seqs"]
+    category: "output"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "the flag sets FALSE; with TRUE the order of the zero-length tips depends only on seed and sequence names"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "ParamsBuilder::withShuffleLessInfoSeqs"
+    since: null
+    deprecated: false
+    description: "Write sequences identical to (or less informative than) another sequence in a pseudo-random order next to it"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1404-L1409"
+  - name: "tree_format"
+    upstream: "--out-mul-tree"
+    aliases: ["-out-mul-tree"]
+    category: "output"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - {value: "BIN", description: "bifurcating: less-informative sequences as a ladder of zero-length branches"}
+      - {value: "MUL", description: "multifurcating: less-informative sequences as a polytomy"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "BIN"
+    default_note: "the flag selects MUL; the program has no flag to select BIN explicitly"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "argument 'tree_type' of Tree::exportNewick()/exportNexus() (Tree::BIN_TREE, Tree::MUL_TREE); Params::tree_format_str is used only by runCMAPLE and the debug tree files"
+    since: null
+    deprecated: false
+    description: "Output the tree in multifurcating format"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1238-L1242"
+  - name: "output_internal_ids"
+    upstream: "--out-internal"
+    aliases: ["-out-int"]
+    category: "output"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::exportNewick() argument 'print_internal_id'"
+    since: null
+    deprecated: false
+    description: "Output IDs of internal nodes"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L886-L892"
+  - name: "show_branch_supports"
+    upstream: "Tree::exportNewick"
+    aliases: []
+    category: "output"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "only after Tree::computeBranchSupport(); otherwise ignored"
+    in_process: "api"
+    in_process_note: "argument 'show_branch_supports' of Tree::exportNewick() and Tree::exportNexus(); no program option (the program always uses TRUE)"
+    since: null
+    deprecated: false
+    description: "Output the aLRT-SH branch supports in the exported tree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.h#L300-L316"
+  - name: "output_nexus"
+    upstream: "--out-nexus"
+    aliases: ["-out-nexus"]
+    category: "output"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::exportNexus() returns the string; the program writes <prefix>.treefile.nex"
+    since: null
+    deprecated: false
+    description: "Also output the tree in NEXUS format"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L872-L877"
+  - name: "output_mat"
+    upstream: "--estimate-MAT"
+    aliases: ["-estimate-MAT"]
+    category: "output"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Tree::exportNexus(tree_type, show_branch_supports, show_mutations=true); the program writes <prefix>.mat.nex and prints to std::cout regardless of the verbose mode"
+    since: null
+    deprecated: false
+    description: "Write a mutation-annotated tree (MAT) to a NEXUS file"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L879-L884"
+  - name: "make_consistent"
+    upstream: "--make-consistent"
+    aliases: ["-consistent"]
+    category: "output"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "call Tree::makeTreeInOutConsistent(), a public member outside the documented API; it collapses zero-branch leaves into less-informative sequences and re-estimates model parameters"
+    since: null
+    deprecated: false
+    description: "Make the processes of outputting then re-inputting a tree give a consistent tree"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1040-L1043"
+  - name: "output_prefix"
+    upstream: "--prefix"
+    aliases: ["-pre"]
+    category: "output"
+    relevance: "environment"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "the alignment path"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "the program writes <prefix>.treefile, .treefile.nex, .treefile.tsv, .mat.nex, .log. In the library, Params::output_prefix (else Params::aln_path, empty in library use) names only the debug tree files written at verbose MAX/DEBUG"
+    since: null
+    deprecated: false
+    description: "Specify a prefix for all output files"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L835-L844"
+  - name: "overwrite"
+    upstream: "--overwrite"
+    aliases: ["-overwrite"]
+    category: "output"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Alignment::write() argument 'overwrite'; the treefile check is in runCMAPLE only"
+    since: null
+    deprecated: false
+    description: "Overwrite output files if existing"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1035-L1038"
+  - name: "output_alignment"
+    upstream: "--out-aln"
+    aliases: ["-out-aln"]
+    category: "output"
+    relevance: "unrelated"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "when set, the program only converts the alignment and stops without inferring a tree (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/maple/cmaple.cpp#L134-L149)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Alignment::write(aln_filename | aln_stream, format, overwrite)"
+    since: null
+    deprecated: false
+    description: "Write the input alignment to a file in MAPLE (default), PHYLIP, or FASTA format"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L846-L856"
+  - name: "output_alignment_format"
+    upstream: "--out-format"
+    aliases: ["-out-format"]
+    category: "output"
+    relevance: "unrelated"
+    type: "enum"
+    items: null
+    values:
+      - {value: "MAPLE", description: "MAPLE format"}
+      - {value: "PHYLIP", description: "PHYLIP format"}
+      - {value: "FASTA", description: "FASTA format"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "MAPLE"
+    default_note: "AUTO parses but Alignment::write() throws for it"
+    requires: ["output_alignment"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "Alignment::write() argument 'format' (Alignment::IN_MAPLE, IN_PHYLIP, IN_FASTA)"
+    since: null
+    deprecated: false
+    description: "Specify the format (MAPLE/PHYLIP/FASTA) to output the alignment with --out-aln"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L858-L870"
+  - name: "output_testing"
+    upstream: "--output-testing"
+    aliases: ["-out-test"]
+    category: "other"
+    relevance: "unrelated"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "parsed into Params::output_testing and never read anywhere in the code"
+    since: null
+    deprecated: false
+    description: "Path to output testing codes"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1250-L1260"
+  - name: "verbose"
+    upstream: "-v"
+    aliases: ["--verbose"]
+    category: "logging"
+    relevance: "environment"
+    type: "enum"
+    items: null
+    values:
+      - {value: "QUIET", description: "no messages except errors"}
+      - {value: "MIN", description: "minimal messages"}
+      - {value: "MED", description: "common messages (progress)"}
+      - {value: "MAX", description: "more messages; writes debug tree files"}
+      - {value: "DEBUG", description: "all messages; writes debug tree files"}
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "MED"
+    default_note: "matched case-insensitively"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "process-global variable cmaple::verbose_mode (enum cmaple::VerboseMode VB_QUIET, VB_MIN, VB_MED, VB_MAX, VB_DEBUG), shared by all trees and threads. At MAX and DEBUG the library writes <prefix>_init.treefile, _shallow_search.treefile, _topo.treefile, _opt_blengths.treefile into the working directory (https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/tree/tree.cpp#L965-L986). Messages go to std::cout: infer(), applySPR(), computeBranchSupport() redirect the global std::cout buffer to their out_stream argument while they run; warnings (outWarning) and Model construction messages use std::cout"
+    since: null
+    deprecated: false
+    description: "Set the verbose mode (QUIET/MIN/MED/MAX/DEBUG)"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L912-L934"
+  - name: "max_subs_per_site"
+    upstream: "--max-subs"
+    aliases: ["-max-subs"]
+    category: "other"
+    relevance: "report"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 0.067
+    default_note: "the program only prints a warning when the check fails"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "argument 'max_subs_per_site' of cmaple::isEffective(aln, max_subs_per_site, mean_subs_per_site), which throws when it is below mean_subs_per_site"
+    since: null
+    deprecated: false
+    description: "Maximum substitutions per site (per sequence) for which CMAPLE is effective"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1089-L1106"
+  - name: "mean_subs_per_site"
+    upstream: "--mean-subs"
+    aliases: ["-mean-subs"]
+    category: "other"
+    relevance: "report"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 0.02
+    default_note: "must not exceed max_subs_per_site (isEffective throws; the program then exits)"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "argument 'mean_subs_per_site' of cmaple::isEffective()"
+    since: null
+    deprecated: false
+    description: "Mean substitutions per site for which CMAPLE is effective"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L1108-L1125"
+  - name: "help"
+    upstream: "-h"
+    aliases: ["--help", "-?"]
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "prints the usage text and calls exit(0); with no arguments at all the program prints a quick-start guide and exits"
+    since: null
+    deprecated: false
+    description: "Print help usages"
+    source: "https://github.com/iqtree/cmaple/blob/6942674807f2e3d5471360cdf0ff19aa13314293/utils/tools.cpp#L805-L810"

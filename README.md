@@ -36,6 +36,8 @@ The CMAPLE archives read the model name (`JC`, `GTR`, or `UNREST`) and no option
 
 The IQ-TREE archives call the library entry of IQ-TREE (`build_tree()` of `main/libiqtree_fun.h`, through the C++ entry `build_tree_with_exceptions()` of patch 0003) with the sequences as DNA, the model string, the seed, the thread count, and the options of the request joined with spaces, which IQ-TREE reads as its command-line options. The model is a DNA substitution model (`JC`, `F81`, `K2P`, `HKY`, `TNe`, `TN`, `K3P`, `K3Pu`, `TPM2`, `TPM2u`, `TPM3`, `TPM3u`, `TIMe`, `TIM`, `TIM2e`, `TIM2`, `TIM3e`, `TIM3`, `TVMe`, `TVM`, `SYM`, `GTR`) followed in this order by the optional `+F`, `+I`, and `+G<n>` or `+R<n>` (n >= 2), such as `GTR+F+I+G4`; model selection (`MF`, `MFP`, `TEST`) and every other model return `TT_STATUS_INVALID_PARAMETERS`. The options are `-ninit <count>`, `-n <count>`, `--epsilon <number above 0 and up to 1>`, and `--polytomy`, each at most once; every other option returns `TT_STATUS_INVALID_PARAMETERS`, because IQ-TREE has options that read or write files or end the process. IQ-TREE takes seeds below 2^31. An error of IQ-TREE gets the status of the stage in which it happens: `TT_STATUS_INVALID_PARAMETERS` while it reads the options or builds the model, `TT_STATUS_INVALID_INPUT` while it reads the alignment, `TT_STATUS_INTERNAL` during the start trees and the search. The threads of IQ-TREE change its results also at a fixed thread count (seeds per thread under a dynamic schedule, likelihood sums in thread order), so the OpenMP archive can give another tree on each call; the single-threaded archive gives the same tree for the same request.
 
+The options of each library at its pinned commit are listed in `pins/<library>.options.yaml`: per option its upstream flag, type, range, default, the conditions under which it applies, and what calling the library in-process needs for it. These catalogs are the reference for adding an option to the interface.
+
 ## Archives
 
 Each target has one archive per library and variant, one runtime archive per module, and on the targets whose OpenMP archives link libomp a copy of it:
@@ -46,24 +48,24 @@ Each target has one archive per library and variant, one runtime archive per mod
 
 The variants, with the flavor of their archive names and the suffix of their library and pkg-config names. "omp" always marks OpenMP, and "mt" always marks a WebAssembly module with threads:
 
-| Variant  | Flavor    | Suffix | Targets     | Runtime archive | Library threads                          |
-| -------- | --------- | ------ | ----------- | --------------- | ---------------------------------------- |
-| `plain`  |           |        | all         | plain           | 1                                        |
-| `omp`    | `-omp`    | `_omp` | Linux, macOS | plain          | OpenMP, with LLVM libomp                 |
-| `mt`     | `-mt`     |        | WebAssembly | `-mt`           | 1, in a module with threads              |
-| `mt-omp` | `-mt-omp` | `_omp` | WebAssembly | `-mt`           | OpenMP, with the libopenmp of Emscripten |
+| Variant  | Flavor    | Suffix | Targets      | Runtime archive | Library threads                          |
+| -------- | --------- | ------ | ------------ | --------------- | ---------------------------------------- |
+| `plain`  |           |        | all          | plain           | 1                                        |
+| `omp`    | `-omp`    | `_omp` | Linux, macOS | plain           | OpenMP, with LLVM libomp                 |
+| `mt`     | `-mt`     |        | WebAssembly  | `-mt`           | 1, in a module with threads              |
+| `mt-omp` | `-mt-omp` | `_omp` | WebAssembly  | `-mt`           | OpenMP, with the libopenmp of Emscripten |
 
 The objects of the `mt` module are compiled with atomics (`-pthread`), which `wasm-ld` requires for shared memory. WebAssembly archive names carry the Emscripten version after the target (`wasm32-unknown-emscripten.6.0.13`).
 
 The runtimes ship once per module beside the library archives and never inside them, because two archives that each carry a runtime leave the copy that the linker takes to the link order:
 
-| Target                      | Runtime archive                                                       |
-| --------------------------- | --------------------------------------------------------------------- |
-| Linux (gnu and musl)        | `libstdc++.a` of GCC 16.2.0 (crosstool-NG toolchain) and zlib 1.3.2   |
-| macOS                       | zlib 1.3.2; the programs load the libc++ of macOS                     |
-| `*-pc-windows-gnullvm`      | `libc++.a` and `libunwind.a` of llvm-mingw 23.1.4, and zlib 1.3.2     |
-| `x86_64-win7-windows-gnu`   | `libstdc++.a` of MinGW GCC 16.2.0, and zlib 1.3.2                     |
-| `wasm32-unknown-emscripten` | zlib 1.3.2; Emscripten links its own libc++ and libc++abi             |
+| Target                      | Runtime archive                                                     |
+| --------------------------- | ------------------------------------------------------------------- |
+| Linux (gnu and musl)        | `libstdc++.a` of GCC 16.2.0 (crosstool-NG toolchain) and zlib 1.3.2 |
+| macOS                       | zlib 1.3.2; the programs load the libc++ of macOS                   |
+| `*-pc-windows-gnullvm`      | `libc++.a` and `libunwind.a` of llvm-mingw 23.1.4, and zlib 1.3.2   |
+| `x86_64-win7-windows-gnu`   | `libstdc++.a` of MinGW GCC 16.2.0, and zlib 1.3.2                   |
+| `wasm32-unknown-emscripten` | zlib 1.3.2; Emscripten links its own libc++ and libc++abi           |
 
 The pkg-config file of a library requires the runtime of the same release, so `pkg-config --static --libs tt_cmaple` prints both, in link order.
 

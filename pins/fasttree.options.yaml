@@ -1,0 +1,1533 @@
+# The options of FastTree at the commit of pins/fasttree.yaml: the reference for exposing an
+# option through the tt_build.h interface. Each option names its upstream flag,
+# type, range, default, and what calling the library in-process needs for it.
+tool: "fasttree"
+upstream:
+  repository: "https://github.com/morgannprice/fasttree"
+  commit: "a780aa4f6a18791ea76c04afaf37aafe43e51d59"
+  version: "2.2.0"
+sources:
+  - "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L352-L391  (common usage text, char *usage)"
+  - "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L393-L544  (expert usage text, char *expertUsage)"
+  - "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1660-L1945  (argument parser and post-parse checks in main)"
+  - "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L822-L897  (option globals and their defaults)"
+  - "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L2086-L2525  (per-alignment pipeline: how each option is used)"
+  - "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/ChangeLog.txt  (versions that added options)"
+  - "https://morgannprice.github.io/fasttree/  (upstream documentation, fetched 2026-12-04)"
+options:
+  - name: "alignment"
+    upstream: "[alignment_file] (last positional argument)"
+    aliases: []
+    category: "input"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Standard input when no file is given."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Must be the last argument; any argument after it makes FastTree print the usage text and exit(1) (FastTree.c:1915-1919)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Input patch: the parser keeps only the file name and the code opens it with `fopen` (FastTree.c:2063); the patch must accept the alignment (FASTA or interleaved PHYLIP, detected by a leading '>') as an in-memory buffer (for example a `FILE*` from `fmemopen`) instead of a path."
+    since: null
+    deprecated: false
+    description: "Alignment in FASTA or interleaved PHYLIP format; FastTree reads standard input if no alignment file is given."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1936"
+  - name: "n_alignments"
+    upstream: "-n"
+    aliases: []
+    category: "input"
+    relevance: "unrelated"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Interleaved PHYLIP input with several alignments in one file (documentation: PHYLIP only)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Not needed for one tree per call; the loop over alignments (FastTree.c:2086) is the only consumer."
+    since: null
+    deprecated: false
+    description: "Read in multiple alignments (for example from SEQBOOT) and write one tree per line; -intree then reads one tree per alignment and -constraints one constraint alignment per alignment."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1729"
+  - name: "quote_names"
+    upstream: "-quote"
+    aliases: []
+    category: "input"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "FASTA input only."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.1.4"
+    deprecated: false
+    description: "Allow spaces, commas, parentheses and colons (but not ') in sequence names and quote names in the output tree; FastTree cannot read such trees back with -intree."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1736"
+  - name: "sequence_type"
+    upstream: "-nt"
+    aliases: []
+    category: "data_type"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - value: "protein"
+        description: "Default (no flag): 20 amino acid codes"
+      - value: "nucleotide"
+        description: "-nt: 4 nucleotide codes; U is read as T"
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "protein"
+    default_note: "No automatic detection: FastTree only warns when the character composition does not fit the chosen type (FastTree.c:2643-2648)."
+    requires: []
+    excludes: []
+    implies: ["nomatrix=true unless matrix is set (no default nucleotide distance matrix, FastTree.c:1923-1924)"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "By default FastTree expects protein alignments; use -nt for nucleotides."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1738"
+  - name: "distance_matrix"
+    upstream: "-matrix"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "BLOSUM45-derived matrix for protein; none (Jukes-Cantor or %different) for nucleotides."
+    requires: []
+    excludes: ["nomatrix"]
+    implies: []
+    applies_when: "Minimum-evolution phase only (NJ, ME NNIs, SPRs, ME supports, -makematrix); -trans sets the ML matrix. The header must list the codes of the chosen sequence type."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Input patch: the value is a file prefix and `ReadDistanceMatrix` (FastTree.c:4727) opens three files <prefix>.distances, <prefix>.inverses and <prefix>.eigenvalues with `fopen`; the patch must accept the matrix, its eigen-inverse and its eigenvalues from memory."
+    since: null
+    deprecated: false
+    description: "Use a distance matrix from the files with this prefix instead of the default amino acid dissimilarity matrix."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1724"
+  - name: "nomatrix"
+    upstream: "-nomatrix"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Effectively true for nucleotides without -matrix (FastTree.c:1923-1924)."
+    requires: []
+    excludes: ["distance_matrix"]
+    implies: []
+    applies_when: "Minimum-evolution phase only."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Use %different instead of a distance matrix as the uncorrected distance (FastTree exits with an error if -matrix is also given)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1727"
+  - name: "raw_distances"
+    upstream: "-rawdist"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Minimum-evolution phase only (ME NNIs, SPRs, supports, -makematrix); FastTree does not log-correct distances during neighbor joining in any case."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Turn the log-correction of distances off, or use %different instead of Jukes-Cantor for nucleotides."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1703"
+  - name: "logdist"
+    upstream: "-logdist"
+    aliases: []
+    category: "model"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "Log-correction is always on unless -rawdist is set; the flag only prints a warning."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: true
+    description: "Obsolete: log-corrected distances are on by default; the flag prints a warning and changes nothing."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1701"
+  - name: "pseudocount_weight"
+    upstream: "-pseudo"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0.0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 0.0
+    default_note: "0 means off. The bare flag sets 1.0. The parser consumes the next argument as the weight only if it starts with a digit (so '.5' is not taken as a weight and becomes the alignment file name) (FastTree.c:1820)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Minimum-evolution distances only (FastTree.c:1088-1089, 4063)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.0.2"
+    deprecated: false
+    description: "Use pseudocounts to estimate distances between sequences with little or no overlap; recommended for highly gapped sequences."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1819-L1829"
+  - name: "gtr"
+    upstream: "-gtr"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Without -gtr, nucleotide ML uses Jukes-Cantor."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Nucleotide (-nt) only; silently ignored for protein alignments."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.0.0"
+    deprecated: false
+    description: "Generalized time-reversible model instead of Jukes-Cantor; base frequencies come from the alignment and the rates are optimized once before the site rate categories are selected."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1864"
+  - name: "lg"
+    upstream: "-lg"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Default amino acid ML model is JTT (Jones-Taylor-Thornton 1992). Precedence when several are given: -trans, then -lg, then -wag (FastTree.c:2176-2179)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Protein only; silently ignored with -nt."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.1.9"
+    deprecated: false
+    description: "Le-Gascuel 2008 model instead of the default JTT model."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1860"
+  - name: "wag"
+    upstream: "-wag"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Ignored if -lg or -trans is also given (FastTree.c:2176-2179)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Protein only; silently ignored with -nt."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.1.4"
+    deprecated: false
+    description: "Whelan-And-Goldman 2001 model instead of the default JTT model."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1862"
+  - name: "transition_matrix"
+    upstream: "-trans"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: "Tab-delimited file: header A R N D C Q E G H I L K M F P S T W Y V *; 20 rows named in the same order; the * column holds the stationary distribution (FastTree.c:10047)."
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Overrides -lg and -wag (FastTree.c:2176)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Protein only; FastTree exits with an error for -nt (FastTree.c:1925-1928). ML phase only."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Input patch: the parser keeps only the file name and the code opens it with `fopen` (FastTree.c:10052); the patch must accept the transition matrix as an in-memory buffer (for example a `FILE*` from `fmemopen`) instead of a path. `ReadAATransitionMatrix` also keeps static buffers, which makes it non-reentrant."
+    since: "2.1.11"
+    deprecated: false
+    description: "Use the transition matrix (and stationary distribution) from this file for maximum-likelihood computations."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1866"
+  - name: "gtr_rates"
+    upstream: "-gtrrates"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "list"
+    items: "number"
+    values: null
+    pattern: null
+    minimum: 1e-05
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Without the flag, rates start at 1 and are optimized (with -gtr). With the flag they stay fixed. List order: ac ag at cg ct gt; values are not normalized."
+    requires: []
+    excludes: []
+    implies: ["gtr=true", "gtr_frequencies fixed at 0.25 each unless gtr_frequencies is given (FastTree.c:2180-2181; the empirical frequencies are used only when the rates are optimized)"]
+    applies_when: "Nucleotide (-nt) only; ignored for protein. Needs exactly 6 values."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.0.0"
+    deprecated: false
+    description: "Set the six GTR exchange rates (ac ag at cg ct gt); each value must be at least 1e-5."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1869-L1879"
+  - name: "gtr_frequencies"
+    upstream: "-gtrfreq"
+    aliases: []
+    category: "frequencies"
+    relevance: "build"
+    type: "list"
+    items: "number"
+    values: null
+    pattern: null
+    minimum: 1e-05
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Without the flag, -gtr uses the alignment's base counts plus 1 pseudocount each (FastTree.c:5886-5896). List order: A C G T. The sum must be within 0.01 of 1; the values are then divided by their sum."
+    requires: []
+    excludes: []
+    implies: ["gtr=true"]
+    applies_when: "Nucleotide (-nt) only; ignored for protein. Needs exactly 4 values."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.0.0"
+    deprecated: false
+    description: "Set fixed GTR base frequencies (A C G T); the rates are still optimized unless -gtrrates is given."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1880-L1898"
+  - name: "rate_categories"
+    upstream: "-cat"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 20
+    default_note: "Rates are spaced geometrically from 1/n to n (FastTree.c:5972-5983); each site gets its most likely category with a gamma(3, 1/3) prior. 1 means constant rates."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "ML phase only (not with -noml unless -mllen)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.0.0"
+    deprecated: false
+    description: "Specify the number of rate categories of sites (CAT approximation)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1851-L1857"
+  - name: "nocat"
+    upstream: "-nocat"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: ["rate_categories=1"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "No CAT model (just 1 rate category); same as -cat 1, the later flag wins."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1858"
+  - name: "gamma"
+    upstream: "-gamma"
+    aliases: []
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Uses the same number of categories as -cat (20 by default); no effect with -nocat or without an ML phase (FastTree.c:2438)."
+    requires: ["rate_categories>1", "ML phase (ml_nni_rounds != 0 or ml_lengths)"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.1.0"
+    deprecated: false
+    description: "After the final optimization of branch lengths under CAT, optimize the gamma shape and a scale factor, report the discrete-gamma likelihood, and rescale all branch lengths; with -log also write per-site likelihoods."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1902"
+  - name: "start_tree"
+    upstream: "-intree"
+    aliases: []
+    category: "start_tree"
+    relevance: "build"
+    type: "tree"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Without a start tree FastTree builds one with its heuristic neighbor joining."
+    requires: []
+    excludes: ["start_tree_for_all"]
+    implies: []
+    applies_when: "Leaf names must match the alignment; with -n, one tree per alignment is read in sequence."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Input patch: the parser keeps only the file name and the code opens it with `fopen` (FastTree.c:2079); the patch must accept the Newick start tree as an in-memory buffer (for example a `FILE*` from `fmemopen`) instead of a path. `ReadTree` reads tokens from that `FILE*` (FastTree.c:3302)."
+    since: "1.0.5"
+    deprecated: false
+    description: "Read the starting tree from a Newick file; branch lengths in it are ignored, and identical sequences are collapsed to one position."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1740"
+  - name: "start_tree_for_all"
+    upstream: "-intree1"
+    aliases: []
+    category: "start_tree"
+    relevance: "unrelated"
+    type: "tree"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: ["start_tree"]
+    implies: []
+    applies_when: "Only differs from -intree with -n > 1. Both flags write the same variable; -intree after -intree1 keeps the rewind flag (FastTree.c:1740-1746)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Input patch: the parser keeps only the file name and the code opens it with `fopen` (FastTree.c:2079); the patch must accept the Newick start tree as an in-memory buffer (for example a `FILE*` from `fmemopen`) instead of a path. The rewind uses `fseek` (FastTree.c:2194), which also works on `fmemopen` streams."
+    since: "1.0.5"
+    deprecated: false
+    description: "Read the same starting tree for each alignment (fast global bootstrap with -n)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1743"
+  - name: "join_weighting"
+    upstream: "-nj | -bionj"
+    aliases: []
+    category: "start_tree"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - value: "nj"
+        description: "-nj: unweighted (balanced) neighbor-joining (default)"
+      - value: "bionj"
+        description: "-bionj: weighted joins as in BIONJ; FastTree also weights joins during ME NNIs"
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "nj"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Choose unweighted neighbor-joining joins or BIONJ-like weighted joins (also applied in NNIs)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1747-L1750"
+  - name: "slow"
+    upstream: "-slow"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: ["fastest"]
+    implies: ["top_hits_multiplier=0 (applied after parsing, FastTree.c:1942-1944)"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Exhaustive search for the best join (like NJ or BIONJ, but different gap handling)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1712"
+  - name: "fastest"
+    upstream: "-fastest"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Also skips the ML split test when support is off (FastTree.c:2434) and turns off local hill-climbing in NJ."
+    requires: []
+    excludes: ["slow"]
+    implies: ["top_hits_refresh=0.5 (overwrites an earlier -refresh)", "second_level_top_hits=true (an earlier -no2nd is overwritten)", "top_hits_close=0.99 when not set and N >= 50000 (FastTree.c:7726)"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Speed up the neighbor joining phase and reduce memory: search only the visible set, update out-distances lazily; recommended for > 50,000 sequences."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1714-L1717"
+  - name: "second_level_top_hits"
+    upstream: "-2nd | -no2nd"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "true with -fastest unless -no2nd comes after -fastest."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.1.0"
+    deprecated: false
+    description: "Turn the 2nd-level top-hits heuristic on (-2nd) or off (-no2nd); it reduces memory and time with marginal loss of tree quality."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1718-L1721"
+  - name: "top_hits_multiplier"
+    upstream: "-topm"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0.0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1.0
+    default_note: "0 (or any value <= 0) turns the top-hits heuristic off; the parser does not validate the value. -slow sets it to 0."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Set the top-hit list size to parameter*sqrt(N)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1765"
+  - name: "top"
+    upstream: "-top"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: null
+    requires: []
+    excludes: []
+    implies: ["top_hits_multiplier=1.0 if it is below 0.01 at that point of the argument list"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Use the top-hit list heuristic (default); resets the multiplier to 1.0 after -notop."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1760-L1762"
+  - name: "notop"
+    upstream: "-notop"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: ["top_hits_multiplier=0"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Turn the top-hits heuristic off and compare all leaves and all new joined nodes to each other."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1763"
+  - name: "top_hits_close"
+    upstream: "-close"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0.0
+    maximum: 1.0
+    exclusive_minimum: true
+    exclusive_maximum: true
+    unit: null
+    default: null
+    default_note: "Computed: log2(N)/(log2(N)+2), or 0.99 with -fastest and N >= 50000 (FastTree.c:7724-7732). The expert usage shows 0.75."
+    requires: ["top_hits_multiplier>0 at the point in the argument list where -close appears (FastTree.c:1771)"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Modify the close heuristic for top hits; lower is more conservative."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1768-L1778"
+  - name: "top_hits_refresh"
+    upstream: "-refresh"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0.0
+    maximum: 1.0
+    exclusive_minimum: true
+    exclusive_maximum: true
+    unit: null
+    default: 0.8
+    default_note: "0.5 with -fastest; -fastest after -refresh overwrites the value."
+    requires: ["top_hits_multiplier>0 at the point in the argument list where -refresh appears (FastTree.c:1782)"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Compare a joined node to all other nodes if its top-hit list is shorter than this fraction of the desired length."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1779-L1789"
+  - name: "nni_rounds"
+    upstream: "-nni"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "4*log2(N) rounded, with N the number of unique sequences (FastTree.c:2214); internal sentinel -1. Rounds stop early when no NNI changes the tree. The parser does not validate the value; negative values other than -1 mean no NNIs."
+    requires: []
+    excludes: []
+    implies: ["spr_rounds=0 when the value is 0 (an -spr after it overrides)"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Set the number of rounds of minimum-evolution nearest-neighbor interchanges."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1790-L1794"
+  - name: "spr_rounds"
+    upstream: "-spr"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 2
+    default_note: "The parser does not validate the value. SPR rounds are interleaved with the ME NNI rounds (FastTree.c:2242)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.1.0"
+    deprecated: false
+    description: "Set the number of rounds of minimum-evolution subtree-prune-regraft moves."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1795"
+  - name: "spr_length"
+    upstream: "-sprlength"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 10
+    default_note: "The parser does not validate the value; values below 1 skip the SPR moves (FastTree.c:6717)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.1.0"
+    deprecated: false
+    description: "Set the maximum length of an SPR move."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1798"
+  - name: "ml_nni_rounds"
+    upstream: "-mlnni"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "2*log2(N) rounded, with N the number of unique sequences (FastTree.c:2216); internal sentinel -1. Rounds stop after convergence plus one final round without heuristics. 0 turns ML NNIs off."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.9.0"
+    deprecated: false
+    description: "Set the number of rounds of maximum-likelihood NNIs."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1801"
+  - name: "noml"
+    upstream: "-noml"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Does not clear -mllen. Without ML, branch lengths are minimum-evolution lengths (can be negative) and support values are ME local bootstrap."
+    requires: []
+    excludes: []
+    implies: ["ml_nni_rounds=0"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.9.0"
+    deprecated: false
+    description: "Turn off maximum likelihood."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1804"
+  - name: "ml_lengths"
+    upstream: "-mllen"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Up to round(log2(N)) rounds of ML branch-length optimization (FastTree.c:2328). With -intree -nome it optimizes branch lengths on a fixed topology."
+    requires: []
+    excludes: []
+    implies: ["ml_nni_rounds=0 (an -mlnni after it overrides)"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.0.0"
+    deprecated: false
+    description: "Optimize ML branch lengths without ML NNIs."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1806"
+  - name: "nome"
+    upstream: "-nome"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "ME branch lengths are still computed (FastTree.c:2267)."
+    requires: []
+    excludes: []
+    implies: ["nni_rounds=0", "spr_rounds=0"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.9.0"
+    deprecated: false
+    description: "Turn off minimum-evolution NNIs and SPRs (recommended when refining a start tree with ML NNIs)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1809"
+  - name: "ml_accuracy"
+    upstream: "-mlacc"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1
+    default_note: "1 optimizes the 5 quartet branches a 2nd time only when the NNI is close; 2 or more always optimizes all 5 branches, in that many rounds. Also sets the rounds of GTR rate optimization (FastTree.c:5900)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.9.0"
+    deprecated: false
+    description: "Set how thoroughly the branch lengths of each quartet are optimized during ML NNIs."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1840-L1846"
+  - name: "slow_nni"
+    upstream: "-slownni"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "2.0.0"
+    deprecated: false
+    description: "Turn off the heuristics that skip constant subtrees (affects both ML and ME NNIs)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1722"
+  - name: "approximate_posteriors"
+    upstream: "-approxml"
+    aliases: ["-mlapprox"]
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Protein ML only (FastTree.c:5105)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Use approximate instead of exact posterior distributions for amino acids during ML (not in the usage text)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1849"
+  - name: "exact_posteriors"
+    upstream: "-exactml"
+    aliases: ["-mlexact"]
+    category: "speed"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "Exact posteriors are the default; the flag only prints a message."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: true
+    description: "Obsolete: exact posteriors are the default now."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1847"
+  - name: "constraints"
+    upstream: "-constraints"
+    aliases: []
+    category: "constraints"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: "Alignment (FASTA or PHYLIP) with values 0, 1 and -; each column of 0s and 1s defines a constrained split; not all sequences need be present; fewer than 4 sequences: ignored with a warning (FastTree.c:2163)."
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "With -n, one constraint alignment per input alignment is read in sequence; -quote applies to its names."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Input patch: the parser keeps only the file name and the code opens it with `fopen` (FastTree.c:2070); the patch must accept the constraint alignment as an in-memory buffer (for example a `FILE*` from `fmemopen`) instead of a path."
+    since: "1.0.3"
+    deprecated: false
+    description: "Constrain the topology search with splits from a constraint alignment; some constraints may be violated."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1830"
+  - name: "constraint_weight"
+    upstream: "-constraintWeight"
+    aliases: []
+    category: "constraints"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0.0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 100.0
+    default_note: null
+    requires: ["constraints"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: "1.0.3"
+    deprecated: false
+    description: "How strongly to weight the constraints; 1 means a penalty of 1 in tree length (or log-likelihood) for violating a constraint."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1833-L1839"
+  - name: "support_resamples"
+    upstream: "-boot"
+    aliases: []
+    category: "support"
+    relevance: "report"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1000
+    default_note: "0 turns support values off; the parser does not validate the value, and negative values act as 0. With ML: SH-like local supports from this many resamples; with -noml: minimum-evolution local bootstrap. Memory: 8 * resamples * alignment length bytes (documentation)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Set the number of resamples for the local support values."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1751"
+  - name: "nosupport"
+    upstream: "-nosupport"
+    aliases: ["-noboot"]
+    category: "support"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: ["support_resamples=0"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged."
+    since: null
+    deprecated: false
+    description: "Do not compute support values."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1754"
+  - name: "seed"
+    upstream: "-seed"
+    aliases: []
+    category: "random"
+    relevance: "report"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Without -seed the Knuth generator seeds itself with 314159 at first use (FastTree.c:9234), so single-threaded runs are reproducible. Read with atol; the generator uses the value modulo 2^30."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Only the column resampling for support values uses random numbers (FastTree.c:6974)."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. RNG patch: the generator state `ran_x` and `ran_arr_ptr` are globals (FastTree.c:9169, 9190-9192); the patch must reseed them at each call, else an unseeded call continues the stream of the previous call in the same process."
+    since: null
+    deprecated: false
+    description: "Initialize the random number generator."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1756-L1759"
+  - name: "output_tree"
+    upstream: "-out"
+    aliases: []
+    category: "output"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Standard output."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Output patch: the tree is written with `PrintNJ(fpOut, ...)` (FastTree.c:2508) to `stdout` or the `-out` file; the patch must return the Newick string (for example through `open_memstream`) instead of writing a file or `stdout`."
+    since: "2.1.5"
+    deprecated: false
+    description: "Write the output Newick tree to this file instead of standard output (ignored by -makematrix, which always prints to standard output)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1904-L1910"
+  - name: "log_file"
+    upstream: "-log"
+    aliases: []
+    category: "logging"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Log patch: `fopen(logfile, \"w\")` (FastTree.c:1948) truncates the file; the log holds the command line, intermediate trees, model parameters, per-site rates and, with -gamma, per-site likelihoods. The patch must write to an in-memory stream or a callback."
+    since: "2.0.0"
+    deprecated: false
+    description: "Save intermediate trees, settings, and model details (per-site rates; per-site likelihoods with -gamma) to this file."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1899"
+  - name: "quiet"
+    upstream: "-quiet"
+    aliases: []
+    category: "logging"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: ["verbose=0", "progress=false"]
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Logging patch: messages go to `stderr` with `fprintf` and `ProgressReport` (FastTree.c:2529); the patch must route them to a callback or drop them, because `stderr` belongs to the host process."
+    since: null
+    deprecated: false
+    description: "Do not write to standard error during normal operation (no progress indicator, options summary, or likelihood values); warnings and errors are still written."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1707-L1709"
+  - name: "progress"
+    upstream: "-nopr"
+    aliases: []
+    category: "logging"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: true
+    default_note: "-nopr sets false. The progress line ends with a carriage return when stderr is a terminal (FastTree.c:2550)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Logging patch: messages go to `stderr` with `fprintf` and `ProgressReport` (FastTree.c:2529); the patch must route them to a callback or drop them, because `stderr` belongs to the host process."
+    since: null
+    deprecated: false
+    description: "Write the progress indicator to standard error; -nopr turns it off."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1710"
+  - name: "verbose"
+    upstream: "-verbose"
+    aliases: []
+    category: "logging"
+    relevance: "environment"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1
+    default_note: "0 is the same as -quiet without -nopr. Higher values print more internal detail (checks at >1, >2, >5, >10)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Logging patch: messages go to `stderr` with `fprintf` and `ProgressReport` (FastTree.c:2529); the patch must route them to a callback or drop them, because `stderr` belongs to the host process."
+    since: null
+    deprecated: false
+    description: "Set the verbosity of the messages to standard error (not in the usage text)."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1705"
+  - name: "make_matrix"
+    upstream: "-makematrix"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: "Uses -nt, -matrix/-nomatrix, -rawdist, -n; all tree options are ignored."
+    in_process: "patch"
+    in_process_note: "Entry patch: FastTree has no library interface, so `main` (FastTree.c:1660) must become a callable function that resets the option globals (FastTree.c:822-897) and the per-call state at each call and returns an error instead of calling `exit(1)`; after that patch this flag passes through the existing argv parser unchanged. Output patch: the matrix is printed with `printf` to `stdout` (FastTree.c:2118-2130), so the patch must also redirect it."
+    since: null
+    deprecated: false
+    description: "Print a PHYLIP distance matrix of the alignment instead of building a tree."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1699"
+  - name: "help"
+    upstream: "-help"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "Prints the usage text and calls exit(0) (FastTree.c:1813-1814); not useful in-process."
+    since: null
+    deprecated: false
+    description: "Print the common usage text and exit."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1812-L1814"
+  - name: "expert"
+    upstream: "-expert"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "Prints the expert usage text and calls exit(0) (FastTree.c:1816-1818); not useful in-process."
+    since: null
+    deprecated: false
+    description: "Print the detailed usage text and exit."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L1815-L1818"
+  - name: "single_precision"
+    upstream: "-DUSE_SINGLE (compile flag)"
+    aliases: []
+    category: "other"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Double precision is the default since 2.2.0. Single precision raises the ML minimum branch length from 5e-9 to 5e-4 and the length tolerance from 1e-9 to 1e-4 (FastTree.c:873-885) and halves memory."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "Compile-time: chosen when the static archive is built, with no run-time switch; compile flag `-DUSE_SINGLE` (without it `USE_DOUBLE` is defined, FastTree.c:316-318)."
+    since: "2.2.0"
+    deprecated: false
+    description: "Use single-precision floating point instead of double precision."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L308-L318"
+  - name: "no_sse"
+    upstream: "-DNO_SSE (compile flag)"
+    aliases: []
+    category: "other"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "SSE3 code is used only with USE_SINGLE when the compiler defines __SSE__ (FastTree.c:320-322)."
+    requires: ["single_precision"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "Compile-time: chosen when the static archive is built, with no run-time switch; compile flag `-DNO_SSE`."
+    since: "2.0.0"
+    deprecated: false
+    description: "Do not use SSE3 instructions in the single-precision build."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L320-L322"
+  - name: "openmp"
+    upstream: "-DOPENMP -fopenmp (compile flags)"
+    aliases: []
+    category: "other"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "With OpenMP the top-hits phase becomes non-deterministic and the star-topology test in ML NNIs is off, so trees can differ from the single-threaded build and between runs (FastTree.c:279-286)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "Compile-time: chosen when the static archive is built, with no run-time switch; compile flags `-DOPENMP -fopenmp`; the OpenMP runtime then shares the process with the host's own thread pool."
+    since: "2.1.0"
+    deprecated: false
+    description: "Build the multi-threaded FastTreeMP variant."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L303-L306"
+  - name: "track_memory"
+    upstream: "-DTRACK_MEMORY (compile flag)"
+    aliases: []
+    category: "other"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: "Reports memory use through mallinfo; slows FastTree down and is wrong above 4 GB (FastTree.c:50-52)."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "Compile-time: chosen when the static archive is built, with no run-time switch; compile flag `-DTRACK_MEMORY`."
+    since: null
+    deprecated: false
+    description: "Report detailed memory usage."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L50-L52"
+  - name: "threads"
+    upstream: "OMP_NUM_THREADS (environment variable)"
+    aliases: []
+    category: "threads"
+    relevance: "environment"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "OpenMP runtime default (usually all cores). The ML phase uses at most 3 threads (FastTree.c:273)."
+    requires: ["openmp"]
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "patch"
+    in_process_note: "Threads patch: FastTree never sets the thread count; it reads `omp_get_max_threads()` (FastTree.c:8756). The environment variable is process-wide, so the patch must call `omp_set_num_threads` (or pass `num_threads` clauses) at each call."
+    since: null
+    deprecated: false
+    description: "Number of OpenMP threads for FastTreeMP."
+    source: "https://github.com/morgannprice/fasttree/blob/a780aa4f6a18791ea76c04afaf37aafe43e51d59/FastTree.c#L8753-L8761"
