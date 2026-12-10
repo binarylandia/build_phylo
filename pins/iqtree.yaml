@@ -1,0 +1,32 @@
+# The IQ-TREE source of every target: the v3.1.4 release. scripts/main
+# downloads the GitHub archive of the commit, checks its sha256, and applies
+# patches/iqtree/ in file name order. The archive also compiles the bundled
+# libraries of the source (PLL and GSL under GPL-3.0-or-later, vectorclass under
+# GPL-3.0, yaml-cpp under MIT) and the headers of pins/eigen.yaml and
+# pins/boost.yaml.
+name: "iqtree"
+version: "3.1.4"
+license: "GPL-2.0-or-later AND GPL-3.0-or-later AND MIT"
+license_files:
+  - "LICENSE"
+  - "vectorclass/license.txt"
+  - "yaml-cpp/LICENSE"
+upstream:
+  repository: "https://github.com/iqtree/iqtree3"
+  commit: "6100a5f08984fc48224a1209f9702cc19f46303f"
+source:
+  url: "https://github.com/iqtree/iqtree3/archive/6100a5f08984fc48224a1209f9702cc19f46303f.tar.gz"
+  sha256: "8098180b1cf64c9c841aa3dad3d33738cf8ca871554db00cdccd7dc36d348645"
+# Each submodule as path, repository, commit, url, and sha256 of its archive,
+# unpacked into path of the source. The build uses none of them.
+submodules: []
+# The submodules of the commit that the build leaves out: the library build of
+# IQ-TREE has no CMAPLE (BUILD_LIB), and the archive has no dating with LSD2
+# (USE_LSD2=OFF), which no option of the tt_build.h interface reaches.
+excluded_submodules:
+  - path: "cmaple"
+    repository: "https://github.com/trongnhanuit/cmaple"
+    commit: "3d45b1ab68e2d68a2825bf17a531e22200578cd6"
+  - path: "lsd2"
+    repository: "https://github.com/tothuhien/lsd2"
+    commit: "c61110f3a4fa05325b45c97b2134792ff9d55d4c"

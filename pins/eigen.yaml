@@ -1,0 +1,29 @@
+# The Eigen headers that IQ-TREE compiles with (EIGEN3_INCLUDE_DIR): the 3.4
+# release line, which IQ-TREE 3.1.4 builds against in its CI. Header-only, so
+# its code is part of the IQ-TREE archives.
+name: "eigen"
+version: "3.4.1"
+license: "MPL-2.0"
+license_files:
+  - "COPYING.APACHE"
+  - "COPYING.BSD"
+  - "COPYING.MINPACK"
+  - "COPYING.MPL2"
+  - "COPYING.README"
+upstream:
+  repository: "https://gitlab.com/libeigen/eigen"
+  tag: "3.4.1"
+source:
+  url: "https://gitlab.com/libeigen/eigen/-/archive/3.4.1/eigen-3.4.1.tar.gz"
+  sha256: "b93c667d1b69265cdb4d9f30ec21f8facbbe8b307cf34c0b9942834c6d4fdbe2"
+  # The parts of the archive that the build unpacks, relative to its top
+  # folder.
+  paths:
+    - "Eigen"
+    - "unsupported"
+    - "COPYING.APACHE"
+    - "COPYING.BSD"
+    - "COPYING.MINPACK"
+    - "COPYING.MPL2"
+    - "COPYING.README"
+submodules: []

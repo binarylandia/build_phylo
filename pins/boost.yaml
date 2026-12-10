@@ -1,0 +1,20 @@
+# The Boost headers that IQ-TREE compiles with (Boost_INCLUDE_DIR): bimap and
+# the binomial distribution of its alignment code. Header-only, so their code is
+# part of the IQ-TREE archives.
+name: "boost"
+version: "1.92.0"
+license: "BSL-1.0"
+license_files:
+  - "LICENSE_1_0.txt"
+upstream:
+  repository: "https://github.com/boostorg/boost"
+  tag: "boost-1.92.0"
+source:
+  url: "https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz"
+  sha256: "e2a814b3a158ab482c7a3d330f8bf5a7a8423d258a4e2fb396996e00fcee2111"
+  # The parts of the archive that the build unpacks, relative to its top
+  # folder: the headers, without the sources and tests of the libraries.
+  paths:
+    - "boost"
+    - "LICENSE_1_0.txt"
+submodules: []

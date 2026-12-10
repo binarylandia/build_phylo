@@ -76,15 +76,24 @@ function fetch_verified() {
 }
 
 # Unpack the pinned source of a library into a new folder, with its submodules,
-# and apply the patches of patches/<name>/ in file name order.
+# and apply the patches of patches/<name>/ in file name order. A pin with
+# source.paths unpacks only these parts, relative to the top folder of its
+# archive.
 function fetch_pinned_source() {
   local name="${1}"
   local src_dir="${2}"
   local tarball
   tarball="$(fetch_verified "$(pin "${name}" source.url)" "$(pin "${name}" source.sha256)")" || return
+  local paths
+  paths="$(yq -r '.source.paths // [] | .[] | "*/" + .' "${ROOT_DIR}/pins/${name}.yaml")" || return
+  local members=()
+  if [[ -n "${paths}" ]]; then
+    mapfile -t members <<<"${paths}"
+    members=(--wildcards --no-wildcards-match-slash "${members[@]}")
+  fi
   rm -rf "${src_dir}"
   mkdir -p "${src_dir}"
-  tar -xzf "${tarball}" -C "${src_dir}" --strip-components=1 || return
+  tar -xzf "${tarball}" -C "${src_dir}" --strip-components=1 ${members[@]+"${members[@]}"} || return
 
   local count
   count="$(yq -r '.submodules | length' "${ROOT_DIR}/pins/${name}.yaml")" || return
