@@ -1,0 +1,38 @@
+IQ-TREE builds with MinGW on a case-sensitive file system.
+
+utils/timeutil.h includes <Windows.h>, which only the case-insensitive file
+systems of Windows and macOS find; the mingw-w64 header is windows.h.
+pll/hardware.c reads CPUID with the MSVC intrinsic __cpuid(int[4], int) on every
+Windows compiler, which MinGW does not declare; MinGW compilers take the inline
+assembly of the other x86 targets.
+
+Upstream: not submitted.
+On a version bump: grep for includes of Windows.h with a capital W and for
+__cpuid outside _MSC_VER.
+
+diff --git a/pll/hardware.c b/pll/hardware.c
+index 56c51c4..ba1e924 100644
+--- a/pll/hardware.c
++++ b/pll/hardware.c
+@@ -26,7 +26,7 @@ static __inline void cpuid(unsigned int op, int count,
+ #if defined (__ARM_NEON) || defined (__EMSCRIPTEN__)
+ 	/* no CPUID on Arm and WebAssembly: pll_probe_hardware() sets the features */
+ 	*eax = *ebx = *ecx = *edx = 0;
+-#elif defined(WIN32) || defined(WIN64)
++#elif defined(_MSC_VER)
+ 	__int32 regs[4];
+ 	__cpuid((int*)regs, (int)op);
+ 	*eax = regs[0];
+diff --git a/utils/timeutil.h b/utils/timeutil.h
+index d345402..56c65dc 100644
+--- a/utils/timeutil.h
++++ b/utils/timeutil.h
+@@ -199,7 +199,7 @@ inline uint64_t getTotalSystemMemory()
+ 
+ #if defined(_WIN32)
+ #define WIN32_LEAN_AND_MEAN
+-#include <Windows.h>
++#include <windows.h>
+ 
+ #elif defined(__unix__) || defined(__unix) || defined(unix) || (defined(__APPLE__) && defined(__MACH__))
+ #include <unistd.h>

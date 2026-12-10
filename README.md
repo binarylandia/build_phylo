@@ -136,6 +136,7 @@ IQ-TREE builds as a library (`BUILD_LIB`) with its own CMake (`shim/iqtree/CMake
 - `0012-arm-target-detection.patch`: Arm comes from the compiler target, not from `uname -m` of the build machine, also on Windows
 - `0013-webassembly-target.patch`: IQ-TREE builds for WebAssembly with the SSE4.2 emulation of Emscripten, without CPUID
 - `0014-library-free-on-error.patch`: an analysis that fails or is stopped frees its tree, alignment, and checkpoints, as a finished one does
+- `0015-mingw-build.patch`: IQ-TREE builds with MinGW on a case-sensitive file system: `windows.h` in lower case, and CPUID by inline assembly in place of the MSVC intrinsic
 
 On x86_64, IQ-TREE keeps its run-time dispatch: it compiles its AVX and AVX+FMA kernels (`tree/phylotreeavx.cpp`, `tree/phylokernelfma.cpp`, `pll/avxLikelihood.c`) with `-mavx` and `-mfma` in their own static libraries, everything else with `-march=x86-64-v2`, and selects the kernel by the CPU at run time.
 
