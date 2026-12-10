@@ -55,11 +55,12 @@ function symbol_prefix() {
 
 # Fail unless every compile command of a CMake build (compile_commands.json)
 # compiles for a link-time optimization (-flto) when the second argument is
-# true, and to machine code otherwise, and, for each C++ command: on
-# WebAssembly, carries -fwasm-exceptions in the default legacy encoding; on
-# native targets, carries the CPU flags of the target, and no CPU flags beyond
-# them, except the kernel files that the library selects by the CPU at run time
-# (an extended regular expression of their paths).
+# true, and to machine code otherwise; on WebAssembly, that each C++ command
+# carries -fwasm-exceptions in the default legacy encoding; on native targets,
+# that each C and C++ command carries the CPU flags of the target, and no CPU
+# flags beyond them (-mavx, -march=native, ...), except the kernel files that
+# the library selects by the CPU at run time (an extended regular expression of
+# their paths).
 #   check_compile_commands <CMake build folder> <true|false: link-time optimization> [kernel files]
 function check_compile_commands() {
   local commands="${1}/compile_commands.json"
@@ -78,6 +79,7 @@ function check_compile_commands() {
     return 1
   fi
   local cxx='select(.file | test("\\.(cpp|cc|cxx)$"))'
+  local sources='select(.file | test("\\.(c|cpp|cc|cxx)$"))'
   local openmp
   openmp="$(jq -r "[.[] | ${cxx} | .command | test(\"(^| )-fopenmp( |$)\")] | unique | map(tostring) | join(\" \")" "${commands}")" || return
   if [[ "${openmp}" != "true" && "${openmp}" != "false" ]]; then
@@ -91,12 +93,12 @@ function check_compile_commands() {
       return 1
     fi
   else
-    bad="$(jq -r --arg flags " ${TARGET_CPU_FLAGS:?} " ".[] | ${cxx} | select((\" \" + .command + \" \") | contains(\$flags) | not) | .file" "${commands}")" || return
+    bad="$(jq -r --arg flags " ${TARGET_CPU_FLAGS:?} " ".[] | ${sources} | select((\" \" + .command + \" \") | contains(\$flags) | not) | .file" "${commands}")" || return
     if [[ -n "${bad}" ]]; then
       printf 'ERROR: these files compile without the CPU flags %s:\n%s\n' "${TARGET_CPU_FLAGS}" "${bad}" >&2
       return 1
     fi
-    bad="$(jq -r --arg kernels "${kernels}" ".[] | select(.command | test(\"(^| )-m(avx|fma|sse4a|march=native)\")) | select(\$kernels == \"\" or (.file | test(\$kernels) | not)) | .file" "${commands}")" || return
+    bad="$(jq -r --arg kernels "${kernels}" ".[] | select(.command | test(\"(^| )-m(avx|fma|sse4a|bmi|f16c|lzcnt|(arch|cpu|tune)=native)\")) | select(\$kernels == \"\" or (.file | test(\$kernels) | not)) | .file" "${commands}")" || return
     if [[ -n "${bad}" ]]; then
       printf 'ERROR: these files compile with CPU flags beyond the target baseline:\n%s\n' "${bad}" >&2
       return 1
