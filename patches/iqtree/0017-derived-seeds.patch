@@ -1,0 +1,117 @@
+The seeds that IQ-TREE derives from the seed of the run stay in the range of
+int.
+
+IQ-TREE seeds each thread, parsimony tree, and PLL run with the seed of the run
+plus a thread, process, or tree number in int arithmetic. A seed of the run near
+2^31 overflowed int, which is undefined behavior, and a negative result made
+init_random() seed the stream from the clock, so the same request gave another
+tree. derived_seed() adds in 64 bits and wraps the result into 0 to 2^31 - 1.
+
+Upstream: not submitted.
+On a version bump: grep for ran_seed + and init_random( outside derived_seed.
+
+diff --git a/tree/discordance.cpp b/tree/discordance.cpp
+index 1c6d468..9df6674 100644
+--- a/tree/discordance.cpp
++++ b/tree/discordance.cpp
+@@ -43,7 +43,7 @@ void PhyloTree::computeSiteConcordance(map<string,string> &meanings) {
+ #pragma omp parallel
+     {
+         int *rstream;
+-        init_random(params->ran_seed + omp_get_thread_num(), false, &rstream);
++        init_random(derived_seed((int64_t)params->ran_seed + omp_get_thread_num()), false, &rstream);
+ #pragma omp for
+ #else
+         int *rstream = randstream;
+diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
+index faf88ea..7631315 100644
+--- a/tree/iqtree.cpp
++++ b/tree/iqtree.cpp
+@@ -686,7 +686,7 @@ void IQTree::computeInitialTree(LikelihoodKernel kernel, istream* in) {
+             case STT_PLL_PARSIMONY:
+                 cout << endl;
+                 cout << "Create initial parsimony tree by phylogenetic likelihood library (PLL)... ";
+-                pllInst->randomNumberSeed = params->ran_seed + MPIHelper::getInstance().getProcessID();
++                pllInst->randomNumberSeed = derived_seed((int64_t)params->ran_seed + MPIHelper::getInstance().getProcessID());
+                 pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInst, pllPartitions, params->sprDist);
+                 resetBranches(pllInst);
+                 pllTreeToNewick(pllInst->tree_string, pllInst, pllPartitions, pllInst->start->back,
+@@ -807,7 +807,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+         #pragma omp parallel
+         {
+             int *rstream;
+-            int ran_seed = params->ran_seed + processID * 1000 + omp_get_thread_num();
++            int ran_seed = derived_seed((int64_t)params->ran_seed + (int64_t)processID * 1000 + omp_get_thread_num());
+             init_random(ran_seed, false, &rstream);
+             PhyloTree tree;
+             if (!constraintTree.empty()) {
+@@ -831,7 +831,7 @@ void IQTree::initCandidateTreeSet(int nParTrees, int nNNITrees) {
+ //    unsigned long curNumTrees = candidateTrees.size();
+     for (int treeNr = 1; treeNr <= nParTrees; treeNr++) {
+         reportProgress(0.2 * (treeNr - 1) / nParTrees);
+-        int parRandSeed = Params::getInstance().ran_seed + processID * nParTrees + treeNr;
++        int parRandSeed = derived_seed((int64_t)Params::getInstance().ran_seed + (int64_t)processID * nParTrees + treeNr);
+         string curParsTree;
+ 
+         /********* Create parsimony tree using PLL *********/
+diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
+index 2f18a91..5710afc 100644
+--- a/tree/phylotree.cpp
++++ b/tree/phylotree.cpp
+@@ -5421,7 +5421,7 @@ double PhyloTree::testOneBranch(double best_score, double *pattern_lh, int reps,
+ #pragma omp parallel
+     {
+         int *rstream;
+-        init_random(params->ran_seed + omp_get_thread_num(), false, &rstream);
++        init_random(derived_seed((int64_t)params->ran_seed + omp_get_thread_num()), false, &rstream);
+ #pragma omp for reduction(+: lbp_support_int, SH_aLRT_support)
+ #endif
+     for (int i = 0; i < times; i++) {
+diff --git a/tree/quartet.cpp b/tree/quartet.cpp
+index 21bf02d..d61e7ce 100644
+--- a/tree/quartet.cpp
++++ b/tree/quartet.cpp
+@@ -832,7 +832,7 @@ void PhyloTree::computeQuartetLikelihoods(vector<QuartetInfo> &lmap_quartet_info
+     #pragma omp parallel
+     {
+     int *rstream;
+-    init_random(params->ran_seed + omp_get_thread_num(), false, &rstream);
++    init_random(derived_seed((int64_t)params->ran_seed + omp_get_thread_num()), false, &rstream);
+ #else
+     int *rstream = randstream;
+ #endif    
+diff --git a/utils/tools.cpp b/utils/tools.cpp
+index f5c5fdc..1512113 100644
+--- a/utils/tools.cpp
++++ b/utils/tools.cpp
+@@ -6574,7 +6574,7 @@ int init_multi_rstreams()
+     // initialize the vector of random streams
+     rstream_vec.resize(num_threads);
+     for (i = 0; i < num_threads; ++i) {
+-        init_random(ran_seed_vec[i], false, &rstream_vec[i]);
++        init_random(derived_seed(ran_seed_vec[i]), false, &rstream_vec[i]);
+     }
+         
+     // initialize the continuous Gamma generators
+diff --git a/utils/tools.h b/utils/tools.h
+index c5bda4c..1663af8 100644
+--- a/utils/tools.h
++++ b/utils/tools.h
+@@ -3591,6 +3591,17 @@ extern vector<default_random_engine> generator_vec;
+  */
+ int init_random(int seed, bool write_info = false, int** rstream = nullptr);
+ 
++/**
++ * The seed of a random stream that IQ-TREE derives from the seed of the run
++ * (seed plus a thread or tree number), wrapped into 0 to 2^31 - 1, so that a
++ * run seed near 2^31 neither overflows int nor turns negative, which would
++ * seed the stream from the clock.
++ */
++inline int derived_seed(int64_t seed) {
++    constexpr int64_t kRange = int64_t(1) << 31;
++    return static_cast<int>(((seed % kRange) + kRange) % kRange);
++}
++
+ /**
+  * finalize random number generator (e.g. free memory
+  */
