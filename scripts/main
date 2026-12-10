@@ -95,9 +95,9 @@ VISIBILITY_CXXFLAGS="-fvisibility-inlines-hidden"
 # The object file formats whose archives hold the code of a link-time
 # optimization: the relocatable link of link_library_archive optimizes the
 # whole library and writes machine code, because bitcode would tie the archives
-# to the LLVM of rustc and Emscripten. Mach-O and COFF have no relocatable link
-# in lld; WebAssembly stays without, because no timing covers it (README.md,
-# Link-time optimization).
+# to the LLVM of rustc and Emscripten. The ld64 of the Mach-O relocatable link
+# reads no bitcode, and COFF has no relocatable link in lld; WebAssembly stays
+# without, because no timing covers it (README.md, Link-time optimization).
 LTO_OBJECT_FORMATS="elf"
 
 # The libraries that compile for a link-time optimization where the object file
@@ -530,8 +530,8 @@ function interface_symbols() {
   printf '%s\n' "tt_${1}_build" "tt_${1}_free_result"
 }
 
-# Print the private prefix of the symbols of a library on Mach-O and COFF (see
-# link_library_archive), as a C name.
+# Print the private prefix of the symbols of a library on COFF and of the ELF
+# common symbols (see link_library_archive), as a C name.
 function private_prefix() {
   printf '__phylo_%s_\n' "${1}"
 }
@@ -542,9 +542,15 @@ function private_prefix() {
 #     where lto_enabled, of the members that the interface functions need (ELF),
 #     as a program link would take them, or of all members (WebAssembly); then
 #     every other symbol becomes local (llvm-objcopy, scripts/wasm-localize),
-#     except the ELF common symbols, which get the private prefix as on Mach-O
-#     and COFF, and the archive holds this object
-#   Mach-O, COFF: lld has no relocatable link for them, so every other external
+#     except the ELF common symbols, which get the private prefix as on COFF,
+#     and the archive holds this object
+#   Mach-O: one relocatable link by Apple's ld64 (LD), because ld64.lld has
+#     none, of the members that the interface functions need; its
+#     -exported_symbols_list makes every other global symbol private extern,
+#     which -r makes local. -d defines the common symbols, which ld64 leaves
+#     external, so that llvm-objcopy can make them local. The archive holds
+#     this object
+#   COFF: lld has no relocatable link for it, so every other external
 #     symbol that the libraries define gets the private prefix of the library,
 #     in definitions and references alike, and the archive holds the members
 #     of the libraries. Where the programs of a COFF target link with GNU ld, a
@@ -608,7 +614,29 @@ function link_library_archive() {
     fi
     "${AR}" qc "${archive}" "${object}" || return
     ;;
-  macho | coff)
+  macho)
+    local object="${work_dir}/libtt_${library}.o"
+    local prefix
+    prefix="$(symbol_prefix)" || return
+    printf '%s\n' "${interface[@]/#/${prefix}}" >"${work_dir}/exported-symbols"
+    local args=(-r -d -arch "${TRIPLET%%-*}" -syslibroot "${SDKROOT:?}"
+      -exported_symbols_list "${work_dir}/exported-symbols")
+    local symbol
+    for symbol in "${interface[@]}"; do
+      args+=(-u "${prefix}${symbol}")
+    done
+    ${NICE} "${LD:?}" "${args[@]}" "${libs[@]}" -o "${object}" || return
+    # ld64 keeps the common symbols that -d defines external (the locks of
+    # unnamed OpenMP critical constructs), so every defined external symbol
+    # beyond the interface becomes local here.
+    "${NM}" --defined-only --extern-only --format=just-symbols "${object}" |
+      awk -v interface="${interface[*]/#/${prefix}}" '
+        BEGIN { n = split(interface, names, " "); for (i = 1; i <= n; i++) keep[names[i]] = 1 }
+        NF == 1 && !($1 in keep)' | LC_ALL=C sort -u >"${work_dir}/local-symbols" || return
+    "${OBJCOPY:?}" --localize-symbols="${work_dir}/local-symbols" "${object}" || return
+    "${AR}" qc "${archive}" "${object}" || return
+    ;;
+  coff)
     local merged="${work_dir}/merged.a"
     local map="${work_dir}/private-symbols.map"
     rm -f "${merged}"
@@ -625,7 +653,7 @@ function link_library_archive() {
         print $1, prefix private name
       }' <<<"${symbols}" >"${map}"
     local sections=""
-    if [[ "${format}" == coff && -n "${COMDAT_SECTION_OBJCOPY:-}" ]]; then
+    if [[ -n "${COMDAT_SECTION_OBJCOPY:-}" ]]; then
       sections="${work_dir}/private-sections"
       "${OBJDUMP:?}" --section-headers "${merged}" | awk -v map="${map}" -v renames="${sections}.rsp" '
         BEGIN { while ((getline line < map) > 0) { split(line, names, " "); renamed[names[1]] = names[2] } }
@@ -814,7 +842,7 @@ function library_metadata() {
   local openmp="false"
   local openmp_runtime="null"
   local symbols
-  if [[ "$(object_format)" == elf || "$(object_format)" == wasm ]]; then
+  if [[ "$(object_format)" != coff ]]; then
     symbols="one object of a relocatable link; every symbol beyond the interface is local"
   else
     symbols="every external symbol beyond the interface carries the private prefix $(private_prefix "${library}")"

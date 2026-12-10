@@ -137,8 +137,8 @@ function check_machine_code() {
 # archive may define it, because the link could keep that copy for the code that
 # runs without AVX. Names compare without the suffix of a compiler clone (.cold,
 # .llvm.<n>), and without the private prefix that link_library_archive gives the
-# symbols of a Mach-O or COFF archive, because the static libraries carry the
-# names before it.
+# symbols of a COFF archive, because the static libraries carry the names
+# before it.
 #   check_no_avx <archive> <private prefix> [<kernel static library>... -- <other static library>...]
 function check_no_avx() {
   local lib="${1}"

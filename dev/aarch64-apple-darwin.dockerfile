@@ -66,14 +66,14 @@ RUN set -euxo pipefail >/dev/null \
 && "${LLVM_DIR}/bin/clang" --version
 
 # osxcross: the macOS SDK, compiler wrappers that run the clang and ld64.lld of
-# LLVM_DIR from PATH with the SDK and the deployment target, and compiler-rt for
-# macOS in the layout of the clang resource directory.
+# LLVM_DIR from PATH with the SDK and the deployment target, Apple's ld64, and
+# compiler-rt for macOS in the layout of the clang resource directory.
 ENV TRIPLET="arm64-apple-darwin20.2"
 ENV MACOSX_DEPLOYMENT_TARGET="11.0"
 ENV OSXCROSS_DIR="/opt/osxcross"
 ENV SDKROOT="${OSXCROSS_DIR}/SDK/MacOSX11.1.sdk"
-ENV TARGET_TOOLCHAIN_URL="https://github.com/binarylandia/build_osxcross/releases/download/osxcross-27d21e4-sdk11.1-2026-10-27_18-18-20/osxcross-27d21e4-2026-10-27_18-18-20.tar.zst"
-ENV TARGET_TOOLCHAIN_SHA256="6f9a81ad467ac3b76aa726ffceabf6ab42cad0a49963b8c42e95090cf254406f"
+ENV TARGET_TOOLCHAIN_URL="https://github.com/binarylandia/build_osxcross/releases/download/osxcross-27d21e4-sdk11.1-2026-12-10_15-11-25/osxcross-27d21e4-2026-12-10_15-11-25.tar.zst"
+ENV TARGET_TOOLCHAIN_SHA256="ede62acf3841ba13ffbdfd311c9822b18892aac7a97a090a13ea3e9c592c9cfe"
 ENV PATH="${OSXCROSS_DIR}/bin:${LLVM_DIR}/bin:${PATH}"
 RUN set -euxo pipefail >/dev/null \
 && mkdir -p "${OSXCROSS_DIR}" \
@@ -108,7 +108,9 @@ ENV CMAKE_SYSTEM_NAME="Darwin"
 ENV CC="${OSXCROSS_DIR}/bin/${TRIPLET}-clang"
 ENV CXX="${OSXCROSS_DIR}/bin/${TRIPLET}-clang++"
 ENV AR="${LLVM_DIR}/bin/llvm-ar"
-ENV LD="${LLVM_DIR}/bin/ld64.lld"
+# The linker of the relocatable link of each library archive: Apple's ld64,
+# because ld64.lld has no -r. The programs link with ld64.lld.
+ENV LD="${OSXCROSS_DIR}/bin/osxcross-cctools-ld64"
 ENV NM="${LLVM_DIR}/bin/llvm-nm"
 ENV OBJCOPY="${LLVM_DIR}/bin/llvm-objcopy"
 ENV OBJDUMP="${LLVM_DIR}/bin/llvm-objdump"
