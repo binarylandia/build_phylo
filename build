@@ -32,10 +32,12 @@ DOCKERFILE="./dev/${CROSS_TARGET}.dockerfile"
 BUILD_TIME="${BUILD_TIME:-"$(date -u '+%Y-%m-%d_%H-%M-%S')"}"
 
 # The commit that the build runs, recorded in the metadata of each archive.
-# scripts/release publishes only archives of a clean, pushed commit.
+# scripts/release publishes only archives of a clean, pushed commit. An
+# untracked file that .gitignore does not hide also makes the build dirty,
+# because the build reads every file of patches/ and the other source folders.
 BUILD_COMMIT="$(git rev-parse HEAD)"
 BUILD_DIRTY="false"
-if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
   BUILD_DIRTY="true"
 fi
 # The time of the commit, used as the time of every archive entry.
