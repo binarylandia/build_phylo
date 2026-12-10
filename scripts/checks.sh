@@ -128,14 +128,17 @@ function check_machine_code() {
   fi
 }
 
-# Fail when the x86_64 code of an archive uses the AVX registers, which CPUs of
+# Fail when the x86_64 code of an archive has AVX instructions, which CPUs of
 # the x86-64-v2 baseline lack, outside the kernels that the library selects by
-# the CPU at run time. Every function with AVX instructions must be defined in a
-# kernel library, and no other library of the archive may define it, because
-# the link could keep that copy for the code that runs without AVX. Names
-# compare without the suffix of a compiler clone (.cold, .llvm.<n>), and without
-# the private prefix that link_library_archive gives the symbols of a Mach-O or
-# COFF archive, because the static libraries carry the names before it.
+# the CPU at run time: instructions on the ymm and zmm registers, and the VEX and
+# EVEX encodings of instructions on the xmm registers (their mnemonics start with
+# v), which -mavx gives scalar and 128-bit code. Every function with AVX
+# instructions must be defined in a kernel library, and no other library of the
+# archive may define it, because the link could keep that copy for the code that
+# runs without AVX. Names compare without the suffix of a compiler clone (.cold,
+# .llvm.<n>), and without the private prefix that link_library_archive gives the
+# symbols of a Mach-O or COFF archive, because the static libraries carry the
+# names before it.
 #   check_no_avx <archive> <private prefix> [<kernel static library>... -- <other static library>...]
 function check_no_avx() {
   local lib="${1}"
@@ -159,10 +162,10 @@ function check_no_avx() {
       name = substr($0, index($0, "<") + 1); name = substr(name, 1, length(name) - 2); sub(/\..*/, "", name)
       if (index(name, prefix private) == 1) name = prefix substr(name, length(prefix private) + 1)
     }
-    /%[yz]mm[0-9]/ && name != "" { print name }' <<<"${disassembly}" | LC_ALL=C sort -u)"
+    name != "" && (/%[yz]mm[0-9]/ || /\tv[a-z0-9]+[ \t].*%xmm[0-9]/) { print name }' <<<"${disassembly}" | LC_ALL=C sort -u)"
   [[ -n "${functions}" ]] || return 0
   if ((${#kernels[@]} == 0)); then
-    printf 'ERROR: %s has %s functions with instructions on AVX registers, beyond the CPU baseline %s:\n%s\n' \
+    printf 'ERROR: %s has %s functions with AVX instructions, beyond the CPU baseline %s:\n%s\n' \
       "${lib}" "$(grep -c . <<<"${functions}")" "${TARGET_CPU_FLAGS}" "$(head -10 <<<"${functions}")" >&2
     return 1
   fi
@@ -171,7 +174,7 @@ function check_no_avx() {
   local outside
   outside="$(LC_ALL=C comm -23 <(printf '%s\n' "${functions}") <(printf '%s\n' "${kernel_symbols}"))"
   if [[ -n "${outside}" ]]; then
-    printf 'ERROR: %s has %s functions with instructions on AVX registers outside its run-time dispatched kernels:\n%s\n' \
+    printf 'ERROR: %s has %s functions with AVX instructions outside its run-time dispatched kernels:\n%s\n' \
       "${lib}" "$(grep -c . <<<"${outside}")" "$(head -10 <<<"${outside}")" >&2
     return 1
   fi
@@ -180,7 +183,7 @@ function check_no_avx() {
   local shared
   shared="$(LC_ALL=C comm -12 <(printf '%s\n' "${functions}") <(printf '%s\n' "${other_symbols}"))"
   if [[ -n "${shared}" ]]; then
-    printf 'ERROR: %s has %s functions with instructions on AVX registers that its libraries without AVX also define:\n%s\n' \
+    printf 'ERROR: %s has %s functions with AVX instructions that its libraries without AVX also define:\n%s\n' \
       "${lib}" "$(grep -c . <<<"${shared}")" "$(head -10 <<<"${shared}")" >&2
     return 1
   fi
