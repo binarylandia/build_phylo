@@ -131,11 +131,14 @@ function check_machine_code() {
 # the CPU at run time. Every function with AVX instructions must be defined in a
 # kernel library, and no other library of the archive may define it, because
 # the link could keep that copy for the code that runs without AVX. Names
-# compare without the suffix of a compiler clone (.cold, .llvm.<n>).
-#   check_no_avx <archive> [<kernel static library>... -- <other static library>...]
+# compare without the suffix of a compiler clone (.cold, .llvm.<n>), and without
+# the private prefix that link_library_archive gives the symbols of a Mach-O or
+# COFF archive, because the static libraries carry the names before it.
+#   check_no_avx <archive> <private prefix> [<kernel static library>... -- <other static library>...]
 function check_no_avx() {
   local lib="${1}"
-  shift
+  local private="${2}"
+  shift 2
   local kernels=()
   while (($# > 0)) && [[ "${1}" != -- ]]; do
     kernels+=("${1}")
@@ -146,9 +149,14 @@ function check_no_avx() {
   [[ "${CROSS_TARGET}" == x86_64-* ]] || return 0
   local disassembly
   disassembly="$("${OBJDUMP}" -d --no-show-raw-insn "${lib}")" || return
+  local prefix
+  prefix="$(symbol_prefix)" || return
   local functions
-  functions="$(awk '
-    /^[0-9a-f]+ <.+>:$/ { name = substr($0, index($0, "<") + 1); name = substr(name, 1, length(name) - 2); sub(/\..*/, "", name) }
+  functions="$(awk -v prefix="${prefix}" -v private="${private}" '
+    /^[0-9a-f]+ <.+>:$/ {
+      name = substr($0, index($0, "<") + 1); name = substr(name, 1, length(name) - 2); sub(/\..*/, "", name)
+      if (index(name, prefix private) == 1) name = prefix substr(name, length(prefix private) + 1)
+    }
     /%[yz]mm[0-9]/ && name != "" { print name }' <<<"${disassembly}" | LC_ALL=C sort -u)"
   [[ -n "${functions}" ]] || return 0
   if ((${#kernels[@]} == 0)); then

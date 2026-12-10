@@ -980,7 +980,7 @@ function build_library_variant() {
       done
       kernel_args+=(-- "${others[@]}")
     fi
-    check_no_avx "${lib}" ${kernel_args[@]+"${kernel_args[@]}"}
+    check_no_avx "${lib}" "${private}" ${kernel_args[@]+"${kernel_args[@]}"}
   fi
   [[ "${CROSS_TARGET}" == *-apple-darwin ]] && check_macos_version_min "${lib}"
   [[ "$(object_format)" == coff ]] && check_archive_exports "${lib}"
