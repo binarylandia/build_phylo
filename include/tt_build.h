@@ -1,7 +1,7 @@
 /*
  * The C interface of the tree builder archives of build_phylo.
  *
- * Each library archive (CMAPLE, IQ-TREE, FastTree) exports the two functions of
+ * Each library archive (CMAPLE, IQ-TREE) exports the two functions of
  * its library below, tt_<lib>_build() and tt_<lib>_free_result(). A shim in the
  * archive calls the library, catches every C++ exception, and reports it as a
  * status, so no exception crosses this interface.
@@ -124,17 +124,14 @@ typedef struct tt_build_request {
    *   IQ-TREE   a DNA model name (JC, F81, K2P, HKY, TNe, TN, K3P, K3Pu,
    *             TPM2, TPM2u, TPM3, TPM3u, TIMe, TIM, TIM2e, TIM2, TIM3e, TIM3,
    *             TVMe, TVM, SYM, GTR), then in this order the optional +F, +I,
-   *             and +G<n> or +R<n> with n >= 2, such as GTR+F+I+G4
-   *   FastTree  empty */
+   *             and +G<n> or +R<n> with n >= 2, such as GTR+F+I+G4 */
   tt_str model;
   /* The options:
    *   CMAPLE    none
    *   IQ-TREE   the tokens -ninit <count>, -n <count>, --epsilon <decimal
    *             number above 0 and up to 1>, and --polytomy, each option at
    *             most once; any other token returns
-   *             TT_STATUS_INVALID_PARAMETERS
-   *   FastTree  the argument list of its callable entry, in the order of the
-   *             list */
+   *             TT_STATUS_INVALID_PARAMETERS */
   size_t num_options;
   const tt_str *options;
   /* The seed of every random choice of the library. IQ-TREE takes seeds below
@@ -170,13 +167,11 @@ typedef struct tt_build_result {
  * failure. request and result must not be NULL. */
 tt_status tt_cmaple_build(const tt_build_request *request, tt_build_result *result);
 tt_status tt_iqtree_build(const tt_build_request *request, tt_build_result *result);
-tt_status tt_fasttree_build(const tt_build_request *request, tt_build_result *result);
 
 /* Free the buffers of a result and set its fields to empty. A result that is
  * already empty is left as it is. */
 void tt_cmaple_free_result(tt_build_result *result);
 void tt_iqtree_free_result(tt_build_result *result);
-void tt_fasttree_free_result(tt_build_result *result);
 
 #ifdef __cplusplus
 }

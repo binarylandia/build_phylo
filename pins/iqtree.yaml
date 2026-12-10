@@ -2,11 +2,13 @@
 # downloads the GitHub archive of the commit, checks its sha256, and applies
 # patches/iqtree/ in file name order. The archive also compiles the bundled
 # libraries of the source (PLL and GSL under GPL-3.0-or-later, vectorclass under
-# GPL-3.0, yaml-cpp under MIT) and the headers of pins/eigen.yaml and
-# pins/boost.yaml.
+# GPL-3.0, the L-BFGS-B code of lbfgsb/lbfgsb_new.cpp under GPL-3.0-only with
+# the additional terms of its header, yaml-cpp under MIT, SPRNG of sprng/ with
+# the disclaimer of sprng/lcg64.c and no license text) and the headers of
+# pins/eigen.yaml and pins/boost.yaml.
 name: "iqtree"
 version: "3.1.4"
-license: "GPL-2.0-or-later AND GPL-3.0-or-later AND MIT"
+license: "GPL-2.0-or-later AND GPL-3.0-or-later AND GPL-3.0-only AND MIT"
 license_files:
   - "LICENSE"
   - "vectorclass/license.txt"

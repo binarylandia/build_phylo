@@ -1,10 +1,12 @@
 # The CMAPLE source of every target: the merge of iqtree/cmaple#53 after 2.0.0,
 # which orders the less-informative sequences of the output by the seed.
 # scripts/main downloads the GitHub archive of the commit, checks its sha256,
-# and applies patches/cmaple/ in file name order.
+# and applies patches/cmaple/ in file name order. The archive also compiles the
+# SIMDe headers of libraries/SIMDe (MIT), whose license file scripts/main adds
+# from share/simde/.
 name: "cmaple"
 version: "2.0.0"
-license: "GPL-2.0-or-later"
+license: "GPL-2.0-or-later AND MIT"
 license_files:
   - "LICENSE"
 upstream:

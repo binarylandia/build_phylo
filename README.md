@@ -2,7 +2,7 @@
 
 ## [Releases](https://github.com/binarylandia/build_phylo/releases)
 
-Builds the tree inference libraries [CMAPLE](https://github.com/iqtree/cmaple), IQ-TREE, and FastTree as patched static archives with one C interface, `include/tt_build.h`, for programs that call them in-process, such as [TreeTime](https://github.com/neherlab/treetime). Each archive holds the library and a C++ shim that catches every exception and reports a status, so a program in C or Rust links it without a C++ toolchain and no exception crosses into the caller.
+Builds the tree inference libraries [CMAPLE](https://github.com/iqtree/cmaple) and [IQ-TREE](https://github.com/iqtree/iqtree3) as patched static archives with one C interface, `include/tt_build.h`, for programs that call them in-process, such as [TreeTime](https://github.com/neherlab/treetime). Each archive holds the library and a C++ shim that catches every exception and reports a status, so a program in C or Rust links it without a C++ toolchain and no exception crosses into the caller.
 
 This release line has CMAPLE and IQ-TREE for Linux (`x86_64` and `aarch64`, glibc and musl), macOS (`x86_64-apple-darwin`, `aarch64-apple-darwin`), Windows (`x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`, `x86_64-win7-windows-gnu`), and `wasm32-unknown-emscripten`.
 
@@ -72,7 +72,7 @@ The OpenMP archives contain no OpenMP runtime; the program links one runtime for
 
 - Linux and macOS: the static LLVM libomp 23.1.4 of [binarylandia/staticbourg](https://github.com/binarylandia/staticbourg) (release `2026-12-10_10-13-21`, archives `openmp-23.1.4-static-<target>-*`), built with the same clang and sysroot as the archives. The build images hold that archive in `/opt/openmp`, pinned by sha256, and the consumer check links it. The release carries the same archive, byte for byte, as `openmp-static-23.1.4-<target>-<release version>.tar.xz`, so a program needs no staticbourg download. `tt_cmaple_omp.pc` requires its pkg-config module `openmp` (`openmp >= 23.1.4`), so the pkg-config path needs `lib/pkgconfig/` of the unpacked libomp archive
 - Windows (`x86_64-win7-windows-gnu`, `x86_64-pc-windows-gnullvm`, `aarch64-pc-windows-gnullvm`): no OpenMP archive, and no OpenMP runtime ships; the archives are single-threaded until the build images link the static libomp of staticbourg (the build record field `openmp_unavailable`)
-- WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. `tt_cmaple_omp.pc` names `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop. IQ-TREE has no `mt-omp` archive (`IQTREE_OPENMP_UNAVAILABLE` of the build image): this runtime calls a parallel region with at most 32 arguments and exits on more, and IQ-TREE has a parallel region with 36
+- WebAssembly: the `libopenmp` that Emscripten builds from its own copy of LLVM's OpenMP runtime. `tt_cmaple_omp.pc` and `tt_iqtree_omp.pc` name `-fopenmp`, with which emcc links it. Each thread that calls an OpenMP archive starts up to `num_threads - 1` OpenMP threads, which the pthread pool of the module must hold when the calling thread cannot return to the event loop. This runtime passes at most 32 arguments to a parallel region and exits on more; IQ-TREE's patch 0022 keeps its regions below that
 
 ### Exported symbols
 
@@ -95,7 +95,7 @@ Every native target compiles with clang of LLVM 23.1.4 ([binarylandia/build_llvm
 - Linux: the glibc 2.17 or musl sysroot and the GCC 16.2.0 runtime of [binarylandia/build_crosstool-ng](https://github.com/binarylandia/build_crosstool-ng); `-march=x86-64-v2`, or `-march=armv8-a -moutline-atomics` on aarch64. The aarch64 checks run in `qemu-aarch64`
 - macOS: the SDK 11.1 and wrappers of [binarylandia/build_osxcross](https://github.com/binarylandia/build_osxcross), for macOS 10.12 (x86_64, `-march=x86-64-v2`) and 11.0 (aarch64, `-mcpu=apple-m1`). The consumer check links and is not run
 - `*-pc-windows-gnullvm`: the llvm-mingw of the same LLVM release (UCRT, libc++, libunwind); `-march=x86-64-v2`, or `-march=armv8-a+lse` on aarch64. The x86_64 check runs in Wine; the aarch64 check links only
-- `x86_64-win7-windows-gnu`: the sysroot (msvcrt.dll, Windows 7) and libstdc++ of the MinGW GCC 16.2.0 of build_crosstool-ng, `-march=x86-64-v2`; the OpenMP archive compiles with that GCC. The consumer check links with the GCC driver and runs in Wine
+- `x86_64-win7-windows-gnu`: the sysroot (msvcrt.dll, Windows 7) and libstdc++ of the MinGW GCC 16.2.0 of build_crosstool-ng, `-march=x86-64-v2`. The consumer check links with the GCC driver and runs in Wine
 - `wasm32-unknown-emscripten`: Emscripten 6.0.13, the version of TreeTime's tool pins
 - Flags: `-g0 -O3 -ftree-vectorize -funroll-loops -fvisibility=hidden`, plus `-fPIC -ffunction-sections -fdata-sections` on native targets
 
@@ -116,8 +116,8 @@ CMAPLE builds with its own CMake (`shim/cmaple/CMakeLists.txt` adds the shim wit
 - `0004-library-errors-throw.patch`: `outError()` throws instead of calling `exit()` when CMAPLE runs as a library
 - `0005-seed-required.patch`: a tree needs an explicit seed, in place of the clock
 - `0006-no-debug-tree-files.patch`: only the `cmaple` program writes the intermediate debug trees
-- `0007-progress-and-cancel.patch`: the inference reports its progress to a handler that can stop it, per placed sample and per node of each search traversal, and never inside an OpenMP parallel region
-- `0008-parallel-region-exceptions.patch`: an exception inside an OpenMP parallel region or critical construct is caught there and rethrown after the construct, so it reaches the shim instead of ending the program
+- `0007-progress-and-cancel.patch`: the inference reports its progress to a handler that can stop it, per placed sample and per node of each search traversal
+- `0008-parallel-region-exceptions.patch`: an exception inside an OpenMP parallel region or critical construct is caught there and rethrown after the construct, so it reaches the shim instead of ending the program; inside the parallel placement and SPR search, the thread of the call asks the handler per sample and per node
 - `0009-parallel-spr-order.patch`: the parallel tree search applies SPR moves of the same improvement in node order, so the tree does not depend on the thread timing
 - `0010-windows-header-case.patch`: the Windows header is included as `windows.h`, the file name of the mingw-w64 sysroots, so the Windows targets compile on a case-sensitive file system
 
@@ -130,18 +130,23 @@ IQ-TREE builds as a library (`BUILD_LIB`) with its own CMake (`shim/iqtree/CMake
 - `0005-library-console-log.patch`: the library writes its log only to `std::cout` and `std::cerr`, with the verbosity of the `iqtree` program
 - `0006-library-seed.patch`: the seed of the call reaches every random choice, also after the options reset the parameters
 - `0007-library-process-state.patch`: the library leaves the signal handlers and the network library of the process alone
-- `0008-library-errors.patch`: every `exit()` and `abort()` that the library reaches becomes an error
-- `0009-library-progress-and-cancel.patch`: a progress handler sees the stage and the progress of the analysis and can stop it, per start tree, search iteration, NNI round and branch, optimized branch, model optimization round, likelihood computation, row of the ML distance matrix, and step of the PLL parsimony tree, and between the steps that build the alignment, check it, and hand it to PLL, without an exception inside an OpenMP parallel region. On the 2000 RSV-A sequences with 4 threads, the longest time between two `is_cancelled` questions is about 1 s, while IQ-TREE builds and checks the alignment
+- `0008-library-errors.patch`: every `exit()` and `abort()` that the library reaches becomes an error, and `ASSERT` throws; the build defines `NDEBUG`, which compiles out the C `assert()` of PLL, NCL, and IQ-TREE, and the two asserts with side effects keep their effect
+- `0009-library-progress-and-cancel.patch`: a progress handler sees the stage and the progress of the analysis and can stop it, per start tree, search iteration, NNI round and branch, optimized branch, model optimization round, likelihood computation, row of the ML distance matrix, and step of the parsimony trees of IQ-TREE and PLL, and between the steps that build the alignment, check it, and hand it to PLL. Inside an OpenMP parallel region only the thread of the call asks the handler, and its exception leaves the region only after it; PLL gets a flag and returns before the exception is thrown, so no exception crosses a C frame
 - `0010-library-c-stdio.patch`: the C stdio output of PLL and the other C code to stdout and stderr goes to `std::cout` and `std::cerr`
 - `0011-avx512-os-support.patch`: the AVX-512 kernels run only where the operating system saves the AVX-512 state (XGETBV)
 - `0012-arm-target-detection.patch`: Arm comes from the compiler target, not from `uname -m` of the build machine, also on Windows
 - `0013-webassembly-target.patch`: IQ-TREE builds for WebAssembly (wasm32, which its CMake refused as a 32-bit target) with the SSE4.2 emulation of Emscripten, without CPUID and the MXCSR flush-to-zero setting, and with compiler builtins in place of the x86 bit-scan assembly
-- `0014-library-free-on-error.patch`: an analysis that fails or is stopped frees its tree, alignment, and checkpoints, as a finished one does
+- `0014-library-free-on-error.patch`: an analysis frees what it allocated on every exit: the tree, alignment, and checkpoints after an error, the copy of the options, the model checkpoint, the random streams, and the state frequencies after every call
 - `0015-mingw-build.patch`: IQ-TREE builds with MinGW on a case-sensitive file system: `windows.h` in lower case, and CPUID by inline assembly in place of the MSVC intrinsic
 - `0016-aligned-alloc-name.patch`: the aligned allocation template of IQ-TREE is `iqtree_aligned_alloc`, because its name `aligned_alloc` is ambiguous with the `std::aligned_alloc` that libc++ declares for the UCRT of llvm-mingw, which has no `aligned_alloc`
 - `0017-derived-seeds.patch`: the seeds that IQ-TREE derives from the seed of the run (per thread, parsimony tree, and PLL run) wrap into 0 to 2^31 - 1 instead of overflowing `int` and falling back to the clock
+- `0018-parallel-region-exceptions.patch`: an exception inside the OpenMP regions of the likelihood kernel and of the parallel parsimony start trees is caught there and rethrown after the region, so it reaches the shim instead of ending the program
+- `0019-library-out-of-memory.patch`: a failed allocation of the aligned allocator and of the likelihood and parsimony vectors stays a `std::bad_alloc` (`TT_STATUS_OUT_OF_MEMORY`) instead of becoming an error message
+- `0020-avx512-kernel.patch`: the AVX-512 kernel compiles against the current non-reversible kernel templates, and the library leaves "Xeon Phi KNL" out of its version
+- `0021-kernel-std-templates.patch`: the kernel files instantiate no `std::nth_element` that the baseline files share, because the linker could keep the AVX copy for code that runs without AVX
+- `0022-openmp-region-arguments.patch`: the parallel loop of the likelihood derivatives passes its body as one closure, so the region takes fewer than the 32 arguments of Emscripten's OpenMP runtime
 
-On x86_64, IQ-TREE keeps its run-time dispatch: it compiles its AVX and AVX+FMA kernels (`tree/phylotreeavx.cpp`, `tree/phylokernelfma.cpp`, `pll/avxLikelihood.c`) with `-mavx` and `-mfma` in their own static libraries, everything else with `-march=x86-64-v2`, and selects the kernel by the CPU at run time.
+On x86_64, IQ-TREE keeps its run-time dispatch: it compiles its AVX, AVX+FMA, and AVX-512 kernels (`tree/phylotreeavx.cpp`, `tree/phylokernelfma.cpp`, `tree/phylokernelavx512.cpp`, `pll/avxLikelihood.c`) with `-mavx`, `-mfma`, and `-mavx512f -mfma` in their own static libraries (`IQTREE_FLAGS=KNL` adds the AVX-512 one), everything else with `-march=x86-64-v2`, and selects the kernel by the CPU at run time: AVX-512 only where the CPU has AVX-512F and the operating system saves its state.
 
 ## Checks
 
@@ -192,4 +197,4 @@ The builds keep their caches in `.cache/` of the main checkout, which all worktr
 
 ## License
 
-The archives contain GPL code: CMAPLE is GPL-2.0-or-later, and IQ-TREE compiles GPL-3.0-or-later files. A program that links them is distributable under GPL-3.0-or-later. The IQ-TREE archives also contain code under the MIT license (yaml-cpp), the MPL-2.0 (Eigen headers), and the Boost Software License (Boost headers), whose license texts they carry.
+The archives contain GPL code: CMAPLE is GPL-2.0-or-later, and IQ-TREE compiles GPL-3.0-or-later files and `lbfgsb/lbfgsb_new.cpp`, which is GPL-3.0-only with the additional terms of its header (clause 7 of the GPL). A program that links the CMAPLE archives alone is distributable under GPL-2.0-or-later; a program that links the IQ-TREE archives is distributable under GPL-3.0-only with those terms. The CMAPLE archives also contain the SIMDe headers (MIT), whose license file they carry in `share/doc/cmaple/simde/`. The IQ-TREE archives also contain code under the MIT license (yaml-cpp), the MPL-2.0 (Eigen headers), and the Boost Software License (Boost headers), whose license texts they carry, and SPRNG (`sprng/`), whose only terms are the disclaimer of NCSA in the header of `sprng/lcg64.c`.

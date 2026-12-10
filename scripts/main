@@ -119,6 +119,12 @@ declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE")
 # compiles, whose licenses and pins the archive carries.
 declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost")
 
+# The bundled code of each library whose license file its source lacks: the
+# archive carries share/<name>/ of this repository as share/doc/<library>/<name>/.
+# CMAPLE compiles the SIMDe headers of libraries/SIMDe (MIT, the COPYING file of
+# the SIMDe repository).
+declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="")
+
 # The kernel files of each library that compile with CPU flags beyond the
 # target baseline (AVX, FMA, AVX-512), as an extended regular expression of
 # their paths, and the static libraries that hold them: the library selects
@@ -307,8 +313,9 @@ function build_zlib() {
 }
 
 # Build libtt_cmaple<suffix>.a: CMAPLE with its own CMake, with OpenMP for an
-# OpenMP variant, without LTO, its own CPU flags, and its bundled zlib, plus the
-# shim, merged into one archive.
+# OpenMP variant, with the CPU flags of the target (CMAPLE_CPU_FLAGS=OFF) and the
+# zlib of the runtime archive, for a link-time optimization where lto_enabled,
+# plus the shim, merged into one archive.
 function build_cmaple() {
   local variant="${1}"
   local build_dir="${2}"
@@ -508,6 +515,12 @@ function install_library_docs() {
       install -D -m 0644 "${src_dir}/${license}" "${install_dir}/share/doc/${name}/${license}"
     done
     install -D -m 0644 "${ROOT_DIR}/pins/${name}.yaml" "${install_dir}/share/doc/${name}/${name}.yaml"
+  done
+  local bundled
+  for bundled in ${LIBRARY_EXTRA_LICENSES[${library}]}; do
+    for license in "${ROOT_DIR}/share/${bundled}/"*; do
+      install -D -m 0644 "${license}" "${install_dir}/share/doc/${library}/${bundled}/${license##*/}"
+    done
   done
   local patch_file
   for patch_file in "${ROOT_DIR}/patches/${library}/"*.patch; do
