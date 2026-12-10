@@ -1,10 +1,10 @@
 /*
  * The C interface of the tree builder archives of build_phylo.
  *
- * Each library archive (CMAPLE, IQ-TREE) exports the two functions of
- * its library below, tt_<lib>_build() and tt_<lib>_free_result(). A shim in the
- * archive calls the library, catches every C++ exception, and reports it as a
- * status, so no exception crosses this interface.
+ * Each library archive (CMAPLE, IQ-TREE, FastTree) exports the two functions
+ * of its library below, tt_<lib>_build() and tt_<lib>_free_result(). A shim in
+ * the archive calls the library, catches every C++ exception, and reports it as
+ * a status, so no exception crosses this interface.
  *
  * Each library has two variants with the same functions; a program links one:
  *   single-threaded  libtt_<lib>.a, pkg-config module tt_<lib>: runs with 1
@@ -48,8 +48,8 @@
  *   - The archive calls the callbacks one at a time, from the thread of the
  *     call or, for the log callback, from any thread of the library
  *   - The same request with 1 thread gives the same tree. With more threads,
- *     CMAPLE gives the same tree for the same thread count, and IQ-TREE can
- *     give another tree on each call
+ *     CMAPLE gives the same tree for the same thread count, and IQ-TREE and
+ *     FastTree can give another tree on each call
  */
 #ifndef TT_BUILD_H
 #define TT_BUILD_H
@@ -124,18 +124,26 @@ typedef struct tt_build_request {
    *   IQ-TREE   a DNA model name (JC, F81, K2P, HKY, TNe, TN, K3P, K3Pu,
    *             TPM2, TPM2u, TPM3, TPM3u, TIMe, TIM, TIM2e, TIM2, TIM3e, TIM3,
    *             TVMe, TVM, SYM, GTR), then in this order the optional +F, +I,
-   *             and +G<n> or +R<n> with n >= 2, such as GTR+F+I+G4 */
+   *             and +G<n> or +R<n> with n >= 2, such as GTR+F+I+G4
+   *   FastTree  empty: the options select the model */
   tt_str model;
   /* The options:
    *   CMAPLE    none
    *   IQ-TREE   the tokens -ninit <count>, -n <count>, --epsilon <decimal
    *             number above 0 and up to 1>, and --polytomy, each option at
    *             most once; any other token returns
-   *             TT_STATUS_INVALID_PARAMETERS */
+   *             TT_STATUS_INVALID_PARAMETERS
+   *   FastTree  -nt (required), and the tokens -nosupport, -gtr, -cat <count
+   *             from 1 to 1000> or -nocat, and -gamma, each option at most
+   *             once; any other token returns TT_STATUS_INVALID_PARAMETERS.
+   *             FastTree reads the letters of the sequences in upper case and
+   *             rejects a letter that is no IUPAC nucleotide code
+   *             (ACGTURYSWKMBDHVN) with TT_STATUS_INVALID_INPUT */
   size_t num_options;
   const tt_str *options;
   /* The seed of every random choice of the library. IQ-TREE takes seeds below
-   * 2^31: a seed of 2^31 or more returns TT_STATUS_INVALID_PARAMETERS. */
+   * 2^31 and FastTree seeds below 2^30: a larger seed returns
+   * TT_STATUS_INVALID_PARAMETERS. */
   uint64_t seed;
   /* The number of threads, at least 1. The single-threaded archives accept
    * only 1; the OpenMP archives accept 1 to the CPU cores that the OpenMP
@@ -167,11 +175,13 @@ typedef struct tt_build_result {
  * failure. request and result must not be NULL. */
 tt_status tt_cmaple_build(const tt_build_request *request, tt_build_result *result);
 tt_status tt_iqtree_build(const tt_build_request *request, tt_build_result *result);
+tt_status tt_fasttree_build(const tt_build_request *request, tt_build_result *result);
 
 /* Free the buffers of a result and set its fields to empty. A result that is
  * already empty is left as it is. */
 void tt_cmaple_free_result(tt_build_result *result);
 void tt_iqtree_free_result(tt_build_result *result);
+void tt_fasttree_free_result(tt_build_result *result);
 
 #ifdef __cplusplus
 }

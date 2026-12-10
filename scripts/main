@@ -6,7 +6,7 @@
 # check them, and package them into .out/<release version>/, the folder of one
 # release that the builds of every target and library fill. ./build runs this
 # script in the image of the target. It packages per variant and library
-# (LIBRARIES selects libraries, by default cmaple and iqtree):
+# (LIBRARIES selects libraries, by default cmaple, iqtree, and fasttree):
 #
 #   <library>-static<flavor>-<version>-<target>-<release version>.tar.xz
 #     lib/libtt_<library><suffix>.a: the library with the patches of
@@ -102,28 +102,29 @@ LTO_OBJECT_FORMATS="elf"
 
 # The libraries that compile for a link-time optimization where the object file
 # format has it, by the timings of README.md (Link-time optimization): CMAPLE
-# ran 20 % faster with it, IQ-TREE 3 % slower.
+# ran 20 % faster with it, IQ-TREE 3 % slower. FastTree is one C file, which
+# the compiler already optimizes as a whole.
 LTO_LIBRARIES="cmaple"
 
 # The thread count of every request of the consumer check of an OpenMP archive.
 OPENMP_CHECK_THREADS=4
 
-# The libraries, in build order: the consumer check of IQ-TREE also links the
-# CMAPLE archive of its variant, when the build has one.
-ALL_LIBRARIES="cmaple iqtree"
+# The libraries, in build order: the consumer checks of IQ-TREE and FastTree
+# also link the CMAPLE archive of their variant, when the build has one.
+ALL_LIBRARIES="cmaple iqtree fasttree"
 
 # The name of each library in descriptions and messages.
-declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE")
+declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree")
 
 # The source pins of each library beyond its own: header libraries that it
 # compiles, whose licenses and pins the archive carries.
-declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost")
+declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="")
 
 # The bundled code of each library whose license file its source lacks: the
 # archive carries share/<name>/ of this repository as share/doc/<library>/<name>/.
 # CMAPLE compiles the SIMDe headers of libraries/SIMDe (MIT, the COPYING file of
 # the SIMDe repository).
-declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="")
+declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="")
 
 # The kernel files of each library that compile with CPU flags beyond the
 # target baseline (AVX, FMA), as an extended regular expression of
@@ -132,10 +133,12 @@ declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="")
 declare -A LIBRARY_KERNEL_FILES=(
   [cmaple]=""
   [iqtree]='/(tree/(phylotreeavx|phylokernelfma)\.cpp|pll/avxLikelihood\.c)$'
+  [fasttree]=""
 )
 declare -A LIBRARY_KERNEL_LIBS=(
   [cmaple]=""
   [iqtree]="iqtree/libkernelavx.a iqtree/libkernelfma.a iqtree/pll/libpllavx.a"
+  [fasttree]=""
 )
 
 # The consumer check macros of each library beyond the defaults of
@@ -152,12 +155,22 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_VERSION_PREFIX="IQ-TREE "
 -DTT_CHECK_OPTIONS={"-ninit",6},{"2",1},{"--epsilon",9},{"0.05",4},{"--polytomy",10}
 -DTT_CHECK_REJECTED_OPTION="-wbt"'
+  [fasttree]='-DTT_CHECK_BUILD=tt_fasttree_build
+-DTT_CHECK_FREE=tt_fasttree_free_result
+-DTT_CHECK_MODEL=""
+-DTT_CHECK_BAD_MODEL="GTR"
+-DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
+-DTT_CHECK_REJECTED_MESSAGE="no IUPAC nucleotide code"
+-DTT_CHECK_VERSION_PREFIX="FastTree "
+-DTT_CHECK_OPTIONS={"-nt",3},{"-nosupport",10}
+-DTT_CHECK_REJECTED_OPTION="-out"'
 )
 
 # The libraries whose threads change the tree of a request: their OpenMP
 # consumer check accepts two different valid trees for one request (README.md,
-# Checks).
-THREADS_CHANGE_TREE="iqtree"
+# Checks). FastTree computes the top hits in parallel from sources that depend
+# on the thread timing, which its source comment names as a change of the tree.
+THREADS_CHANGE_TREE="iqtree fasttree"
 
 # Print the variants of the target: on native targets, omp only where the
 # build image names a static OpenMP runtime (OPENMP_RUNTIME).
@@ -493,6 +506,76 @@ function build_iqtree() {
   printf 'Static libraries of IQ-TREE: %s\n' "${libs[*]}"
   mkdir -p "${install_dir}/lib"
   link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_iqtree$(library_suffix "${variant}").a" iqtree \
+    "${libs[@]/#/${cmake_dir}/}"
+}
+
+# Build libtt_fasttree<suffix>.a: FastTree as a library (FASTTREE_LIBRARY, patch
+# 0002) with OpenMP for an OpenMP variant and the CPU flags of the target, plus
+# the shim, merged into one archive. FastTree is one C file without a run-time
+# dispatch: on x86_64, the CPU flags of the target decide its vector code.
+function build_fasttree() {
+  local variant="${1}"
+  local build_dir="${2}"
+  local install_dir="${4}"
+  local src_dir="${build_dir}/fasttree-src"
+  local cmake_dir="${build_dir}/fasttree-build"
+  local log_file="${build_dir}/fasttree-build.log"
+  fetch_pinned_source fasttree "${src_dir}"
+  rm -rf "${cmake_dir}" "${install_dir}"
+
+  local cflags
+  local cxxflags
+  cflags="$(library_cflags fasttree "${variant}")"
+  cxxflags="$(variant_cxxflags fasttree "${variant}")"
+  CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
+  CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
+  : >"${CMAKE_C_PREFIX_FILE}"
+  : >"${CMAKE_CXX_PREFIX_FILE}"
+  local target_args=()
+  mapfile -t target_args < <(cmake_target_args)
+  cflags="$(<"${CMAKE_C_PREFIX_FILE}") ${cflags}"
+  cxxflags="$(<"${CMAKE_CXX_PREFIX_FILE}") ${cxxflags}"
+
+  local commit
+  commit="$(pin fasttree upstream.commit)"
+  local openmp="OFF"
+  variant_openmp "${variant}" && openmp="ON"
+  local version_line
+  version_line="-- FastTree $(pin fasttree version), OpenMP: ${openmp}"
+  ${NICE} cmake -S "${ROOT_DIR}/shim/fasttree" -B "${cmake_dir}" \
+    "${target_args[@]}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+    -DCMAKE_C_FLAGS="${cflags}" \
+    -DCMAKE_CXX_FLAGS="${cxxflags}" \
+    -DFASTTREE_SOURCE_DIR="${src_dir}" \
+    -DTT_LIBRARY_COMMIT="${commit:0:7}" \
+    -DFASTTREE_OPENMP="${openmp}" \
+    >"${log_file}" 2>&1 || {
+    tail -40 "${log_file}" >&2
+    return 1
+  }
+  if ! grep -qxF -- "${version_line}" "${log_file}"; then
+    printf 'ERROR: the FastTree source is not version %s of pins/fasttree.yaml, or CMake does not print "%s"; see %s\n' \
+      "$(pin fasttree version)" "${version_line}" "${log_file}" >&2
+    return 1
+  fi
+  ${NICE} cmake --build "${cmake_dir}" --parallel "$(nproc)" --target fasttree tt_fasttree_shim >>"${log_file}" 2>&1 || {
+    grep -E -m 20 'error|Error' "${log_file}" >&2
+    return 1
+  }
+  check_compile_commands "${cmake_dir}" "$(lto_enabled fasttree && printf true || printf false)"
+
+  local libs=()
+  mapfile -t libs < <(find "${cmake_dir}" -name '*.a' -printf '%P\n' | LC_ALL=C sort)
+  local expected=(libfasttree.a libtt_fasttree_shim.a)
+  if [[ "${libs[*]}" != "${expected[*]}" ]]; then
+    printf 'ERROR: the CMake build of FastTree made the libraries\n  %s\nexpected\n  %s\n' "${libs[*]}" "${expected[*]}" >&2
+    return 1
+  fi
+  mkdir -p "${install_dir}/lib"
+  link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_fasttree$(library_suffix "${variant}").a" fasttree \
     "${libs[@]/#/${cmake_dir}/}"
 }
 
