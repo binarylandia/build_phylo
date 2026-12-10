@@ -7,18 +7,24 @@ its console progress display. setProgressHandler() installs a handler that the
 analysis calls with its stage (options, alignment, model, start trees, search)
 and the fraction of the stage done: per parsimony tree, initial tree, and
 NNI-optimized tree of the candidate set, per search iteration, NNI round,
-evaluated NNI branch, optimized branch, and model optimization round. The
-handler may throw to stop the analysis; the exception reaches the caller of the
-library entry, and the stage tells the caller which part of the request failed.
-The handler is never called inside an OpenMP parallel region, from which no
-exception may escape.
+evaluated NNI branch, optimized branch, model optimization round, and likelihood
+computation, per row of the ML distance matrix, and per added taxon and
+rearranged node of the parsimony tree of PLL (C code, which the exception
+crosses). The handler may throw to stop the analysis; the exception reaches the
+caller of the library entry, and the stage tells the caller which part of the
+request failed. No exception escapes an OpenMP parallel region: the handler is
+never called inside one, except in the parallel loop of the distance matrix,
+where thread 0 (the thread of the analysis) calls it and keeps what it throws,
+the loop skips its other rows, and the exception is thrown after the region.
 
 Upstream: not submitted.
 On a version bump: check that the hooks still sit in the loops of
 initCandidateTreeSet, doTreeSearch, optimizeNNI, evaluateNNIs,
-optimizeOneBranch, and ModelFactory::optimizeParameters, and that the stage
-markers of build_phylogenetic and runTreeReconstruction still precede the
-alignment, the model, and the start trees.
+optimizeOneBranch, computeLikelihood, the distance loop of computeDist,
+pllComputeRandomizedStepwiseAdditionParsimonyTree, and
+ModelFactory::optimizeParameters, and that the stage markers of
+build_phylogenetic and runTreeReconstruction still precede the alignment, the
+model, and the start trees.
 
 diff --git a/main/main.cpp b/main/main.cpp
 index d89810b..54f2db6 100644
@@ -69,6 +75,40 @@ index 56b20f1..15cbdc2 100644
          double new_lh;
  
          // changed to opimise edge length first, and then Q,W,R inside the loop
+diff --git a/pll/fastDNAparsimony.c b/pll/fastDNAparsimony.c
+index 63ad0e6..37a70a6 100644
+--- a/pll/fastDNAparsimony.c
++++ b/pll/fastDNAparsimony.c
+@@ -1894,6 +1894,7 @@ void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist)
+     {   
+       nodeptr q;
+       
++      iqtree_report_progress();
+       tr->bestParsimony = INT_MAX;
+       nextsp = ++(tr->ntips);             
+       p = tr->nodep[perm[nextsp]];                 
+@@ -1937,6 +1938,7 @@ void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist)
+       nodeRectifierPars(tr);
+       for(i = 1; i <= tr->mxtips + tr->mxtips - 2; i++)
+         {
++          iqtree_report_progress();
+           rearrangeParsimony(tr, pr, tr->nodep[i], 1, sprDist, PLL_FALSE);
+           if(tr->bestParsimony < randomMP)
+             {           
+diff --git a/pll/pll.h b/pll/pll.h
+index 1b00330..bb02459 100644
+--- a/pll/pll.h
++++ b/pll/pll.h
+@@ -1657,6 +1657,9 @@ extern void pllMakeRandomTree ( pllInstance *tr);
+ void pllMakeParsimonyTree(pllInstance *tr);
+ extern void pllMakeParsimonyTreeFast(pllInstance *tr, partitionList *pr, int sprDist);
+ void pllComputeRandomizedStepwiseAdditionParsimonyTree(pllInstance * tr, partitionList * partitions, int sprDist);
++
++/* reportProgress() of IQ-TREE (utils/tools.h) for the C code of PLL */
++void iqtree_report_progress(void);
+ nodeptr pllGetRandomSubtree(pllInstance *);
+ extern void pllFreeParsimonyDataStructures(pllInstance *tr, partitionList *pr);
+ void pllDestroyInstance (pllInstance *);
 diff --git a/tree/iqtree.cpp b/tree/iqtree.cpp
 index 69d1562..1a35ab3 100644
 --- a/tree/iqtree.cpp
@@ -130,10 +170,18 @@ index 69d1562..1a35ab3 100644
          if (nni.newloglh > curScore) {
              positiveNNIs.push_back(nni);
 diff --git a/tree/phylotree.cpp b/tree/phylotree.cpp
-index 7d97ee1..0ad8660 100644
+index 7d97ee1..3e6033b 100644
 --- a/tree/phylotree.cpp
 +++ b/tree/phylotree.cpp
-@@ -2639,6 +2639,7 @@ int PhyloTree::getNBranchParameters(int brlen_type) {
+@@ -1276,6 +1276,7 @@ Node *findFirstFarLeaf(Node *node, Node *dad = nullptr) {
+ }
+ 
+ double PhyloTree::computeLikelihood(double *pattern_lh, bool save_log_value) {
++    reportProgress();
+     ASSERT(model);
+     ASSERT(site_rate);
+     ASSERT(root->isLeaf());
+@@ -2639,6 +2640,7 @@ int PhyloTree::getNBranchParameters(int brlen_type) {
  }
  
  void PhyloTree::optimizeOneBranch(PhyloNode *node1, PhyloNode *node2, bool clearLH, int maxNRStep) {
@@ -141,6 +189,23 @@ index 7d97ee1..0ad8660 100644
  
      if (rooted && (node1 == root || node2 == root))
          return; // does not optimize virtual branch from root
+@@ -3676,6 +3678,8 @@ double PhyloTree::computeDist(double *dist_mat, double *var_mat) {
+     #pragma omp parallel for schedule(dynamic)
+     #endif
+     for (size_t seq1 = 0; seq1 < nseqs; ++seq1) {
++        if (reportProgressInParallel())
++            continue;
+         #ifdef _OPENMP
+             int threadNum = omp_get_thread_num();
+             AlignmentPairwise* processor = distanceProcessors[threadNum];
+@@ -3700,6 +3704,7 @@ double PhyloTree::computeDist(double *dist_mat, double *var_mat) {
+         }
+         progress += (nseqs - seq1 - 1);
+     }
++    reportProgressStop();
+     //cout << (getRealTime()-baseTime) << "s Copying to lower triangle" << endl;
+     //copy upper-triangle into lower-triangle and set diagonal = 0
+     for (size_t seq1 = 1; seq1 < nseqs; ++seq1) {
 diff --git a/utils/stoprule.cpp b/utils/stoprule.cpp
 index 569e1f3..c893e84 100644
 --- a/utils/stoprule.cpp
@@ -195,20 +260,22 @@ index 7cb9ea5..ed4d286 100644
  		main function to check the stop condition
  		@param current_iteration current iteration number
 diff --git a/utils/tools.cpp b/utils/tools.cpp
-index 6eb0cd3..309f163 100644
+index 6eb0cd3..48f4416 100644
 --- a/utils/tools.cpp
 +++ b/utils/tools.cpp
-@@ -38,6 +38,9 @@
+@@ -38,6 +38,11 @@
      #endif
  #endif
  #include <thread>
++#include <atomic>
++#include <exception>
 +#ifdef _OPENMP
 +#include <omp.h>
 +#endif
  
  
  #if defined(Backtrace_FOUND)
-@@ -7640,6 +7643,43 @@ void Params::setDefault() {
+@@ -7640,6 +7645,79 @@ void Params::setDefault() {
      cmaple_output_MAT = false;
  }
  
@@ -217,6 +284,9 @@ index 6eb0cd3..309f163 100644
 +void *progress_ctx = nullptr;
 +AnalysisStage progress_stage = STAGE_OPTIONS;
 +double progress_fraction = 0.0;
++// what the handler threw inside a parallel region, for reportProgressStop()
++std::exception_ptr progress_stop;
++std::atomic<bool> progress_stopped{false};
 +}
 +
 +void setProgressHandler(ProgressHandler handler, void *ctx) {
@@ -249,14 +319,47 @@ index 6eb0cd3..309f163 100644
 +    progress_handler(progress_ctx, progress_stage, progress_fraction);
 +}
 +
++extern "C" void iqtree_report_progress(void) {
++    reportProgress();
++}
++
++bool reportProgressInParallel() {
++#ifdef _OPENMP
++    if (progress_stopped.load(std::memory_order_relaxed))
++        return true;
++    // thread 0 of the outermost region is the thread of the analysis
++    if (progress_handler == nullptr || omp_get_level() != 1 || omp_get_thread_num() != 0)
++        return false;
++    try {
++        progress_handler(progress_ctx, progress_stage, progress_fraction);
++    } catch (...) {
++        progress_stop = std::current_exception();
++        progress_stopped.store(true);
++    }
++    return progress_stopped.load();
++#else
++    reportProgress();
++    return false;
++#endif
++}
++
++void reportProgressStop() {
++    if (!progress_stopped.load())
++        return;
++    std::exception_ptr stop = progress_stop;
++    progress_stop = nullptr;
++    progress_stopped.store(false);
++    std::rethrow_exception(stop);
++}
++
  int countPhysicalCPUCores() {
      #ifdef _OPENMP
      return omp_get_num_procs();
 diff --git a/utils/tools.h b/utils/tools.h
-index 5704080..ca0e9e7 100644
+index 5704080..c5bda4c 100644
 --- a/utils/tools.h
 +++ b/utils/tools.h
-@@ -3064,6 +3064,50 @@ void outError(const char *error, string msg, bool quit = true);
+@@ -3064,6 +3064,66 @@ void outError(const char *error, string msg, bool quit = true);
  void outWarning(const char *warn);
  void outWarning(string warn);
  
@@ -303,6 +406,22 @@ index 5704080..ca0e9e7 100644
 +        of the last report. Does nothing inside an OpenMP parallel region.
 + */
 +void reportProgress();
++
++/**
++        Give the progress handler a point to stop the analysis inside a loop of
++        an OpenMP parallel region: thread 0, the thread of the analysis, calls
++        the handler and keeps what it throws. Call reportProgressStop() after
++        the region to throw it.
++        @return true once the handler stopped the analysis: the loop then skips
++        its remaining work on every thread
++ */
++bool reportProgressInParallel();
++
++/**
++        Throw what the progress handler threw inside the last parallel region,
++        if it threw. Call it after the region, outside any parallel region.
++ */
++void reportProgressStop();
 +
  
  /** safe version of std::getline to deal with files from different platforms */ 

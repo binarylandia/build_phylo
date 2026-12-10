@@ -1,0 +1,70 @@
+An analysis that fails or is stopped frees its tree, alignment, and checkpoints.
+
+build_phylogenetic() deletes the tree, the alignment, and the checkpoints only
+after a finished analysis. The library caller runs the next analysis in the same
+process, and each cancelled analysis of 2000 sequences left about 1.5 GB behind.
+A guard object now frees them on every exit, also when an exception of IQ-TREE
+or of the progress handler (patch 0009) ends the analysis.
+
+Upstream: not submitted.
+On a version bump: check that build_phylogenetic() and runPhyloAnalysis()
+allocate no other object that the finished analysis deletes.
+
+diff --git a/main/main.cpp b/main/main.cpp
+index 54f2db6..77ff89b 100644
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -3407,6 +3407,32 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     // and no file of an earlier run resumes or refuses this run.
+     Checkpoint *checkpoint = new Checkpoint;
+ 
++    // An analysis that fails or is stopped frees the tree, the alignment, and
++    // the checkpoints, as a finished analysis does below, because the caller of
++    // the library runs its next analysis in the same process.
++    IQTree *tree = nullptr;
++    Alignment *alignment = nullptr;
++    ModelCheckpoint *model_info = nullptr;
++    bool analysis_finished = false;
++    struct AnalysisMemory {
++        IQTree *&tree;
++        Alignment *&alignment;
++        ModelCheckpoint *&model_info;
++        Checkpoint *&checkpoint;
++        bool &finished;
++        ~AnalysisMemory() {
++            if (finished)
++                return;
++            Alignment *tree_aln = (tree != nullptr) ? tree->aln : nullptr;
++            delete tree;
++            if (tree_aln != alignment)
++                delete tree_aln;
++            delete alignment;
++            delete model_info;
++            delete checkpoint;
++        }
++    } analysis_memory{tree, alignment, model_info, checkpoint, analysis_finished};
++
+     // The library writes its log only to cout and cerr, which the caller can
+     // redirect: no log file, and cmust and cscreen write to cout.
+     cmust.rdbuf(cout.rdbuf());
+@@ -3598,11 +3624,9 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     checkpoint->endStruct();
+     
+     Params params = Params::getInstance();
+-    IQTree *tree;
+     startStage(STAGE_ALIGNMENT);
+-    Alignment *alignment = new Alignment(names, seqs, params.sequence_type, params.model_name);
++    alignment = new Alignment(names, seqs, params.sequence_type, params.model_name);
+     bool align_is_given = true;
+-    ModelCheckpoint* model_info = NULL;
+     if (model == "MF") {
+         model_info = new ModelCheckpoint;
+     }
+@@ -3618,6 +3642,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+         checkpoint->dump(ss);
+     }
+     
++    analysis_finished = true;
+     alignment = tree->aln;
+     delete tree;
+     delete alignment;
