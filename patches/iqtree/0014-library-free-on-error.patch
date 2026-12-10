@@ -1,53 +1,124 @@
-An analysis that fails or is stopped frees its tree, alignment, and checkpoints.
+An analysis frees what it allocated on every exit.
 
 build_phylogenetic() deletes the tree, the alignment, and the checkpoints only
-after a finished analysis. The library caller runs the next analysis in the same
-process, and each cancelled analysis of 2000 sequences left about 1.5 GB behind.
-A guard object now frees them on every exit, also when an exception of IQ-TREE
-or of the progress handler (patch 0009) ends the analysis.
+after a finished analysis, and never frees its copy of the option string (split
+duplicated it) or the random stream of the analysis after an error. The library
+caller runs the next analysis in the same process, and each cancelled analysis
+of 2000 sequences left about 1.5 GB behind. A guard object now frees the tree,
+the alignment, and the checkpoints after an error, and the random streams and
+the state frequencies of the options (cleanup) after every analysis, also when
+an exception of IQ-TREE or of the progress handler (patch 0009) ends it. The
+option tokens live in a string and a vector of the call, and runPhyloAnalysis()
+owns the model checkpoint that it creates with a unique_ptr. The model
+optimization, where a cancel lands on the likelihood computations of its
+function evaluations, owns its buffers too (ModelMarkov::optimizeParameters,
+Optimization::minimizeMultiDimen, Optimization::dfpmin).
 
 Upstream: not submitted.
 On a version bump: check that build_phylogenetic() and runPhyloAnalysis()
-allocate no other object that the finished analysis deletes.
+allocate no other object that the finished analysis deletes, and that
+init_random() of the call still precedes the point where the guard frees its
+stream.
 
 diff --git a/main/main.cpp b/main/main.cpp
-index 37e8e30..d92e764 100644
+index 37e8e30..41659c6 100644
 --- a/main/main.cpp
 +++ b/main/main.cpp
-@@ -3407,6 +3407,32 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+@@ -3373,12 +3373,13 @@ extern "C" StringResult simulate_alignment(const char* tree, const char* subst_m
+ // ----------------------------------------------
+ 
+ // split the input string according to space
+-void split(const char* s, vector<char*>& out) {
+-    char* buf = strdup(s);
++// Split s at spaces into out, whose tokens point into buf, a copy of s.
++void split(const char* s, string& buf, vector<char*>& out) {
++    buf = s;
+     char* token;
+     
+     out.clear();
+-    token = strtok(buf, " ");
++    token = strtok(&buf[0], " ");
+     while (token != nullptr) {
+         out.push_back(token);
+         token = strtok(nullptr, " ");
+@@ -3407,6 +3408,40 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
      // and no file of an earlier run resumes or refuses this run.
      Checkpoint *checkpoint = new Checkpoint;
  
 +    // An analysis that fails or is stopped frees the tree, the alignment, and
-+    // the checkpoints, as a finished analysis does below, because the caller of
-+    // the library runs its next analysis in the same process.
++    // the checkpoints, as a finished analysis does below, and every analysis
++    // frees its random streams and model frequencies, because the caller of the
++    // library runs its next analysis in the same process.
 +    IQTree *tree = nullptr;
 +    Alignment *alignment = nullptr;
 +    ModelCheckpoint *model_info = nullptr;
 +    bool analysis_finished = false;
++    bool random_started = false;
 +    struct AnalysisMemory {
 +        IQTree *&tree;
 +        Alignment *&alignment;
 +        ModelCheckpoint *&model_info;
 +        Checkpoint *&checkpoint;
 +        bool &finished;
++        bool &random_started;
 +        ~AnalysisMemory() {
-+            if (finished)
-+                return;
-+            Alignment *tree_aln = (tree != nullptr) ? tree->aln : nullptr;
-+            delete tree;
-+            if (tree_aln != alignment)
-+                delete tree_aln;
-+            delete alignment;
-+            delete model_info;
-+            delete checkpoint;
++            if (!finished) {
++                Alignment *tree_aln = (tree != nullptr) ? tree->aln : nullptr;
++                delete tree;
++                if (tree_aln != alignment)
++                    delete tree_aln;
++                delete alignment;
++                delete model_info;
++                delete checkpoint;
++            }
++            cleanup(Params::getInstance());
++            if (random_started)
++                finish_random();
++            if (Params::getInstance().multi_rstreams_used)
++                finish_multi_rstreams();
 +        }
-+    } analysis_memory{tree, alignment, model_info, checkpoint, analysis_finished};
++    } analysis_memory{tree, alignment, model_info, checkpoint, analysis_finished, random_started};
 +
      // The library writes its log only to cout and cerr, which the caller can
      // redirect: no log file, and cmust and cscreen write to cout.
      cmust.rdbuf(cout.rdbuf());
-@@ -3598,12 +3624,10 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+@@ -3428,19 +3463,16 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+         }
+     }
+ 
++    // The parameters keep pointers into the option tokens until the analysis
++    // ends.
++    string option_buf;
++    vector<char*> tokens;
+     if (other_options != NULL && strlen(other_options) > 0) {
+-        vector<char*> tokens;
+-        split(other_options, tokens);
++        split(other_options, option_buf, tokens);
+         if (tokens.size() > 0) {
+-            char** arr = new char*[tokens.size()+3];
+-            arr[0] = (char*) "";
+-            arr[1] = (char*) "-s";
+-            arr[2] = (char*)"dummy";
+-            for (size_t i = 0; i < tokens.size(); i++) {
+-                arr[i+3] = tokens[i];
+-            }
+-            parseArg(tokens.size()+3, arr, Params::getInstance());
+-            delete[] arr;
++            vector<char*> arr = {(char*) "", (char*) "-s", (char*) "dummy"};
++            arr.insert(arr.end(), tokens.begin(), tokens.end());
++            parseArg(arr.size(), arr.data(), Params::getInstance());
+         }
+     } else {
+         Params::getInstance().setDefault();
+@@ -3469,6 +3501,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+     // reset Params, whose default seed comes from the clock.
+     Params::getInstance().ran_seed = rand_seed;
+     init_random(rand_seed);
++    random_started = true;
+     
+     Params::getInstance().out_prefix = oprefix;
+     // The library writes no result files: the results are its return value.
+@@ -3598,12 +3631,10 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
      checkpoint->endStruct();
      
      Params params = Params::getInstance();
@@ -61,7 +132,7 @@ index 37e8e30..d92e764 100644
      if (model == "MF") {
          model_info = new ModelCheckpoint;
      }
-@@ -3619,6 +3643,7 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+@@ -3619,10 +3650,10 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
          checkpoint->dump(ss);
      }
      
@@ -69,3 +140,181 @@ index 37e8e30..d92e764 100644
      alignment = tree->aln;
      delete tree;
      delete alignment;
+-    cleanup(params);
+ 
+     time(&start_time);
+     cout << "Date and Time: " << ctime(&start_time);
+@@ -3632,7 +3663,6 @@ char* build_phylogenetic(StringArray& cnames, StringArray& cseqs, const char* cm
+             delete model_info;
+     }catch(int err_num){}
+ 
+-    finish_random();
+     funcExit();
+ 
+     string output = ss.str();
+diff --git a/main/phyloanalysis.cpp b/main/phyloanalysis.cpp
+index bdb672a..adfc6a1 100644
+--- a/main/phyloanalysis.cpp
++++ b/main/phyloanalysis.cpp
+@@ -5350,10 +5350,10 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Ali
+     /********************************************************************************
+                     THE MAIN MAXIMUM LIKELIHOOD TREE RECONSTRUCTION
+      ********************************************************************************/
+-        bool create_model_info = false;
++        unique_ptr<ModelCheckpoint> own_model_info;
+         if (model_info == NULL) {
+-            model_info = new ModelCheckpoint;
+-            create_model_info = true;
++            own_model_info.reset(new ModelCheckpoint);
++            model_info = own_model_info.get();
+         }
+         alignment->checkGappySeq(params.remove_empty_seq);
+ 
+@@ -5390,9 +5390,6 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Ali
+             tree->insertTaxa(tree->removed_seqs, tree->twin_seqs);
+             tree->printResultTree();
+         }
+-        if (create_model_info)
+-            delete model_info;
+-
+     } else {
+         // the classical non-parameter bootstrap (SBS)
+ //        if (params.model_name.find("LINK") != string::npos || params.model_name.find("MERGE") != string::npos)
+diff --git a/model/modelmarkov.cpp b/model/modelmarkov.cpp
+index b4bb6c4..0da130e 100644
+--- a/model/modelmarkov.cpp
++++ b/model/modelmarkov.cpp
+@@ -1178,11 +1178,17 @@ double ModelMarkov::optimizeParameters(double gradient_epsilon) {
+     }
+ 	//if (freq_type == FREQ_ESTIMATE) scaleStateFreq(false);
+ 
+-	double *variables = new double[ndim+1]; // used for BFGS numerical recipes
+-    double *variables2 = new double[ndim+1]; // used for L-BFGS-B
+-	double *upper_bound = new double[ndim+1];
+-	double *lower_bound = new double[ndim+1];
+-	bool *bound_check = new bool[ndim+1];
++	// the buffers stay owned when the progress handler stops the optimization
++	std::unique_ptr<double[]> variables_owner(new double[ndim+1]);
++	std::unique_ptr<double[]> variables2_owner(new double[ndim+1]);
++	std::unique_ptr<double[]> upper_bound_owner(new double[ndim+1]);
++	std::unique_ptr<double[]> lower_bound_owner(new double[ndim+1]);
++	std::unique_ptr<bool[]> bound_check_owner(new bool[ndim+1]);
++	double *variables = variables_owner.get(); // used for BFGS numerical recipes
++    double *variables2 = variables2_owner.get(); // used for L-BFGS-B
++	double *upper_bound = upper_bound_owner.get();
++	double *lower_bound = lower_bound_owner.get();
++	bool *bound_check = bound_check_owner.get();
+ 	double score;
+ 
+     for (int i = 0; i < num_states; i++) {
+@@ -1233,12 +1239,6 @@ double ModelMarkov::optimizeParameters(double gradient_epsilon) {
+         phylo_tree->clearAllPartialLH();
+         score = phylo_tree->computeLikelihood();
+     }
+-	
+-	delete [] bound_check;
+-	delete [] lower_bound;
+-	delete [] upper_bound;
+-	delete [] variables2;
+-	delete [] variables;
+ 
+ 	return score;
+ }
+diff --git a/utils/optimization.cpp b/utils/optimization.cpp
+index c31f4eb..edb2d37 100644
+--- a/utils/optimization.cpp
++++ b/utils/optimization.cpp
+@@ -753,7 +753,7 @@ bool Optimization::restartParameters(double guess[], int ndim, double lower[], d
+ double Optimization::minimizeMultiDimen(double guess[], int ndim, double lower[], double upper[], bool bound_check[], double gtol, double *hessian) {
+     int i, iter;
+     double fret, minf = 1e+12;
+-    double *minx = new double [ndim+1];
++    std::vector<double> minx(ndim+1);
+     int count = 0;
+     bool restart;
+     do {
+@@ -775,7 +775,6 @@ double Optimization::minimizeMultiDimen(double guess[], int ndim, double lower[]
+         }
+         fret = minf;
+     }
+-    delete [] minx;
+     
+     return fret;
+ }
+@@ -787,9 +786,22 @@ double Optimization::minimizeMultiDimen(double guess[], int ndim, double lower[]
+ #define TOLX (4*EPS)
+ #define STPMX 100.0
+ 
+-#define FREEALL free_vector(xi,1,n);free_vector(pnew,1,n); \
+-free_matrix(hessin,1,n,1,n);free_vector(hdg,1,n);free_vector(g,1,n); \
+-free_vector(dg,1,n);
++// The work buffers of dfpmin(), freed on every exit, also when the progress
++// handler stops the optimization.
++struct DfpminBuffers {
++    long n;
++    double *dg = nullptr, *g = nullptr, *hdg = nullptr, **hessin = nullptr, *pnew = nullptr, *xi = nullptr;
++    explicit DfpminBuffers(long n) : n(n) {}
++    DfpminBuffers(const DfpminBuffers &) = delete;
++    DfpminBuffers &operator=(const DfpminBuffers &) = delete;
++    ~DfpminBuffers() {
++        for (double *v : {xi, pnew, hdg, g, dg})
++            if (v)
++                free_vector(v, 1, n);
++        if (hessin)
++            free_matrix(hessin, 1, n, 1, n);
++    }
++};
+ 
+ 
+ 
+@@ -799,12 +811,13 @@ void Optimization::dfpmin(double p[], int n, double lower[], double upper[]
+     double den,fac,fad,fae,fp,stpmax,sum=0.0,sumdg,sumxi,temp,test;
+     double *dg,*g,*hdg,**hessin,*pnew,*xi;
+     
+-    dg=new_vector(1,n);
+-    g=new_vector(1,n);
+-    hdg=new_vector(1,n);
+-    hessin=new_matrix(1,n,1,n);
+-    pnew=new_vector(1,n);
+-    xi=new_vector(1,n);
++    DfpminBuffers buffers(n);
++    dg=buffers.dg=new_vector(1,n);
++    g=buffers.g=new_vector(1,n);
++    hdg=buffers.hdg=new_vector(1,n);
++    hessin=buffers.hessin=new_matrix(1,n,1,n);
++    pnew=buffers.pnew=new_vector(1,n);
++    xi=buffers.xi=new_vector(1,n);
+     fp = derivativeFunk(p,g);
+     for (i=1;i<=n;++i)
+     {
+@@ -844,7 +857,6 @@ void Optimization::dfpmin(double p[], int n, double lower[], double upper[]
+ 			if (temp > test) test=temp;
+ 		}
+ 		if (test < TOLX) {
+-			FREEALL
+ 			return;
+ 		}
+ 		for (i=1;i<=n;i++) dg[i]=g[i];
+@@ -856,7 +868,6 @@ void Optimization::dfpmin(double p[], int n, double lower[], double upper[]
+ 			if (temp > test) test=temp;
+ 		}
+ 		if (test < gtol) {
+-			FREEALL
+ 			return;
+ 		}
+         for (i=1;i<=n;i++) {
+@@ -899,14 +910,12 @@ void Optimization::dfpmin(double p[], int n, double lower[], double upper[]
+ 	}
+ 	// BQM: disable this message!
+ 	//nrerror("too many iterations in dfpmin");
+-	FREEALL
+ }
+ #undef ITMAX
+ #undef SQR
+ #undef EPS
+ #undef TOLX
+ #undef STPMX
+-#undef FREEALL
+ #undef FMAX
+ 
+ 
