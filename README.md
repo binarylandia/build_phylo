@@ -25,6 +25,7 @@ Emscripten has no ABI guarantee between versions, so a WebAssembly archive links
 - The libraries keep global state: the caller runs one call into any of the archives at a time
 - The archive calls the callbacks one at a time: `progress` and `is_cancelled` from the thread of the call, `log` from any thread of the library
 - The same request with 1 thread gives the same tree. With more threads, CMAPLE gives the same tree for the same thread count, and IQ-TREE can give another tree on each call (see below)
+- A call returns within 0.2 s after `is_cancelled` returns nonzero, in each phase of both libraries (measured with 4 threads on 2,000 RSV-A genomes). The time between two `is_cancelled` calls has no bound: CMAPLE asks at least once per second, while IQ-TREE asks nothing for 1.3 to 2.3 s on an idle host, and up to 4.5 s on a loaded one, while it fixes the branch lengths and computes the likelihood of the RapidNJ tree. In its search with the defaults of the `iqtree` program, IQ-TREE also leaves up to 3 s between calls. A cancel takes effect at the next call
 
 Each library has two variants with the same functions, and a program links one of them:
 
