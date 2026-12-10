@@ -1,0 +1,55 @@
+The parallel loop of the likelihood derivatives runs with the OpenMP runtime
+of Emscripten.
+
+clang outlines an OpenMP parallel region into a function that takes every
+shared variable of its body as one argument, and the region of
+computeLikelihoodDervSIMD() and computeLikelihoodDervGenericSIMD() takes 37 or
+38 (counted in the LLVM IR of the WebAssembly build). The OpenMP runtime of
+Emscripten (libopenmp) passes at most 32 arguments to a region and exits on
+more. The loop body is now one closure that captures the variables by
+reference and takes the packet and the reduction variables as parameters, so
+the region takes about 10 arguments; the other regions of IQ-TREE take at most
+26.
+
+Upstream: not submitted.
+On a version bump: compile the WebAssembly OpenMP build to LLVM IR (-S
+-emit-llvm) and check that no __kmpc_fork_call passes more than 32 arguments.
+
+diff --git a/tree/phylokernelnew.h b/tree/phylokernelnew.h
+index 384873f..cff2416 100644
+--- a/tree/phylokernelnew.h
++++ b/tree/phylokernelnew.h
+@@ -2386,12 +2386,12 @@ void PhyloTree::computeLikelihoodDervGenericSIMD(PhyloNeighbor *dad_branch, Phyl
+     }
+ 
+     double all_lh(0.0), all_df(0.0), all_ddf(0.0), all_prob_const(0.0), all_df_const(0.0), all_ddf_const(0.0);
+-    DeferredException error;
+-#ifdef _OPENMP
+-#pragma omp parallel for schedule(dynamic,1) num_threads(num_threads) reduction(+:all_lh,all_df,all_ddf,all_prob_const,all_df_const,all_ddf_const)
+-#endif
+-    for (int packet_id = 0; packet_id < num_packets; packet_id++) {
+-      error.run([&] {
++    // The body of the parallel loop is one closure, which the region takes as
++    // one argument: without it, the region takes every local variable that the
++    // body uses, more than the 32 arguments that the OpenMP runtime of
++    // Emscripten passes to a region.
++    auto packet_derv = [&](int packet_id, double &all_lh, double &all_df, double &all_ddf,
++                           double &all_prob_const, double &all_df_const, double &all_ddf_const) {
+         size_t ptn_lower = limits[packet_id];
+         size_t ptn_upper = limits[packet_id+1];
+ 
+@@ -2587,6 +2587,14 @@ void PhyloTree::computeLikelihoodDervGenericSIMD(PhyloNeighbor *dad_branch, Phyl
+             }
+ 
+         } // else isMixlen()
++    };
++    DeferredException error;
++#ifdef _OPENMP
++#pragma omp parallel for schedule(dynamic,1) num_threads(num_threads) reduction(+:all_lh,all_df,all_ddf,all_prob_const,all_df_const,all_ddf_const)
++#endif
++    for (int packet_id = 0; packet_id < num_packets; packet_id++) {
++      error.run([&] {
++        packet_derv(packet_id, all_lh, all_df, all_ddf, all_prob_const, all_df_const, all_ddf_const);
+       });
+     } // FOR packet
+     error.rethrow();

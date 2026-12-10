@@ -95,9 +95,6 @@ ENV LD="/opt/emscripten/bin/wasm-ld"
 ENV READOBJ="/opt/emscripten/bin/llvm-readobj"
 ENV RANLIB="emranlib"
 ENV TARGET_CPU_FLAGS=""
-# IQ-TREE has no mt-omp archive here: the OpenMP runtime of Emscripten calls a
-# parallel region with at most 32 arguments.
-ENV IQTREE_OPENMP_UNAVAILABLE="The OpenMP runtime of Emscripten (libopenmp) passes at most 32 arguments to a parallel region and exits on more, and IQ-TREE has a parallel region with 36, so its threaded check hangs"
 ENV TARGET_RUNNER="node"
 
 ARG USER=user
