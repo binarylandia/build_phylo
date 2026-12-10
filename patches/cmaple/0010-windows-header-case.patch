@@ -1,0 +1,21 @@
+Include the Windows header as windows.h, the name of the mingw-w64 file.
+
+utils/timeutil.h includes <Windows.h>. The Windows file system ignores the case
+of file names, but the cross builds of the Windows targets run on Linux, where
+the mingw-w64 sysroots of llvm-mingw and of MinGW GCC have only windows.h, so
+the compile fails with "'Windows.h' file not found".
+
+Upstream: not submitted.
+On a version bump: check that no source of CMAPLE includes a Windows header
+with capital letters (grep -rn '#include <Windows.h>').
+
+diff --git a/utils/timeutil.h b/utils/timeutil.h
+--- a/utils/timeutil.h
++++ b/utils/timeutil.h
+@@ -187,5 +187,5 @@
+ 
+ #if defined(_WIN32)
+-#include <Windows.h>
++#include <windows.h>
+ 
+ #elif defined(__unix__) || defined(__unix) || defined(unix) || (defined(__APPLE__) && defined(__MACH__))
