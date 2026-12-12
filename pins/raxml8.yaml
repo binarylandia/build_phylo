@@ -1,0 +1,32 @@
+# The RAxML 8 source of every target: commit 36ec361 of standard-RAxML, the
+# tag v8.2.13 with the C23 build fix after it (no newer release exists).
+# scripts/main downloads the GitHub archive of the commit, checks its sha256,
+# unpacks the sources of the SSE3 and Pthreads programs (the archive also
+# holds Windows programs and the manual), and applies patches/raxml8/ in file
+# name order. RAxML is GPL-2.0-or-later by its headers; the gpl-3.0.txt of the
+# repository holds the text of the GPL-3.0. The aarch64 build compiles the
+# sse2neon.h header of the repository (MIT, in its header). The source still
+# names itself 8.2.12 (axml.h, programVersion), which the tag v8.2.13 did not
+# change: program_version is that name.
+name: "raxml8"
+version: "8.2.13"
+program_version: "8.2.12"
+license: "GPL-2.0-or-later AND MIT"
+license_files:
+  - "gpl-3.0.txt"
+  - "sse2neon.h"
+upstream:
+  repository: "https://github.com/stamatak/standard-RAxML"
+  commit: "36ec36110631c34692abcd4f24ca7b3e2fea742a"
+source:
+  url: "https://github.com/stamatak/standard-RAxML/archive/36ec36110631c34692abcd4f24ca7b3e2fea742a.tar.gz"
+  sha256: "1c8b3060ea31b373c5fa7004930370256b1e0f9d1159b794e68ba9aa9050759f"
+  # The parts of the archive that the build unpacks, relative to its top
+  # folder: the objects of Makefile.SSE3.gcc and their headers.
+  paths:
+    - "*.c"
+    - "*.h"
+    - "gpl-3.0.txt"
+# Each submodule as path, repository, commit, url, and sha256 of its archive,
+# unpacked into path of the source. RAxML 8 has none.
+submodules: []
