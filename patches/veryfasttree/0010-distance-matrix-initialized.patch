@@ -1,0 +1,35 @@
+VeryFastTree value-initializes the distance matrix of a run.
+
+VeyFastTreeImpl holds a DistanceMatrix, whose flag "setted" (operator bool)
+says whether an amino acid distance matrix was loaded. DistanceMatrix has no
+constructor, and VeyFastTreeImpl initializes the flag only for amino acid
+runs, so a nucleotide run reads an uninitialized flag of the stack object in
+VeryFastTree::run (valgrind: "Conditional jump or move depends on
+uninitialised value(s)" in outProfile, profileDistPiece and setBestHit, all
+from that stack allocation). When the stack holds an old nonzero byte, the
+run uses the zero-filled or stale matrix: the tree changes, or the run fails
+with a length_error or an out-of-bounds access. In the program the byte
+happens to be zero; in a library it is what earlier calls left there, and in
+WebAssembly the stack of a new pthread is heap memory that earlier runs used
+(consumer check, second thread after the large alignment). distanceMatrix()
+zero-initializes the whole matrix, flag included. A member initializer of
+the flag would make DistanceMatrix a non-aggregate in C++11, and
+_matrixBLOSUM45 is an aggregate initialization.
+
+Upstream: not submitted.
+On a version bump: check that DistanceMatrix still has no constructor that
+sets the flag.
+
+diff --git a/src/VeryFastTreeImpl.tcc b/src/VeryFastTreeImpl.tcc
+index a09da1d..4a2547d 100644
+--- a/src/VeryFastTreeImpl.tcc
++++ b/src/VeryFastTreeImpl.tcc
+@@ -10,7 +10,7 @@ __VA_ARGS__ veryfasttree::VeyFastTreeImpl<Precision, Operations>
+ 
+ 
+ AbsFastTreeImpl()::VeyFastTreeImpl(Options &options, std::istream &input, std::ostream &output, std::ostream &log) :
+-        options(options), input(input), output(output), log(log),
++        options(options), input(input), output(output), log(log), distanceMatrix(),
+         progressReport(options.showProgress, options.verbose, options.relativeProgress) {
+     if (!options.matrixPrefix.empty()) {
+         if (!options.useMatrix) {
