@@ -1,0 +1,136 @@
+Every buffer from corax_aligned_alloc() goes back through corax_aligned_free(), and only those.
+
+On Windows, corax_aligned_alloc() calls _aligned_malloc(), whose blocks only
+_aligned_free() may release, and _aligned_free() of a malloc() block, or free()
+of an _aligned_malloc() block, corrupts the heap. coraxlib
+released several aligned buffers with free(): the site-repeat CLV buffer
+(bclv_buffer) and the reallocated tip CLVs, the tip-tip lookup on its
+reallocation, the precomputed buffers of the branch length optimization and
+of the derivatives, and the data of a binary file on a read error; the branch
+length optimization also released its calloc() array with
+corax_aligned_free(), and the partition released its malloc() tip characters
+with corax_aligned_free(). The pthreads consumer check crashed in free() under
+dealloc_partition_data() on x86_64 Windows. Elsewhere free() and
+corax_aligned_free() are the same function, so nothing changes there. The
+error path of the parsimony vectors also freed vector[i] instead of each
+earlier vector[j].
+
+Upstream: not submitted.
+On a version bump: grep coraxlib for free() of every pointer that
+corax_aligned_alloc() returns, and for corax_aligned_free() of malloc() and
+calloc() pointers.
+
+diff --git a/libs/coraxlib/src/corax/core/partition.c b/libs/coraxlib/src/corax/core/partition.c
+index 60d22d6..aeb7ac1 100644
+--- a/libs/coraxlib/src/corax/core/partition.c
++++ b/libs/coraxlib/src/corax/core/partition.c
+@@ -45,7 +45,7 @@ static void dealloc_partition_data(corax_partition_t *partition)
+ 
+   if (partition->tipchars)
+     for (i = 0; i < partition->tips; ++i)
+-      corax_aligned_free(partition->tipchars[i]);
++      free(partition->tipchars[i]);
+   free(partition->tipchars);
+ 
+   if (partition->ttlookup) corax_aligned_free(partition->ttlookup);
+@@ -114,7 +114,7 @@ static void dealloc_partition_data(corax_partition_t *partition)
+     free(repeats->lookup_buffer);
+     free(repeats->toclean_buffer);
+     free(repeats->id_site_buffer);
+-    free(repeats->bclv_buffer);
++    corax_aligned_free(repeats->bclv_buffer);
+     free(repeats->charmap);
+     free(repeats);
+   }
+@@ -236,7 +236,7 @@ static int update_charmap(corax_partition_t *  partition,
+         && CORAX_HAS_CPU_FEATURE(avx_present))
+       return CORAX_SUCCESS;
+ 
+-    free(partition->ttlookup);
++    corax_aligned_free(partition->ttlookup);
+     partition->ttlookup =
+         corax_aligned_alloc(alloc_size * sizeof(double), partition->alignment);
+     if (!partition->ttlookup)
+diff --git a/libs/coraxlib/src/corax/core/repeats.c b/libs/coraxlib/src/corax/core/repeats.c
+index 20bc536..4c83b94 100644
+--- a/libs/coraxlib/src/corax/core/repeats.c
++++ b/libs/coraxlib/src/corax/core/repeats.c
+@@ -221,7 +221,7 @@ CORAX_EXPORT int corax_update_repeats_tips(corax_partition_t *  partition,
+   }
+   unsigned int sizealloc = (ids + additional_sites) * partition->states_padded
+                            * partition->rate_cats * sizeof(double);
+-  free(partition->clv[tip_index]);
++  corax_aligned_free(partition->clv[tip_index]);
+ 
+   partition->clv[tip_index] =
+       corax_aligned_alloc(sizealloc, partition->alignment);
+diff --git a/libs/coraxlib/src/corax/io/binary.c b/libs/coraxlib/src/corax/io/binary.c
+index 03ad47f..dbbc3c9 100644
+--- a/libs/coraxlib/src/corax/io/binary.c
++++ b/libs/coraxlib/src/corax/io/binary.c
+@@ -1029,7 +1029,10 @@ CORAX_EXPORT void *corax_binary_custom_load(FILE *        bin_file,
+   if (!bin_fread(data, *size, 1, bin_file))
+   {
+     corax_set_error(CORAX_BIN_ERROR_BINARY_IO, "Error reading data.");
+-    free(data);
++    if (*attributes & CORAX_BIN_ATTRIB_ALIGNED)
++      corax_aligned_free(data);
++    else
++      free(data);
+     return CORAX_FAILURE;
+   }
+ 
+diff --git a/libs/coraxlib/src/corax/kernel/generic/fast_parsimony.c b/libs/coraxlib/src/corax/kernel/generic/fast_parsimony.c
+index bbea47a..c5d0c11 100644
+--- a/libs/coraxlib/src/corax/kernel/generic/fast_parsimony.c
++++ b/libs/coraxlib/src/corax/kernel/generic/fast_parsimony.c
+@@ -65,7 +65,7 @@ static int alloc_pars_structs(corax_parsimony_t *parsimony,
+                       "Cannot allocate parsimony vector.");
+ 
+       /* free all allocated vectors */
+-      for (j = 0; j < i; ++j) corax_aligned_free(vector[i]);
++      for (j = 0; j < i; ++j) corax_aligned_free(vector[j]);
+       free(vector);
+ 
+       return CORAX_FAILURE;
+diff --git a/libs/coraxlib/src/corax/optimize/opt_branches.c b/libs/coraxlib/src/corax/optimize/opt_branches.c
+index 6df0f0d..8b7f8b6 100644
+--- a/libs/coraxlib/src/corax/optimize/opt_branches.c
++++ b/libs/coraxlib/src/corax/optimize/opt_branches.c
+@@ -1244,9 +1244,9 @@ cleanup:
+   {
+     for (p = 0; p < partition_count; ++p)
+     {
+-      if (params.precomp_buffers[p]) free(params.precomp_buffers[p]);
++      if (params.precomp_buffers[p]) corax_aligned_free(params.precomp_buffers[p]);
+     }
+-    corax_aligned_free(params.precomp_buffers);
++    free(params.precomp_buffers);
+   }
+ 
+   if (params.brlen_buffers && !brlen_buffers)
+@@ -1463,9 +1463,9 @@ cleanup:
+   {
+     for (p = 0; p < partition_count; ++p)
+     {
+-      if (params.precomp_buffers[p]) free(params.precomp_buffers[p]);
++      if (params.precomp_buffers[p]) corax_aligned_free(params.precomp_buffers[p]);
+     }
+-    corax_aligned_free(params.precomp_buffers);
++    free(params.precomp_buffers);
+   }
+ 
+   if (params.brlen_buffers && !brlen_buffers)
+diff --git a/libs/coraxlib/src/corax/tree/treeinfo.c b/libs/coraxlib/src/corax/tree/treeinfo.c
+index 83c4a8b..7a4e673 100644
+--- a/libs/coraxlib/src/corax/tree/treeinfo.c
++++ b/libs/coraxlib/src/corax/tree/treeinfo.c
+@@ -791,7 +791,7 @@ CORAX_EXPORT int corax_treeinfo_destroy_partition(corax_treeinfo_t *treeinfo,
+ 
+   if (treeinfo->deriv_precomp[partition_index])
+   {
+-    free(treeinfo->deriv_precomp[partition_index]);
++    corax_aligned_free(treeinfo->deriv_precomp[partition_index]);
+     treeinfo->deriv_precomp[partition_index] = NULL;
+   }
+ 
