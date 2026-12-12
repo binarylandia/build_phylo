@@ -1,0 +1,55 @@
+A thread that waits at a barrier of a library call yields its CPU every 1024 turns.
+
+The barriers of RAxML-NG and of its model selection spin: the waiting
+threads run until the last thread arrives. On a machine with more runnable
+threads than CPUs, such as a build machine under load or an application that
+runs other work beside the tree build, the spinning threads take the CPU time
+of the threads that they wait for (the 4-thread consumer check exceeded its
+15 minutes under Wine on a build machine with a load of 100 on 20 hardware
+threads). raxml_library::leave_wait(), which every wait loop
+of the library mode calls per turn, now yields every 1024th turn; the barriers
+keep their order, so the tree stays the same.
+
+Upstream: not submitted.
+On a version bump: check that every spin loop of src/ParallelContext.cpp and
+src/modeltest/ calls raxml_library::leave_wait().
+
+diff --git a/src/library.cpp b/src/library.cpp
+index dea081a..2d862f8 100644
+--- a/src/library.cpp
++++ b/src/library.cpp
+@@ -6,6 +6,7 @@
+ #include <atomic>
+ #include <mutex>
+ #include <stdexcept>
++#include <thread>
+ #include <utility>
+ 
+ namespace raxml_library
+@@ -173,6 +174,12 @@ void rethrow_failure(std::exception_ptr own)
+ 
+ bool leave_wait()
+ {
++  /* every 1024 turns of a wait, the waiting thread gives its CPU to other
++   * threads: on a machine with more runnable threads than CPUs, the threads
++   * that it waits for run instead of the waiting ones */
++  static thread_local unsigned int turns = 0;
++  if ((++turns & 1023u) == 0)
++    std::this_thread::yield();
+   if (!stop_requested())
+     return false;
+   if (t_reduce_depth > 0)
+diff --git a/src/library.hpp b/src/library.hpp
+index e429d61..689d516 100644
+--- a/src/library.hpp
++++ b/src/library.hpp
+@@ -84,7 +84,8 @@ void thread_failed(std::exception_ptr error);
+ /* Whether a thread that waits for the other threads of the call leaves the
+  * wait: false while the call runs; when the call stops, true inside a
+  * reduction that coraxlib called (ReduceScope), whose C frames no exception
+- * may cross, and else it throws Stopped. */
++ * may cross, and else it throws Stopped. Every 1024th call of a thread
++ * yields its CPU. */
+ bool leave_wait();
+ 
+ /* Marks the reduction callback of coraxlib on the thread that runs it. */
