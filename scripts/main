@@ -200,8 +200,11 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_BAD_MODEL="NOPE"
 -DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
 -DTT_CHECK_REJECTED_MESSAGE="J"
+-DTT_CHECK_REJECTED_FULL_MESSAGE="Invalid character in sequence 4 at position 18: J\nAlignment check failed (see details above)!"
+-DTT_CHECK_BAD_MODEL_MESSAGE="ERROR model initialization |NOPE| (CORAX-5001): DNA model not found: NOPE"
 -DTT_CHECK_VERSION_PREFIX="RAxML-NG "
 -DTT_CHECK_REJECTED_OPTION="--prefix"
+-DTT_CHECK_REJECTED_OPTION_MESSAGE="RAxML-NG takes only the options --fast, --opt-topology, --nni-tolerance, --nni-epsilon, --stop-rule, --tree, --pythia-trees, --lh-epsilon, --lh-epsilon-triplet, --spr-radius, --spr-cutoff, --blmin, --blmax, --blopt, --opt-model, --opt-branches, --opt-freerate, --pat-comp, --site-repeats, --tip-inner, --rate-scalers, --outgroup, --extra; the request has \"--prefix\""
 -DTT_CHECK_FEW_SEQUENCES_MESSAGE="Your alignment contains less than 4 sequences!\nAlignment check failed (see details above)!"
 -DTT_CHECK_LARGE_OPTIONS={"--fast",6}'
 )
