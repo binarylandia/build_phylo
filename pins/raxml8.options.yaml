@@ -1,0 +1,733 @@
+# The options of RAxML 8 at the commit of pins/raxml8.yaml that the archives accept
+# (include/tt_raxml8.h), with the options that the archives set themselves: the reference
+# for exposing an option through the tt_build.h interface. Each option names its upstream
+# flag, type, range, default, and what calling the library in-process needs for it.
+tool: raxml8
+upstream:
+  repository: https://github.com/stamatak/standard-RAxML
+  commit: 36ec36110631c34692abcd4f24ca7b3e2fea742a
+  version: 8.2.13
+sources:
+- 'https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5538-L7240  (get_args:
+  option parser and checks)'
+- 'https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L13676-L14211  (main:
+  mode dispatch and model checks)'
+rejected: 'Every other option of raxmlHPC returns TT_STATUS_INVALID_PARAMETERS: file options (-t, -z,
+  -q, -a, -g, -r, -R, -S, -Y, -E, -w), bootstrap and support options (-b, -x, -#, -B, -k, -I, -J), other
+  -f modes, output options (-M, --mesquite), and options without effect in a single DNA search.'
+options:
+- name: alignment
+  upstream: -s <file>
+  aliases: []
+  category: fixed
+  relevance: environment
+  type: path
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: fixed
+  in_process_note: The library entry adds -s and reads the request.
+  since: null
+  deprecated: false
+  description: Alignment file; the library reads the sequences of the request as FASTA lines instead (patch
+    0001).
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6519-L6522
+- name: run_name
+  upstream: -n <name>
+  aliases: []
+  category: fixed
+  relevance: environment
+  type: string
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: fixed
+  in_process_note: The library entry adds -n.
+  since: null
+  deprecated: false
+  description: Name of the run, part of every output file name; the library writes no file.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6505-L6510
+- name: model
+  upstream: -m <model>
+  aliases: []
+  category: model
+  relevance: search
+  type: enum
+  items: null
+  values:
+  - GTRCAT
+  - GTRCATX
+  - GTRCATI
+  - GTRCATIX
+  - GTRGAMMA
+  - GTRGAMMAX
+  - GTRGAMMAI
+  - GTRGAMMAIX
+  - ASC_GTRCAT
+  - ASC_GTRCATX
+  - ASC_GTRGAMMA
+  - ASC_GTRGAMMAX
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: fixed
+  in_process_note: The model field of the request; the shim accepts only these DNA models.
+  since: null
+  deprecated: false
+  description: 'DNA model: CAT or GAMMA rate heterogeneity, I for invariable sites, X for ML base frequencies,
+    ASC_ for the ascertainment bias correction.'
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6523-L6582
+- name: seed
+  upstream: -p <seed>
+  aliases: []
+  category: random
+  relevance: search
+  type: integer
+  items: null
+  values: null
+  pattern: null
+  minimum: 1
+  maximum: 9223372036854775807
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: fixed
+  in_process_note: The seed field of the request.
+  since: null
+  deprecated: false
+  description: Seed of the parsimony and random starting trees; RAxML uses its lowest 32 bits.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6204-L6211
+- name: threads
+  upstream: -T <count>
+  aliases: []
+  category: threads
+  relevance: search
+  type: integer
+  items: null
+  values: null
+  pattern: null
+  minimum: 1
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: fixed
+  in_process_note: The thread count of the request, 1 to std::thread::hardware_concurrency(), only in
+    libtt_raxml8_pthreads.a.
+  since: null
+  deprecated: false
+  description: Threads of the Pthreads version; the library runs -T 1 in the calling thread alone (patch
+    0008), where the program raises it to 2.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6153-L6163
+- name: algorithm
+  upstream: -f <kw>
+  aliases: []
+  category: search
+  relevance: search
+  type: enum
+  items: null
+  values:
+  - d
+  - o
+  - t
+  - T
+  - E
+  - F
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: d
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: 'Search algorithm: d rapid hill climbing, o without its cutoff, t subtrees in random order,
+    T thorough optimization of one starting tree, E and F fast searches (experimental, trees without branch
+    lengths).'
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6294-L6460
+- name: parsimony_tree_only
+  upstream: -y
+  aliases: []
+  category: search
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Only the randomized stepwise addition parsimony tree with its parsimony SPRs, without branch
+    lengths.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6252-L6255
+- name: stepwise_addition_only
+  upstream: -X
+  aliases: []
+  category: search
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Only the stepwise addition parsimony tree, without branch lengths.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6256-L6259
+- name: random_starting_tree
+  upstream: -d
+  aliases: []
+  category: search
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Random starting trees in place of parsimony trees.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6181-L6183
+- name: runs
+  upstream: -N <count>
+  aliases: []
+  category: search
+  relevance: search
+  type: integer
+  items: null
+  values: null
+  pattern: null
+  minimum: 1
+  maximum: 1000
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: 1
+  default_note: The shim caps the count at 1000.
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Searches from different starting trees; the best tree is the result.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6212-L6248
+- name: categories
+  upstream: -c <count>
+  aliases: []
+  category: model
+  relevance: search
+  type: integer
+  items: null
+  values: null
+  pattern: null
+  minimum: 1
+  maximum: 1000
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: 25
+  default_note: The shim caps the count at 1000.
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Rate categories of CAT.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6291-L6293
+- name: model_epsilon
+  upstream: -e <num>
+  aliases: []
+  category: model
+  relevance: search
+  type: number
+  items: null
+  values: null
+  pattern: null
+  minimum: 1.0e-06
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: 0.1
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Likelihood epsilon of the model optimization; RAxML lowers it to 0.001 for models with
+    I.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6196-L6199
+- name: initial_radius
+  upstream: -i <count>
+  aliases: []
+  category: search
+  relevance: search
+  type: integer
+  items: null
+  values: null
+  pattern: null
+  minimum: 1
+  maximum: 2147483647
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Initial rearrangement radius of the SPR search, which RAxML else determines.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6501-L6504
+- name: cat_only
+  upstream: -F
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Search under CAT without the final GAMMA optimization; the result is the tree of the best
+    run, without branch lengths (patch 0011).
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6010-L6012
+- name: no_rate_heterogeneity
+  upstream: -V
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes:
+  - model GTRGAMMA*
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: CAT without rate heterogeneity; only with GTRCAT models.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5907-L5909
+- name: gamma_median
+  upstream: -u
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Median for the discrete GAMMA rates in place of the mean.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5910-L5912
+- name: convergence_stop
+  upstream: -D
+  aliases: []
+  category: search
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Stop the search when the RF distance of two SPR cycles is below 1 %.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6003-L6005
+- name: no_pattern_compression
+  upstream: -H
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: No pattern compression.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6263-L6265
+- name: save_memory
+  upstream: -U
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Memory saving for gappy alignments; not with GTRGAMMAI, and only with the SSE3 kernels
+    (not on WebAssembly).
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5934-L5942
+- name: keep_undetermined_sequences
+  upstream: -O
+  aliases: []
+  category: input
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Keep sequences that consist entirely of undetermined values, which RAxML else rejects.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5913-L5915
+- name: outgroup
+  upstream: -o <names>
+  aliases: []
+  category: output
+  relevance: search
+  type: list
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: The shim checks each name against the request (the parser copies a name into a 256-byte
+    buffer without a bound).
+  since: null
+  deprecated: false
+  description: Outgroup names separated by a comma, each a name of the request, at most once.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L6164-L6173
+- name: no_bfgs
+  upstream: --no-bfgs
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Brent in place of BFGS for the GTR rates.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5702-L5704
+- name: jc69
+  upstream: --JC69
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes:
+  - --K80
+  - --HKY85
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: JC69 in place of GTR.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5841-L5849
+- name: k80
+  upstream: --K80
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes:
+  - --JC69
+  - --HKY85
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: K80 in place of GTR.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5841-L5849
+- name: hky85
+  upstream: --HKY85
+  aliases: []
+  category: model
+  relevance: search
+  type: flag
+  items: null
+  values: null
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: false
+  default_note: null
+  requires: []
+  excludes:
+  - --JC69
+  - --K80
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: HKY85 in place of GTR.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5841-L5849
+- name: ascertainment_correction
+  upstream: --asc-corr <kw>
+  aliases: []
+  category: model
+  relevance: search
+  type: enum
+  items: null
+  values:
+  - lewis
+  pattern: null
+  minimum: null
+  maximum: null
+  exclusive_minimum: false
+  exclusive_maximum: false
+  unit: null
+  default: null
+  default_note: null
+  requires:
+  - model ASC_*
+  excludes: []
+  implies: []
+  applies_when: null
+  in_process: pass
+  in_process_note: null
+  since: null
+  deprecated: false
+  description: Ascertainment bias correction of ASC_ models; felsenstein and stamatakis need weight files,
+    which the library cannot read.
+  source: https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L5705-L5752

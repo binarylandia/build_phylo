@@ -121,25 +121,25 @@ PTHREADS_CHECK_THREADS=4
 
 # The libraries, in build order: the consumer checks of IQ-TREE and FastTree
 # also link the CMAPLE archive of their variant, when the build has one.
-ALL_LIBRARIES="cmaple iqtree fasttree veryfasttree raxmlng"
+ALL_LIBRARIES="cmaple iqtree fasttree veryfasttree raxmlng raxml8"
 
 # The name of each library in descriptions and messages.
-declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree" [veryfasttree]="VeryFastTree" [raxmlng]="RAxML-NG")
+declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree" [veryfasttree]="VeryFastTree" [raxmlng]="RAxML-NG" [raxml8]="RAxML 8")
 
 # The kind of threads of each library, which selects its threaded variants:
 # openmp, or pthreads for a library that starts its own threads. A library
 # without an entry has openmp.
-declare -A LIBRARY_THREADS=([raxmlng]=pthreads)
+declare -A LIBRARY_THREADS=([raxmlng]=pthreads [raxml8]=pthreads)
 
 # The source pins of each library beyond its own: header libraries that it
 # compiles, whose licenses and pins the archive carries.
-declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="" [veryfasttree]="" [raxmlng]="")
+declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="" [veryfasttree]="" [raxmlng]="" [raxml8]="")
 
 # The bundled code of each library whose license file its source lacks: the
 # archive carries share/<name>/ of this repository as share/doc/<library>/<name>/.
 # CMAPLE compiles the SIMDe headers of libraries/SIMDe (MIT, the COPYING file of
 # the SIMDe repository).
-declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="" [raxmlng]="")
+declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="" [raxmlng]="" [raxml8]="")
 
 # The kernel files of each library that compile with CPU flags beyond the
 # target baseline (AVX, FMA), as an extended regular expression of
@@ -151,6 +151,7 @@ declare -A LIBRARY_KERNEL_FILES=(
   [fasttree]=""
   [veryfasttree]=""
   [raxmlng]='/kernel/avx2?/[^/]+\.c$'
+  [raxml8]=""
 )
 declare -A LIBRARY_KERNEL_LIBS=(
   [cmaple]=""
@@ -158,6 +159,7 @@ declare -A LIBRARY_KERNEL_LIBS=(
   [fasttree]=""
   [veryfasttree]=""
   [raxmlng]="libcorax_avx.a libcorax_avx2.a"
+  [raxml8]=""
 )
 
 # The consumer check macros of each library beyond the defaults of
@@ -207,6 +209,21 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_REJECTED_OPTION_MESSAGE="RAxML-NG takes only the options --fast, --opt-topology, --nni-tolerance, --nni-epsilon, --stop-rule, --tree, --pythia-trees, --lh-epsilon, --lh-epsilon-triplet, --spr-radius, --spr-cutoff, --blmin, --blmax, --blopt, --opt-model, --opt-branches, --opt-freerate, --pat-comp, --site-repeats, --tip-inner, --rate-scalers, --outgroup, --extra; the request has \"--prefix\""
 -DTT_CHECK_FEW_SEQUENCES_MESSAGE="Your alignment contains less than 4 sequences!\nAlignment check failed (see details above)!"
 -DTT_CHECK_LARGE_OPTIONS={"--fast",6}'
+  [raxml8]='-includett_raxml8.h
+-DTT_CHECK_BUILD=tt_raxml8_build
+-DTT_CHECK_FREE=tt_raxml8_free_result
+-DTT_CHECK_MODEL="GTRCAT"
+-DTT_CHECK_BAD_MODEL="NOPE"
+-DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
+-DTT_CHECK_REJECTED_MESSAGE="Bad base (J)"
+-DTT_CHECK_REJECTED_FULL_MESSAGE="ERROR: Bad base (J) at site 18 of sequence 4"
+-DTT_CHECK_BAD_MODEL_MESSAGE="RAxML 8 takes the DNA models GTRCAT, GTRGAMMA with I and then X appended, and ASC_GTRCAT, ASC_GTRGAMMA with X appended; the request has \"NOPE\""
+-DTT_CHECK_VERSION_PREFIX="RAxML 8.2.13 "
+-DTT_CHECK_OPTIONS={"-f",2},{"d",1},{"-c",2},{"25",2}
+-DTT_CHECK_REJECTED_OPTION="-s"
+-DTT_CHECK_REJECTED_OPTION_MESSAGE="RAxML 8 takes only the options -f, -N, -c, -e, -i, -o, --asc-corr, --HKY85, --JC69, --K80, --no-bfgs, -D, -F, -H, -O, -U, -V, -X, -d, -u, -y; the request has \"-s\""
+-DTT_CHECK_FEW_SEQUENCES_MESSAGE="TOO FEW SPECIES (RAxML 8 needs at least 4 sequences)"
+-DTT_CHECK_LARGE_OPTIONS={"-f",2},{"d",1},{"-i",2},{"5",1}'
 )
 
 # The libraries whose threads change the tree of a request: their OpenMP
@@ -801,6 +818,79 @@ function build_raxmlng() {
   fi
   mkdir -p "${install_dir}/lib"
   link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_raxmlng$(library_suffix "${variant}").a" raxmlng \
+    "${libs[@]/#/${cmake_dir}/}"
+}
+
+# Build libtt_raxml8<suffix>.a: RAxML 8 as a library (RAXML_LIBRARY, patch
+# 0001), which shim/raxml8/CMakeLists.txt compiles with the flags of the
+# variant and the CPU flags of the target, as the Pthreads version
+# (_USE_PTHREADS) for a pthreads variant, plus the shim, merged into one
+# archive. RAxML 8 selects its vector code at compile time: SSE3 on x86_64
+# and, through sse2neon.h, on aarch64, generic C on WebAssembly.
+function build_raxml8() {
+  local variant="${1}"
+  local build_dir="${2}"
+  local install_dir="${4}"
+  local src_dir="${build_dir}/raxml8-src"
+  local cmake_dir="${build_dir}/raxml8-build"
+  local log_file="${build_dir}/raxml8-build.log"
+  fetch_pinned_source raxml8 "${src_dir}"
+  rm -rf "${cmake_dir}" "${install_dir}"
+
+  local cflags
+  local cxxflags
+  cflags="$(library_cflags raxml8 "${variant}")"
+  cxxflags="$(variant_cxxflags raxml8 "${variant}")"
+  CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
+  CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
+  : >"${CMAKE_C_PREFIX_FILE}"
+  : >"${CMAKE_CXX_PREFIX_FILE}"
+  local target_args=()
+  mapfile -t target_args < <(cmake_target_args)
+  cflags="$(<"${CMAKE_C_PREFIX_FILE}") ${cflags}"
+  cxxflags="$(<"${CMAKE_CXX_PREFIX_FILE}") ${cxxflags}"
+
+  local commit
+  commit="$(pin raxml8 upstream.commit)"
+  local threads="OFF"
+  variant_pthreads "${variant}" && threads="ON"
+  local version_line
+  version_line="-- RAxML $(pin raxml8 version) (program version $(pin raxml8 program_version)), threads: ${threads}"
+  ${NICE} cmake -S "${ROOT_DIR}/shim/raxml8" -B "${cmake_dir}" \
+    "${target_args[@]}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+    -DCMAKE_C_FLAGS="${cflags}" \
+    -DCMAKE_CXX_FLAGS="${cxxflags}" \
+    -DRAXML8_SOURCE_DIR="${src_dir}" \
+    -DTT_LIBRARY_VERSION="$(pin raxml8 version)" \
+    -DTT_LIBRARY_COMMIT="${commit:0:7}" \
+    -DRAXML8_PTHREADS="${threads}" \
+    >"${log_file}" 2>&1 || {
+    tail -40 "${log_file}" >&2
+    return 1
+  }
+  if ! grep -qxF -- "${version_line}" "${log_file}"; then
+    printf 'ERROR: the RAxML 8 source is not version %s of pins/raxml8.yaml, or CMake does not print "%s"; see %s\n' \
+      "$(pin raxml8 version)" "${version_line}" "${log_file}" >&2
+    return 1
+  fi
+  ${NICE} cmake --build "${cmake_dir}" --parallel "$(nproc)" >>"${log_file}" 2>&1 || {
+    grep -E -m 20 'error|Error' "${log_file}" >&2
+    return 1
+  }
+  check_compile_commands "${cmake_dir}" "$(lto_enabled raxml8 && printf true || printf false)"
+
+  local libs=()
+  mapfile -t libs < <(find "${cmake_dir}" -name '*.a' -printf '%P\n' | LC_ALL=C sort)
+  local expected=(libraxml8.a libtt_raxml8_shim.a)
+  if [[ "${libs[*]}" != "${expected[*]}" ]]; then
+    printf 'ERROR: the CMake build of RAxML 8 made the libraries\n  %s\nexpected\n  %s\n' "${libs[*]}" "${expected[*]}" >&2
+    return 1
+  fi
+  mkdir -p "${install_dir}/lib"
+  link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_raxml8$(library_suffix "${variant}").a" raxml8 \
     "${libs[@]/#/${cmake_dir}/}"
 }
 
