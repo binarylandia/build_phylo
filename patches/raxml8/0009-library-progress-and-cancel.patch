@@ -1,0 +1,368 @@
+A call of the library reports its progress to a checkpoint function that can stop it.
+
+RAxML has no progress or cancel interface. The checkpoint function of the
+request receives the fraction of the work done and stops the call with
+RAXML_LIBRARY_CANCELLED when it returns nonzero. The calling thread asks at
+the start of the search, per added sequence of each parsimony or random
+starting tree, per node of the parsimony SPR rounds, per pruned subtree of the
+SPR rounds of the ML search and of the thorough optimization, and per
+likelihood evaluation and branch length optimization (evaluateGeneric(),
+makenewzGeneric()), which cover the model optimization and the fast searches
+(-f E, -f F). Progress: setup to 0.02; the runs of -N to 0.85 (0.99 with -F),
+each a tenth for its starting tree by the added sequences and the rest by SPR
+cycles, each cycle half of what remains; the final GAMMA optimization to 0.9,
+the final thorough optimization to 0.99 by pruned subtrees. -f T and -f E/F
+use 0.1 for the starting tree.
+
+Upstream: not submitted.
+On a version bump: check that each loop above still asks, and measure the
+longest time between two questions on a large alignment.
+
+diff --git a/axml.c b/axml.c
+index 1807c13..0c98d94 100644
+--- a/axml.c
++++ b/axml.c
+@@ -12918,10 +12918,16 @@ static void thoroughTreeOptimization(tree *tr, analdef *adef, rawdata *rdta, cru
+   
+   initModel(tr, rdta, cdta, adef);
+       
++#ifdef RAXML_LIBRARY
++  raxmlLibraryProgressPhase(0.02, 0.1);
++#endif
+   getStartingTree(tr, adef);  
+ 
+   modOpt(tr, adef, TRUE, adef->likelihoodEpsilon);
+ 
++#ifdef RAXML_LIBRARY
++  raxmlLibraryProgressPhase(0.1, 0.99);
++#endif
+   Thorough = 1;
+   tr->doCutoff = FALSE;  
+ 	 
+@@ -14292,6 +14298,8 @@ int main (int argc, char *argv[])
+ 
+ #ifdef RAXML_LIBRARY
+     raxmlLibraryStep(RAXML_LIBRARY_INTERNAL);
++    raxmlLibraryProgressPhase(0.01, 0.02);
++    raxmlLibraryCheckpoint();
+ #endif
+ #ifdef _USE_PTHREADS
+     startPthreads(tr, adef);
+diff --git a/evaluateGenericSpecial.c b/evaluateGenericSpecial.c
+index 535362f..0f8cb3d 100644
+--- a/evaluateGenericSpecial.c
++++ b/evaluateGenericSpecial.c
+@@ -3626,6 +3626,9 @@ double evaluateIterative(tree *tr,  boolean writeVector)
+ 
+ double evaluateGeneric (tree *tr, nodeptr p)
+ {
++#ifdef RAXML_LIBRARY
++  raxmlLibraryCheckpoint();
++#endif
+   volatile 
+     double result;
+   
+diff --git a/fastDNAparsimony.c b/fastDNAparsimony.c
+index 6141551..169a87f 100644
+--- a/fastDNAparsimony.c
++++ b/fastDNAparsimony.c
+@@ -1828,6 +1828,10 @@ void makeParsimonyTreeFast(tree *tr, analdef *adef, boolean full)
+   
+   while(tr->ntips < tr->mxtips) 
+     {	
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPart((double)tr->ntips / (double)tr->mxtips);
++      raxmlLibraryCheckpoint();
++#endif
+       nodeptr q;
+       
+       tr->bestParsimony = INT_MAX;
+@@ -1877,6 +1881,9 @@ void makeParsimonyTreeFast(tree *tr, analdef *adef, boolean full)
+ 	  nodeRectifier(tr);
+ 	  for(i = 1; i <= tr->mxtips + tr->mxtips - 2; i++)
+ 	    {
++#ifdef RAXML_LIBRARY
++	      raxmlLibraryCheckpoint();
++#endif
+ 	      rearrangeParsimony(tr, tr->nodep[i], 1, 20, FALSE);
+ 	      if(tr->bestParsimony < randomMP)
+ 		{		
+@@ -2065,6 +2072,10 @@ void makeRandomTree(tree *tr, analdef *adef)
+   
+   while (tr->ntips < tr->mxtips) 
+     {	       
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPart((double)tr->ntips / (double)tr->mxtips);
++      raxmlLibraryCheckpoint();
++#endif
+       tr->bestParsimony = INT_MAX;
+       nextsp = ++(tr->ntips);             
+       p = tr->nodep[perm[nextsp]];
+diff --git a/fastSearch.c b/fastSearch.c
+index 18a810d..d72cef0 100644
+--- a/fastSearch.c
++++ b/fastSearch.c
+@@ -1197,6 +1197,10 @@ int *permutationSH(tree *tr, int nBootstrap, int64_t _randomSeed)
+ 
+ void fastSearch(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+ {
++#ifdef RAXML_LIBRARY
++  int
++    libraryCycles = 0;
++#endif
+   double    
+     likelihood, 
+     startLikelihood,
+@@ -1228,7 +1232,13 @@ void fastSearch(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+      or by building one 
+   */
+ 
++#ifdef RAXML_LIBRARY
++  raxmlLibraryProgressPhase(0.02, 0.1);
++#endif
+   getStartingTree(tr, adef);
++#ifdef RAXML_LIBRARY
++  raxmlLibraryProgressPhase(0.1, 0.99);
++#endif
+  
+   printBothOpen("Time after init and starting tree: %f\n", gettime() - masterTime);
+   
+@@ -1272,6 +1282,9 @@ void fastSearch(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+  
+   do
+     {           
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPart(1.0 - pow(0.5, ++libraryCycles));
++#endif
+       startLikelihood = tr->likelihood;
+    
+       /* conduct a cycle of linear SPRs */
+diff --git a/library.c b/library.c
+index e50d997..15d463b 100644
+--- a/library.c
++++ b/library.c
+@@ -48,6 +48,12 @@ static long libraryReportErrorLine = -1;
+ static __thread jmp_buf *libraryWorkerJump = NULL;
+ /* A worker thread failed */
+ static int libraryWorkerFailed = 0;
++
++/* The progress: the fraction of the call that the step covers, and its part
++   done */
++static double libraryProgressBegin = 0.0;
++static double libraryProgressEnd = 0.0;
++static double libraryProgressDone = 0.0;
+ /* The next line of the alignment: two lines per sequence */
+ static size_t libraryLine = 0;
+ /* The copy of the result tree (malloc) */
+@@ -324,6 +330,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   libraryFailStatus = RAXML_LIBRARY_OK;
+   libraryFailMessage = NULL;
+   libraryWorkerFailed = 0;
++  libraryProgressBegin = 0.0;
++  libraryProgressEnd = 0.0;
++  libraryProgressDone = 0.0;
+   libraryReportClear();
+ 
+   raxmlLibraryResetState();
+@@ -653,6 +662,28 @@ static void libraryFailWith(int status, char *message)
+   longjmp(libraryJump, 1);
+ }
+ 
++void raxmlLibraryProgressPhase(double begin, double end)
++{
++  libraryProgressBegin = begin;
++  libraryProgressEnd = end;
++  libraryProgressDone = 0.0;
++}
++
++void raxmlLibraryProgressPart(double part)
++{
++  if(part > libraryProgressDone)
++    libraryProgressDone = part < 1.0 ? part : 1.0;
++}
++
++void raxmlLibraryCheckpoint(void)
++{
++  if(libraryWorkerJump != NULL || libraryRequest == NULL || libraryRequest->checkpoint == NULL)
++    return;
++
++  if(libraryRequest->checkpoint(libraryRequest->ctx, libraryProgressBegin + (libraryProgressEnd - libraryProgressBegin) * libraryProgressDone) != 0)
++    raxmlLibraryFail(RAXML_LIBRARY_CANCELLED, "The tree build was cancelled");
++}
++
+ void raxmlLibraryWorkerStart(jmp_buf *jump)
+ {
+   libraryWorkerJump = jump;
+diff --git a/library.h b/library.h
+index a7ae082..a66e632 100644
+--- a/library.h
++++ b/library.h
+@@ -52,6 +52,10 @@ typedef struct raxmlLibraryRequest {
+      error level, with WARNING, Warning, or IMPORTANT WARNING at the warning
+      level, other lines at the info level. May be NULL */
+   void (*log)(void *ctx, int level, const char *line, size_t length);
++  /* Receive the fraction of the work done, from 0 to 1, from the calling
++     thread at each point where the call can stop; return a value other than 0
++     to stop the call with RAXML_LIBRARY_CANCELLED. May be NULL */
++  int (*checkpoint)(void *ctx, double fraction);
+ } raxmlLibraryRequest;
+ 
+ typedef struct raxmlLibraryResult {
+diff --git a/libraryInternal.h b/libraryInternal.h
+index 6b6e534..580cedc 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -52,6 +52,14 @@ void raxmlLibraryRaiseWorkerFailure(void);
+ /* End and join the worker threads of the call (axml.c). */
+ void raxmlLibraryStopThreads(void);
+ 
++/* Progress and cancel: a step of the work covers the fraction from begin to
++   end of the call, and its part done grows from 0 to 1. raxmlLibraryCheckpoint()
++   reports the fraction done and ends the call when the request cancels it; it
++   does nothing in a worker thread. */
++void raxmlLibraryProgressPhase(double begin, double end);
++void raxmlLibraryProgressPart(double part);
++void raxmlLibraryCheckpoint(void);
++
+ /* Free every block of rax_malloc() of the call (mem_alloc.c). */
+ void raxmlLibraryFreeAll(void);
+ 
+diff --git a/makenewzGenericSpecial.c b/makenewzGenericSpecial.c
+index 52f378a..b24dc96 100644
+--- a/makenewzGenericSpecial.c
++++ b/makenewzGenericSpecial.c
+@@ -5425,6 +5425,9 @@ void makenewzClassify(tree *tr, int _maxiter, double *result, double *z0, double
+ 
+ void makenewzGeneric(tree *tr, nodeptr p, nodeptr q, double *z0, int maxiter, double *result, boolean mask)
+ {
++#ifdef RAXML_LIBRARY
++  raxmlLibraryCheckpoint();
++#endif
+   int 
+     i; 
+ 
+diff --git a/multiple.c b/multiple.c
+index 04fffdf..8470577 100644
+--- a/multiple.c
++++ b/multiple.c
+@@ -1454,6 +1454,12 @@ void doInference(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+ {
+   int i, n;
+ 
++#ifdef RAXML_LIBRARY
++  double
++    libraryRunEnd = 0.0,
++    libraryTreeEnd = 0.0;
++#endif
++
+ #ifdef _WAYNE_MPI
+   int 
+     j,
+@@ -1539,8 +1545,24 @@ void doInference(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+       if(i == 0)
+ 	printBaseFrequencies(tr);
+      
++#ifdef RAXML_LIBRARY
++      {
++	/* the runs take the progress up to the final optimization, and the
++	   starting tree a tenth of each run */
++	const double
++	  runsEnd = tr->catOnly ? 0.99 : 0.85,
++	  runBegin = 0.02 + (runsEnd - 0.02) * (double)i / (double)n;
++
++	libraryRunEnd = 0.02 + (runsEnd - 0.02) * (double)(i + 1) / (double)n;
++	libraryTreeEnd = runBegin + 0.1 * (libraryRunEnd - runBegin);
++	raxmlLibraryProgressPhase(runBegin, libraryTreeEnd);
++      }
++#endif
+       getStartingTree(tr, adef); 
+                        
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPhase(libraryTreeEnd, libraryRunEnd);
++#endif
+       computeBIGRAPID(tr, adef, TRUE);  
+ 
+       unOptLikes[i] = tr->likelihood;    
+@@ -1597,6 +1619,9 @@ void doInference(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+     }
+   else
+     {
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPhase(0.85, 0.9);
++#endif
+       printBothOpenMPI("\n\nConducting final model optimizations on all %d trees under GAMMA-based models ....\n\n", n);
+  
+ #ifdef _WAYNE_MPI
+@@ -1816,6 +1841,9 @@ void doInference(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+ 	  restoreTL(rl, tr, newBest);
+ 	  evaluateGenericInitrav(tr, tr->start);
+      
++#ifdef RAXML_LIBRARY
++	  raxmlLibraryProgressPhase(0.9, 0.99);
++#endif
+ 	  printBothOpen("\n\nStarting final GAMMA-based thorough Optimization on tree %d likelihood %f .... \n\n", newBest, tr->likelihoods[newBest]);
+ 	  
+ 	  Thorough = 1;
+diff --git a/rapidBootstrap.c b/rapidBootstrap.c
+index 71d337e..dad43f7 100644
+--- a/rapidBootstrap.c
++++ b/rapidBootstrap.c
+@@ -404,7 +404,11 @@ int treeOptimizeThorough(tree *tr, int mintrav, int maxtrav)
+   tr->startLH = tr->endLH = tr->likelihood;  
+ 
+   for(i = 1; i <= tr->mxtips + tr->mxtips - 2; i++)
+-    {     
++    {
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPart((double)i / (double)(tr->mxtips + tr->mxtips - 2));
++      raxmlLibraryCheckpoint();
++#endif     
+ 
+       
+       tr->bestOfNode = unlikely;     
+diff --git a/searchAlgo.c b/searchAlgo.c
+index ade46b5..944addd 100644
+--- a/searchAlgo.c
++++ b/searchAlgo.c
+@@ -945,6 +945,9 @@ double treeOptimizeRapid(tree *tr, int mintrav, int maxtrav, analdef *adef, best
+ 
+   for(i = 1; i <= tr->mxtips + tr->mxtips - 2; i++)
+     {           
++#ifdef RAXML_LIBRARY
++      raxmlLibraryCheckpoint();
++#endif
+       tr->bestOfNode = unlikely;          
+ 
+       if(adef->permuteTreeoptimize)
+@@ -1250,6 +1253,10 @@ int bCount = 0;
+ 
+ void computeBIGRAPID (tree *tr, analdef *adef, boolean estimateModel) 
+ { 
++#ifdef RAXML_LIBRARY
++  int
++    libraryCycles = 0;
++#endif
+   unsigned int
+     vLength = 0;
+   int
+@@ -1373,6 +1380,10 @@ void computeBIGRAPID (tree *tr, analdef *adef, boolean estimateModel)
+ 
+   while(impr)
+     {              
++#ifdef RAXML_LIBRARY
++      /* each SPR cycle does about half of the work that remains */
++      raxmlLibraryProgressPart(1.0 - pow(0.5, ++libraryCycles));
++#endif
+       recallBestTree(bestT, 1, tr); 
+ 
+       if(tr->searchConvergenceCriterion)
+@@ -1471,6 +1482,9 @@ void computeBIGRAPID (tree *tr, analdef *adef, boolean estimateModel)
+ 
+   while(1)
+     {	
++#ifdef RAXML_LIBRARY
++      raxmlLibraryProgressPart(1.0 - pow(0.5, ++libraryCycles));
++#endif
+       recallBestTree(bestT, 1, tr);    
+       if(impr)
+ 	{	    

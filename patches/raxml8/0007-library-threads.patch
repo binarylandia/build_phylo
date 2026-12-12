@@ -1,0 +1,400 @@
+A call of the library starts and joins its worker threads, also after an error.
+
+The Pthreads version starts detached worker threads that spin for jobs until
+the process ends, and a failure in a worker ends the process. In library
+mode, the workers are joinable with a stack of 8 MiB (2 MiB on WebAssembly),
+and every call ends them with the job THREAD_EXIT_LIBRARY and joins them, also
+after a failure or a cancel, after the job that a failure of the calling
+thread left running. A failure in a worker returns to the setjmp() of its
+job, which the worker still reports as done, so masterBarrier() ends, and the
+calling thread then ends the call with that failure. A failed
+pthread_create() ends the call with the workers that started. The job word
+and the done flags use acquire and release ordering, because volatile orders
+nothing on aarch64 and in WebAssembly; on x86 the code stays the same.
+
+Upstream: not submitted.
+On a version bump: check that only masterBarrier() and the workers use
+threadJob and barrierBuffer, and run a call that fails in a worker thread.
+
+diff --git a/axml.c b/axml.c
+index 53c7d13..0d3c6af 100644
+--- a/axml.c
++++ b/axml.c
+@@ -10150,6 +10150,10 @@ static void execFunction(tree *tr, tree *localTree, int tid, int n)
+     case THREAD_SETUP_PRESENCE_MAP:
+       setupPresenceMask(localTree);
+       break;
++#ifdef RAXML_LIBRARY
++    case THREAD_EXIT_LIBRARY:
++      break;
++#endif
+     default:
+       printf("Job %d\n", currentJob);
+       assert(0);
+@@ -10159,6 +10163,93 @@ static void execFunction(tree *tr, tree *localTree, int tid, int n)
+ 
+ 
+ 
++#ifdef RAXML_LIBRARY
++
++/* Library mode: the worker threads of a call are joinable, and each call
++   ends them and joins them on every exit path (raxmlLibraryStopThreads()). A
++   failure in a worker ends its job; the worker still reports the job as done,
++   so the barrier ends, and the calling thread raises the failure after it. The
++   job and the done flags use acquire and release ordering, because volatile
++   orders nothing on aarch64 and in WebAssembly. */
++
++/* The worker threads and how many of them started */
++static pthread_t *libraryWorkers = (pthread_t *)NULL;
++static int libraryWorkersStarted = 0;
++static boolean libraryMutexReady = FALSE;
++/* A failure of the calling thread can leave a job running */
++static boolean libraryJobRunning = FALSE;
++
++/* The stack size of a worker thread */
++#ifdef __EMSCRIPTEN__
++#define LIBRARY_WORKER_STACK_SIZE ((size_t)2 << 20)
++#else
++#define LIBRARY_WORKER_STACK_SIZE ((size_t)8 << 20)
++#endif
++
++/* Wait until the workers 1 to n - 1 reported the job done, and clear their
++   reports. */
++static void libraryWaitForWorkers(int n)
++{
++  int 
++    i, 
++    sum;
++
++  do
++    {
++      for(i = 1, sum = 1; i < n; i++)
++	sum += __atomic_load_n(&barrierBuffer[i], __ATOMIC_ACQUIRE);
++    }
++  while(sum < n);  
++
++  for(i = 1; i < n; i++)
++    barrierBuffer[i] = 0;
++}
++
++void masterBarrier(int jobType, tree *tr)
++{
++  const int 
++    n = NumberOfThreads;
++
++  jobCycle = !jobCycle;
++  libraryJobRunning = TRUE;
++  __atomic_store_n(&threadJob, (jobType << 16) + jobCycle, __ATOMIC_RELEASE);
++
++  execFunction(tr, tr, 0, n);
++
++  libraryWaitForWorkers(n);
++  libraryJobRunning = FALSE;
++
++  raxmlLibraryRaiseWorkerFailure();
++}
++
++void raxmlLibraryStopThreads(void)
++{
++  int
++    i;
++
++  if(libraryWorkersStarted > 0)
++    {
++      if(libraryJobRunning)
++	libraryWaitForWorkers(libraryWorkersStarted + 1);
++
++      jobCycle = !jobCycle;
++      __atomic_store_n(&threadJob, (THREAD_EXIT_LIBRARY << 16) + jobCycle, __ATOMIC_RELEASE);
++
++      for(i = 1; i <= libraryWorkersStarted; i++)
++	pthread_join(libraryWorkers[i], (void **)NULL);
++    }
++
++  if(libraryMutexReady)
++    pthread_mutex_destroy(&mutex);
++
++  libraryWorkers = (pthread_t *)NULL;
++  libraryWorkersStarted = 0;
++  libraryMutexReady = FALSE;
++  libraryJobRunning = FALSE;
++}
++
++#else
++
+ void masterBarrier(int jobType, tree *tr)
+ {
+   const int 
+@@ -10185,6 +10276,8 @@ void masterBarrier(int jobType, tree *tr)
+     barrierBuffer[i] = 0;
+ }
+ 
++#endif
++
+ #ifndef _PORTABLE_PTHREADS
+ 
+ static void pinToCore(int tid)
+@@ -10205,6 +10298,57 @@ static void pinToCore(int tid)
+ 
+ #endif
+ 
++#ifdef RAXML_LIBRARY
++
++static void *likelihoodThread(void *tData)
++{
++  threadData *td = (threadData*)tData;
++  tree
++    *tr = td->tr,
++    * volatile localTree = (tree *)NULL;
++  int
++    job,
++    myCycle = 0;
++
++  const int 
++    n = NumberOfThreads,
++    tid = td->threadNumber;
++
++  jmp_buf
++    jump;
++
++  /* a failure in this thread returns to the setjmp() of the step */
++  raxmlLibraryWorkerStart(&jump);
++
++  if(setjmp(jump) == 0)
++    {
++      localTree = (tree *)rax_malloc(sizeof(tree));
++      printf("\nThis is RAxML Worker Pthread Number: %d\n", tid);
++    }
++
++  while(1)
++    {
++      while (myCycle == (job = __atomic_load_n(&threadJob, __ATOMIC_ACQUIRE)));
++      myCycle = job;
++
++      if((job >> 16) == THREAD_EXIT_LIBRARY)
++	break;
++
++      /* without localTree, the failure that left it NULL ended the call */
++      if(localTree != (tree *)NULL)
++	{
++	  if(setjmp(jump) == 0)
++	    execFunction(tr, localTree, tid, n);
++	}
++
++      __atomic_store_n(&barrierBuffer[tid], 1, __ATOMIC_RELEASE);
++    }
++
++  return (void*)NULL;
++}
++
++#else
++
+ static void *likelihoodThread(void *tData)
+ {
+   threadData *td = (threadData*)tData;
+@@ -10238,6 +10382,8 @@ static void *likelihoodThread(void *tData)
+   return (void*)NULL;
+ }
+ 
++#endif
++
+ #if (defined(_WAYNE_MPI) && defined(_USE_PTHREADS))
+ 
+ static int setPthreadAffinity(void)
+@@ -10339,11 +10485,21 @@ static void startPthreads(tree *tr, analdef *adef)
+   printf("\nThis is the RAxML Master Pthread\n");
+ 
+   pthread_attr_init(&attr);
++#ifdef RAXML_LIBRARY
++  pthread_attr_setstacksize(&attr, LIBRARY_WORKER_STACK_SIZE);
++#else
+   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++#endif
+ 
+   pthread_mutex_init(&mutex , (pthread_mutexattr_t *)NULL);
++#ifdef RAXML_LIBRARY
++  libraryMutexReady = TRUE;
++#endif
+ 
+   threads    = (pthread_t *)rax_malloc(NumberOfThreads * sizeof(pthread_t));
++#ifdef RAXML_LIBRARY
++  libraryWorkers = threads;
++#endif
+   tData      = (threadData *)rax_malloc(NumberOfThreads * sizeof(threadData));
+   
+   
+@@ -10385,10 +10541,21 @@ static void startPthreads(tree *tr, analdef *adef)
+       rc = pthread_create(&threads[t], &attr, likelihoodThread, (void *)(&tData[t]));
+       if(rc)
+ 	{
++#ifdef RAXML_LIBRARY
++	  pthread_attr_destroy(&attr);
++	  printf("ERROR: RAxML could not start worker thread %d of %d (pthread_create() returned %d)\n", t, NumberOfThreads - 1, rc);
++#else
+ 	  printf("ERROR; return code from pthread_create() is %d\n", rc);
++#endif
+ 	  exit(-1);
+ 	}
++#ifdef RAXML_LIBRARY
++      libraryWorkersStarted = t;
++#endif
+     }
++#ifdef RAXML_LIBRARY
++  pthread_attr_destroy(&attr);
++#endif
+ }
+ 
+ 
+diff --git a/axml.h b/axml.h
+index 29c01e6..5097c07 100644
+--- a/axml.h
++++ b/axml.h
+@@ -1586,6 +1586,10 @@ extern void testInsertThoroughIterative(tree *tr, int branchNumber);
+ #define THREAD_FREE_VECTORS                 46
+ #define THREAD_SETUP_PRESENCE_MAP           47
+ #define THREAD_COPY_LG4X_EIGN               48
++#ifdef RAXML_LIBRARY
++/* the worker threads end, at the end of a call of the library */
++#define THREAD_EXIT_LIBRARY                 49
++#endif
+ 
+ 
+ /*
+diff --git a/library.c b/library.c
+index 4367d25..e50d997 100644
+--- a/library.c
++++ b/library.c
+@@ -43,6 +43,11 @@ static char *libraryFailMessage = NULL;
+ static char *libraryReport[LIBRARY_REPORT_LINES];
+ static long libraryReportCount = 0;
+ static long libraryReportErrorLine = -1;
++
++/* In a worker thread of RAxML, the setjmp() of its step, else NULL */
++static __thread jmp_buf *libraryWorkerJump = NULL;
++/* A worker thread failed */
++static int libraryWorkerFailed = 0;
+ /* The next line of the alignment: two lines per sequence */
+ static size_t libraryLine = 0;
+ /* The copy of the result tree (malloc) */
+@@ -318,6 +323,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   libraryStepStatus = RAXML_LIBRARY_INTERNAL;
+   libraryFailStatus = RAXML_LIBRARY_OK;
+   libraryFailMessage = NULL;
++  libraryWorkerFailed = 0;
+   libraryReportClear();
+ 
+   raxmlLibraryResetState();
+@@ -330,6 +336,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   if(setjmp(libraryJump) == 0)
+     raxmlMain(argc, argv);
+ 
++#ifdef _USE_PTHREADS
++  raxmlLibraryStopThreads();
++#endif
+   raxmlLibraryFreeAll();
+   libraryLogFlush();
+   libraryRequest = NULL;
+@@ -585,11 +594,27 @@ int raxmlLibraryFclose(FILE *f)
+   return f == RAXML_LIBRARY_NULL_FILE ? 0 : fclose(f);
+ }
+ 
++/* End the call with a failure and its message (malloc, or NULL), unless an
++   earlier failure ended it. */
++static void libraryFailWith(int status, char *message) __attribute__((noreturn));
++
+ void raxmlLibraryExit(int code)
+ {
+   if(libraryRequest == NULL)
+     abort();
+ 
++  if(libraryWorkerJump != NULL)
++    {
++      char
++	*report;
++
++      libraryLogLock();
++      report = libraryReportText();
++      libraryLogUnlock();
++
++      libraryFailWith(libraryStepStatus, report != NULL ? report : libraryFormat("RAxML ended with the exit status %d in a worker thread", code));
++    }
++
+   libraryExitCode = code;
+   longjmp(libraryJump, 1);
+ }
+@@ -602,15 +627,12 @@ void raxmlLibraryStep(int status)
+   libraryLogUnlock();
+ }
+ 
+-/* End the call with a failure and its message (malloc, or NULL), unless an
+-   earlier failure ended it. */
+-static void libraryFailWith(int status, char *message) __attribute__((noreturn));
+-
+ static void libraryFailWith(int status, char *message)
+ {
+   if(libraryRequest == NULL)
+     abort();
+ 
++  libraryLogLock();
+   if(libraryFailStatus == RAXML_LIBRARY_OK)
+     {
+       libraryFailStatus = status;
+@@ -618,10 +640,30 @@ static void libraryFailWith(int status, char *message)
+     }
+   else
+     free(message);
++  libraryLogUnlock();
++
++  if(libraryWorkerJump != NULL)
++    {
++      /* the worker ends its job; the calling thread raises the failure after
++	 the job */
++      __atomic_store_n(&libraryWorkerFailed, 1, __ATOMIC_RELEASE);
++      longjmp(*libraryWorkerJump, 1);
++    }
+ 
+   longjmp(libraryJump, 1);
+ }
+ 
++void raxmlLibraryWorkerStart(jmp_buf *jump)
++{
++  libraryWorkerJump = jump;
++}
++
++void raxmlLibraryRaiseWorkerFailure(void)
++{
++  if(__atomic_load_n(&libraryWorkerFailed, __ATOMIC_ACQUIRE))
++    longjmp(libraryJump, 1);
++}
++
+ void raxmlLibraryFail(int status, const char *message)
+ {
+   libraryFailWith(status, libraryFormat("%s", message));
+diff --git a/libraryInternal.h b/libraryInternal.h
+index 473c16f..6b6e534 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -11,6 +11,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <setjmp.h>
+ #include <sys/types.h>
+ 
+ #include "library.h"
+@@ -42,6 +43,15 @@ void raxmlLibraryStep(int status);
+ void raxmlLibraryResetState(void);
+ void resetSeedCheck(void);
+ 
++/* Run the threads of RAxML (axml.c, _USE_PTHREADS): make the calling thread
++   a worker thread of the call, whose failures return to jump, and end the
++   call with the failure of a worker after a job. */
++void raxmlLibraryWorkerStart(jmp_buf *jump);
++void raxmlLibraryRaiseWorkerFailure(void);
++
++/* End and join the worker threads of the call (axml.c). */
++void raxmlLibraryStopThreads(void);
++
+ /* Free every block of rax_malloc() of the call (mem_alloc.c). */
+ void raxmlLibraryFreeAll(void);
+ 

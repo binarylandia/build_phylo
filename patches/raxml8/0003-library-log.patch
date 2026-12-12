@@ -1,0 +1,338 @@
+Every line that RAxML writes to stdout and stderr goes to the log function of the call.
+
+RAxML reports its settings, progress, warnings, and errors with printf,
+vprintf, and fprintf on stdout and stderr, which a program that calls the
+library keeps for its own data. In library mode, these functions send each
+finished line to the log function of the request, without blank lines, at
+the error level for lines that start with ERROR or Error, at the warning
+level for lines that start with WARNING, Warning, or IMPORTANT WARNING, and
+at the info level otherwise. A mutex orders the lines of the threads.
+
+Upstream: not submitted.
+On a version bump: check that RAxML writes to stdout and stderr only with
+printf, vprintf, fprintf, putc, and fwrite (no puts, fputs, or putchar), and
+run a library call with stdout and stderr captured.
+
+diff --git a/library.c b/library.c
+index 7e9c744..ba9f2e2 100644
+--- a/library.c
++++ b/library.c
+@@ -11,6 +11,10 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#ifdef _USE_PTHREADS
++#include <pthread.h>
++#endif
++
+ extern int raxmlMain(int argc, char *argv[]);
+ 
+ /* The options that the library adds to every command line: the alignment
+@@ -29,6 +33,127 @@ static size_t libraryLine = 0;
+ /* The copy of the result tree (malloc) */
+ static char *libraryNewick = NULL;
+ 
++/* The unfinished line of stdout (0) and stderr (1); a longer line goes to
++   the log in parts */
++#define LIBRARY_LINE_SIZE 4096
++static char libraryLogLine[2][LIBRARY_LINE_SIZE];
++static size_t libraryLogLength[2] = {0, 0};
++
++#ifdef _USE_PTHREADS
++/* Several threads of RAxML write */
++static pthread_mutex_t libraryLogMutex = PTHREAD_MUTEX_INITIALIZER;
++#endif
++
++static void libraryLogLock(void)
++{
++#ifdef _USE_PTHREADS
++  pthread_mutex_lock(&libraryLogMutex);
++#endif
++}
++
++static void libraryLogUnlock(void)
++{
++#ifdef _USE_PTHREADS
++  pthread_mutex_unlock(&libraryLogMutex);
++#endif
++}
++
++static boolean libraryStartsWith(const char *line, size_t length, const char *prefix)
++{
++  const size_t
++    prefixLength = strlen(prefix);
++
++  return length >= prefixLength && memcmp(line, prefix, prefixLength) == 0;
++}
++
++/* Send a line to the log, without its carriage return and the spaces around
++   it, at the level that its start names; skip a blank line. */
++static void libraryLogSend(const char *line, size_t length)
++{
++  int
++    level = RAXML_LIBRARY_LOG_INFO;
++
++  while(length > 0 && (line[length - 1] == '\r' || line[length - 1] == ' ' || line[length - 1] == '\t'))
++    length--;
++
++  while(length > 0 && (line[0] == ' ' || line[0] == '\t'))
++    {
++      line++;
++      length--;
++    }
++
++  if(length == 0)
++    return;
++
++  if(libraryStartsWith(line, length, "ERROR") || libraryStartsWith(line, length, "Error"))
++    level = RAXML_LIBRARY_LOG_ERROR;
++  else
++    if(libraryStartsWith(line, length, "WARNING") || libraryStartsWith(line, length, "Warning") ||
++       libraryStartsWith(line, length, "IMPORTANT WARNING"))
++      level = RAXML_LIBRARY_LOG_WARNING;
++
++  if(libraryRequest->log != NULL)
++    libraryRequest->log(libraryRequest->ctx, level, line, length);
++}
++
++/* Append text to the unfinished line of a stream and send each finished
++   line. */
++static void libraryLogText(int stream, const char *text, size_t length)
++{
++  size_t
++    i;
++
++  libraryLogLock();
++
++  for(i = 0; i < length; i++)
++    {
++      if(text[i] == '\n')
++	{
++	  libraryLogSend(libraryLogLine[stream], libraryLogLength[stream]);
++	  libraryLogLength[stream] = 0;
++	}
++      else
++	{
++	  if(libraryLogLength[stream] == LIBRARY_LINE_SIZE)
++	    {
++	      libraryLogSend(libraryLogLine[stream], libraryLogLength[stream]);
++	      libraryLogLength[stream] = 0;
++	    }
++
++	  libraryLogLine[stream][libraryLogLength[stream]++] = text[i];
++	}
++    }
++
++  libraryLogUnlock();
++}
++
++/* Send the unfinished lines of stdout and stderr. */
++static void libraryLogFlush(void)
++{
++  int
++    stream;
++
++  libraryLogLock();
++
++  for(stream = 0; stream < 2; stream++)
++    {
++      libraryLogSend(libraryLogLine[stream], libraryLogLength[stream]);
++      libraryLogLength[stream] = 0;
++    }
++
++  libraryLogUnlock();
++}
++
++/* The stream of the log that a file names: 0 for stdout, 1 for stderr, else
++   -1. */
++static int libraryLogStream(FILE *f)
++{
++  if(libraryRequest == NULL)
++    return -1;
++
++  return f == stdout ? 0 : (f == stderr ? 1 : -1);
++}
++
+ /* Return a malloc copy of a formatted text, or NULL. */
+ static char *libraryFormat(const char *format, ...)
+ {
+@@ -99,6 +224,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   if(setjmp(libraryJump) == 0)
+     raxmlMain(argc, argv);
+ 
++  libraryLogFlush();
+   libraryRequest = NULL;
+   free(argv);
+ 
+@@ -214,10 +340,72 @@ FILE *raxmlLibraryFopen(const char *path, const char *mode)
+ 
+ int raxmlLibraryVfprintf(FILE *f, const char *format, va_list args)
+ {
++  char
++    small[1024],
++    *large;
++
++  int
++    stream,
++    length;
++
++  va_list
++    copy;
++
+   if(f == RAXML_LIBRARY_NULL_FILE)
+     return 0;
+ 
+-  return vfprintf(f, format, args);
++  stream = libraryLogStream(f);
++
++  if(stream < 0)
++    return vfprintf(f, format, args);
++
++  va_copy(copy, args);
++  length = vsnprintf(small, sizeof(small), format, copy);
++  va_end(copy);
++
++  if(length < 0)
++    return length;
++
++  if((size_t)length < sizeof(small))
++    {
++      libraryLogText(stream, small, (size_t)length);
++      return length;
++    }
++
++  large = (char *)malloc((size_t)length + 1);
++
++  if(large == NULL)
++    {
++      /* keep the start of the text */
++      libraryLogText(stream, small, sizeof(small) - 1);
++      return length;
++    }
++
++  vsnprintf(large, (size_t)length + 1, format, args);
++  libraryLogText(stream, large, (size_t)length);
++  free(large);
++
++  return length;
++}
++
++int raxmlLibraryVprintf(const char *format, va_list args)
++{
++  return raxmlLibraryVfprintf(stdout, format, args);
++}
++
++int raxmlLibraryPrintf(const char *format, ...)
++{
++  va_list
++    args;
++
++  int
++    result;
++
++  va_start(args, format);
++  result = raxmlLibraryVfprintf(stdout, format, args);
++  va_end(args);
++
++  return result;
+ }
+ 
+ int raxmlLibraryFprintf(FILE *f, const char *format, ...)
+@@ -237,17 +425,38 @@ int raxmlLibraryFprintf(FILE *f, const char *format, ...)
+ 
+ int raxmlLibraryPutc(int c, FILE *f)
+ {
+-  return f == RAXML_LIBRARY_NULL_FILE ? c : putc(c, f);
++  char
++    ch = (char)c;
++
++  if(f == RAXML_LIBRARY_NULL_FILE)
++    return c;
++
++  if(libraryLogStream(f) >= 0)
++    {
++      libraryLogText(libraryLogStream(f), &ch, 1);
++      return c;
++    }
++
++  return putc(c, f);
+ }
+ 
+ size_t raxmlLibraryFwrite(const void *data, size_t size, size_t count, FILE *f)
+ {
+-  return f == RAXML_LIBRARY_NULL_FILE ? count : fwrite(data, size, count, f);
++  if(f == RAXML_LIBRARY_NULL_FILE)
++    return count;
++
++  if(libraryLogStream(f) >= 0)
++    {
++      libraryLogText(libraryLogStream(f), (const char *)data, size * count);
++      return count;
++    }
++
++  return fwrite(data, size, count, f);
+ }
+ 
+ int raxmlLibraryFflush(FILE *f)
+ {
+-  return f == RAXML_LIBRARY_NULL_FILE ? 0 : fflush(f);
++  return (f == RAXML_LIBRARY_NULL_FILE || libraryLogStream(f) >= 0) ? 0 : fflush(f);
+ }
+ 
+ int raxmlLibraryFclose(FILE *f)
+diff --git a/library.h b/library.h
+index d3c8afd..b5e9b10 100644
+--- a/library.h
++++ b/library.h
+@@ -13,6 +13,13 @@
+ extern "C" {
+ #endif
+ 
++/* The level of a log line */
++enum {
++  RAXML_LIBRARY_LOG_ERROR = 0,
++  RAXML_LIBRARY_LOG_WARNING = 1,
++  RAXML_LIBRARY_LOG_INFO = 2
++};
++
+ /* The status of a call */
+ enum {
+   RAXML_LIBRARY_OK = 0,
+@@ -38,6 +45,13 @@ typedef struct raxmlLibraryRequest {
+   const size_t *nameLengths;
+   const char *const *sequences;
+   const size_t *sequenceLengths;
++  /* The context of the callbacks */
++  void *ctx;
++  /* Receive each line that RAxML writes to stdout and stderr, without its
++     line end, except blank lines: lines that start with ERROR or Error at the
++     error level, with WARNING, Warning, or IMPORTANT WARNING at the warning
++     level, other lines at the info level. May be NULL */
++  void (*log)(void *ctx, int level, const char *line, size_t length);
+ } raxmlLibraryRequest;
+ 
+ typedef struct raxmlLibraryResult {
+diff --git a/libraryInternal.h b/libraryInternal.h
+index ae44ae8..48c0622 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -38,6 +38,10 @@ extern char raxmlLibraryNullFile;
+ #define RAXML_LIBRARY_NULL_FILE ((FILE *)&raxmlLibraryNullFile)
+ 
+ FILE *raxmlLibraryFopen(const char *path, const char *mode);
++/* The library sends what RAxML writes to stdout and stderr to the log of the
++   request (library.h). */
++int raxmlLibraryPrintf(const char *format, ...);
++int raxmlLibraryVprintf(const char *format, va_list args);
+ int raxmlLibraryFprintf(FILE *f, const char *format, ...);
+ int raxmlLibraryVfprintf(FILE *f, const char *format, va_list args);
+ int raxmlLibraryPutc(int c, FILE *f);
+@@ -51,6 +55,8 @@ int raxmlLibraryFclose(FILE *f);
+ 
+ #undef putc
+ #define fopen(path, mode) raxmlLibraryFopen(path, mode)
++#define printf(...) raxmlLibraryPrintf(__VA_ARGS__)
++#define vprintf(format, args) raxmlLibraryVprintf(format, args)
+ #define fprintf(...) raxmlLibraryFprintf(__VA_ARGS__)
+ #define vfprintf(f, format, args) raxmlLibraryVfprintf(f, format, args)
+ #define putc(c, f) raxmlLibraryPutc(c, f)

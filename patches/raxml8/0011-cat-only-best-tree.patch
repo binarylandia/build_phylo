@@ -1,0 +1,32 @@
+With -F, the library returns the tree of the best run.
+
+With -F (CAT only), RAxML writes the tree of each run of -N to its own
+result file and writes no best tree. In library mode, the result of the call
+is the tree of the run with the best CAT likelihood, the run that RAxML would
+take for its final GAMMA optimization without -F, as RAxML writes it to the
+result file of the run (without branch lengths).
+
+Upstream: not submitted.
+On a version bump: check that doInference() still selects the best run by
+tr->likelihood.
+
+diff --git a/multiple.c b/multiple.c
+index 8470577..3ef0b54 100644
+--- a/multiple.c
++++ b/multiple.c
+@@ -1588,6 +1588,15 @@ void doInference(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+ 	{
+ 	  best = i;
+ 	  bestLH = tr->likelihood;
++#ifdef RAXML_LIBRARY
++	  /* with -F, the result of the call is the tree of the best run, as
++	     RAxML writes it to the result file of the run (printResult()) */
++	  if(tr->catOnly)
++	    {
++	      Tree2String(tr->tree_string, tr, tr->start->back, FALSE, TRUE, FALSE, FALSE, FALSE, adef, NO_BRANCHES, FALSE, FALSE, FALSE, FALSE);
++	      raxmlLibrarySetResult(tr->tree_string);
++	    }
++#endif
+ 	}
+ 
+       if(!tr->catOnly)

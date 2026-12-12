@@ -1,0 +1,144 @@
+A call of the library writes and reads no file.
+
+RAxML writes its info, log, result, checkpoint, and reduced alignment files
+into the working folder, and refuses to run when an info file of the run name
+exists there. In library mode, fopen() gives every file that RAxML opens for
+writing or appending as the null file, whose writes the stdio functions of
+RAxML (fprintf, vfprintf, putc, fwrite, fflush, fclose) drop, and gives no
+file to read; the reduced alignment and its log lines are left out.
+
+Upstream: not submitted.
+On a version bump: check that RAxML writes files only through these stdio
+functions (rg 'fputs|fputc|fwrite|putc|vfprintf' --glob '*.c'), and that a
+library call creates no file in an empty working folder.
+
+diff --git a/axml.c b/axml.c
+index b735ab6..53beec3 100644
+--- a/axml.c
++++ b/axml.c
+@@ -3052,6 +3052,8 @@ static void checkSequences(tree *tr, rawdata *rdta, analdef *adef)
+ 	      count = 0;
+ 	    }
+ 
++#ifndef RAXML_LIBRARY
++	  /* the library writes no reduced alignment */
+ 	  if(!filexists(noDupFile))
+ 	    {
+ 	      FILE 
+@@ -3110,6 +3112,7 @@ static void checkSequences(tree *tr, rawdata *rdta, analdef *adef)
+ 
+ 	      printBothOpen("been printed to file %s\n",  noDupFile);
+ 	    }
++#endif
+ 	}
+     }
+ 
+diff --git a/library.c b/library.c
+index 28900ab..7e9c744 100644
+--- a/library.c
++++ b/library.c
+@@ -203,6 +203,58 @@ void raxmlLibrarySetResult(const char *treeString)
+   libraryNewick = copy;
+ }
+ 
++char raxmlLibraryNullFile = 0;
++
++FILE *raxmlLibraryFopen(const char *path, const char *mode)
++{
++  (void)path;
++
++  return mode[0] == 'r' ? (FILE *)NULL : RAXML_LIBRARY_NULL_FILE;
++}
++
++int raxmlLibraryVfprintf(FILE *f, const char *format, va_list args)
++{
++  if(f == RAXML_LIBRARY_NULL_FILE)
++    return 0;
++
++  return vfprintf(f, format, args);
++}
++
++int raxmlLibraryFprintf(FILE *f, const char *format, ...)
++{
++  va_list
++    args;
++
++  int
++    result;
++
++  va_start(args, format);
++  result = raxmlLibraryVfprintf(f, format, args);
++  va_end(args);
++
++  return result;
++}
++
++int raxmlLibraryPutc(int c, FILE *f)
++{
++  return f == RAXML_LIBRARY_NULL_FILE ? c : putc(c, f);
++}
++
++size_t raxmlLibraryFwrite(const void *data, size_t size, size_t count, FILE *f)
++{
++  return f == RAXML_LIBRARY_NULL_FILE ? count : fwrite(data, size, count, f);
++}
++
++int raxmlLibraryFflush(FILE *f)
++{
++  return f == RAXML_LIBRARY_NULL_FILE ? 0 : fflush(f);
++}
++
++int raxmlLibraryFclose(FILE *f)
++{
++  return f == RAXML_LIBRARY_NULL_FILE ? 0 : fclose(f);
++}
++
+ void raxmlLibraryExit(int code)
+ {
+   if(libraryRequest == NULL)
+diff --git a/libraryInternal.h b/libraryInternal.h
+index 9dfef85..ae44ae8 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -7,6 +7,7 @@
+ 
+ /* The C library headers whose functions the macros below replace, included
+    before the macros so that a later include of them declares nothing */
++#include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -29,9 +30,33 @@ void raxmlLibrarySetResult(const char *treeString);
+ /* End the call with the exit status of the program. */
+ void raxmlLibraryExit(int code) __attribute__((noreturn));
+ 
++/* The library writes no file: fopen() gives every file that RAxML opens for
++   writing or appending as the null file, whose writes go nowhere, and no file
++   to read (NULL). The stdio functions with which RAxML writes take the null
++   file. */
++extern char raxmlLibraryNullFile;
++#define RAXML_LIBRARY_NULL_FILE ((FILE *)&raxmlLibraryNullFile)
++
++FILE *raxmlLibraryFopen(const char *path, const char *mode);
++int raxmlLibraryFprintf(FILE *f, const char *format, ...);
++int raxmlLibraryVfprintf(FILE *f, const char *format, va_list args);
++int raxmlLibraryPutc(int c, FILE *f);
++size_t raxmlLibraryFwrite(const void *data, size_t size, size_t count, FILE *f);
++int raxmlLibraryFflush(FILE *f);
++int raxmlLibraryFclose(FILE *f);
++
+ #ifndef RAXML_LIBRARY_IMPLEMENTATION
+ /* exit() of the program ends the call, not the process */
+ #define exit(code) raxmlLibraryExit(code)
++
++#undef putc
++#define fopen(path, mode) raxmlLibraryFopen(path, mode)
++#define fprintf(...) raxmlLibraryFprintf(__VA_ARGS__)
++#define vfprintf(f, format, args) raxmlLibraryVfprintf(f, format, args)
++#define putc(c, f) raxmlLibraryPutc(c, f)
++#define fwrite(data, size, count, f) raxmlLibraryFwrite(data, size, count, f)
++#define fflush(f) raxmlLibraryFflush(f)
++#define fclose(f) raxmlLibraryFclose(f)
+ #endif
+ 
+ #endif

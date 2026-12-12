@@ -1,0 +1,394 @@
+An error of RAxML ends the call of the library with a status and a message, not the process.
+
+RAxML prints an error and calls exit(), and its assert() calls abort(), which
+would end the program that calls the library. In library mode, exit() and
+errorExit() return to raxmlLibraryBuild() with longjmp, and a failed assert()
+ends the call with RAXML_LIBRARY_INTERNAL and the failed condition. The step
+that RAxML runs gives the status of an exit: the options and the model
+RAXML_LIBRARY_INVALID_OPTIONS, reading and checking the alignment
+RAXML_LIBRARY_INVALID_INPUT, the search RAXML_LIBRARY_INTERNAL. The message
+is the error report of RAxML: its lines from the first line of the step that
+starts with ERROR or Error (else from the start of the step), at most 20. An
+alignment of fewer than 4 sequences gets the reason after "TOO FEW SPECIES",
+and the FASTA parser stops copying a name at the longest name that it
+rejects, where upstream writes past the end of its name buffer.
+
+Upstream: not submitted.
+On a version bump: check that no abort() remains (rg 'abort\(' --glob '*.c'),
+and that each library step starts before the checks of RAxML that it covers.
+
+diff --git a/axml.c b/axml.c
+index 53beec3..3526dc3 100644
+--- a/axml.c
++++ b/axml.c
+@@ -805,7 +805,11 @@ static void getnums (rawdata *rdta, analdef *adef)
+   if (rdta->numsp < 4)
+     {
+       if(processID == 0)
++#ifdef RAXML_LIBRARY
++	printf("TOO FEW SPECIES (RAxML 8 needs at least 4 sequences)\n");
++#else
+ 	printf("TOO FEW SPECIES\n");
++#endif
+       errorExit(-1);
+     }
+ 
+@@ -1630,7 +1634,13 @@ static void parseFasta(analdef *adef, rawdata *rdta, tree *tr)
+ 	      while((i < read - 1) && (line[i] == ' ' || line[i] == '\t'))
+ 		i++;
+ 
++#ifdef RAXML_LIBRARY
++	      /* stop at the longest name, which the check below rejects, instead
++		 of writing past the end of buffer */
++	      while((i < read - 1) && !(line[i] == ' ' || line[i] == '\t') && nameCount < nmlngth)
++#else
+ 	      while((i < read - 1) && !(line[i] == ' ' || line[i] == '\t'))
++#endif
+ 		{		  
+ 		  buffer[nameCount] = line[i];
+ 		  nameCount++;
+@@ -13774,6 +13784,9 @@ int main (int argc, char *argv[])
+     compute_bits_in_16bits();
+     
+     initAdef(adef);
++#ifdef RAXML_LIBRARY
++    raxmlLibraryStep(RAXML_LIBRARY_INVALID_OPTIONS);
++#endif
+     get_args(argc,argv, adef, tr); 
+     
+     
+@@ -13785,10 +13798,16 @@ int main (int argc, char *argv[])
+ 	  extractTaxaFromTopology(tr, rdta, cdta, bootStrapFile);
+       }
+     
++#ifdef RAXML_LIBRARY
++    raxmlLibraryStep(RAXML_LIBRARY_INVALID_INPUT);
++#endif
+     getinput(adef, rdta, cdta, tr);
+     
+     
+ 
++#ifdef RAXML_LIBRARY
++    raxmlLibraryStep(RAXML_LIBRARY_INVALID_OPTIONS);
++#endif
+     checkOutgroups(tr, adef);
+     makeFileNames();
+     
+@@ -13825,10 +13844,16 @@ int main (int argc, char *argv[])
+       }
+     
+     
++#ifdef RAXML_LIBRARY
++    raxmlLibraryStep(RAXML_LIBRARY_INVALID_INPUT);
++#endif
+     if(!adef->noSequenceCheck && !adef->readTaxaOnly && adef->mode != FAST_SEARCH && adef->mode != SH_LIKE_SUPPORTS)
+       checkSequences(tr, rdta, adef);
+     else
+       printBothOpen("\n\nWARNING: RAxML is not checking sequences for duplicate seqs and sites with missing data!\n\n");
++#ifdef RAXML_LIBRARY
++    raxmlLibraryStep(RAXML_LIBRARY_INVALID_OPTIONS);
++#endif
+     
+     if(tr->NumberOfModels == 1 && tr->partitionData[0].dataType == DNA_DATA && adef->useBFGS)
+       printBothOpen("\n\nUsing BFGS method to optimize GTR rate parameters, to disable this specify \"--no-bfgs\" \n\n");
+@@ -14013,9 +14038,15 @@ int main (int argc, char *argv[])
+ 	    errorExit(-1);
+ 	  }
+ 
++#ifdef RAXML_LIBRARY
++	raxmlLibraryStep(RAXML_LIBRARY_INVALID_INPUT);
++#endif
+ 	checkAscBias(tr);				      					
+       }
+ 
++#ifdef RAXML_LIBRARY
++    raxmlLibraryStep(RAXML_LIBRARY_INTERNAL);
++#endif
+ #ifdef _USE_PTHREADS
+     startPthreads(tr, adef);
+     masterBarrier(THREAD_INIT_PARTITION, tr);
+diff --git a/library.c b/library.c
+index ba9f2e2..94965e2 100644
+--- a/library.c
++++ b/library.c
+@@ -28,6 +28,21 @@ static char *libraryFixedOptions[] = {"-s", "request", "-n", "library"};
+ static const raxmlLibraryRequest *libraryRequest = NULL;
+ static jmp_buf libraryJump;
+ static int libraryExitCode = 0;
++/* The status of a failure of the step that runs */
++static int libraryStepStatus = RAXML_LIBRARY_INTERNAL;
++/* A failure that the library detected: its status, or RAXML_LIBRARY_OK, and
++   its message (malloc) */
++static int libraryFailStatus = RAXML_LIBRARY_OK;
++static char *libraryFailMessage = NULL;
++
++/* The lines of the log since the start of the step that runs: the last
++   LIBRARY_REPORT_LINES of them (malloc) in a ring, the number of all of
++   them, and the number of the first line that starts with ERROR or Error, or
++   -1 */
++#define LIBRARY_REPORT_LINES 20
++static char *libraryReport[LIBRARY_REPORT_LINES];
++static long libraryReportCount = 0;
++static long libraryReportErrorLine = -1;
+ /* The next line of the alignment: two lines per sequence */
+ static size_t libraryLine = 0;
+ /* The copy of the result tree (malloc) */
+@@ -94,6 +109,91 @@ static void libraryLogSend(const char *line, size_t length)
+ 
+   if(libraryRequest->log != NULL)
+     libraryRequest->log(libraryRequest->ctx, level, line, length);
++
++  {
++    char
++      **slot = &libraryReport[libraryReportCount % LIBRARY_REPORT_LINES];
++
++    free(*slot);
++    *slot = (char *)malloc(length + 1);
++
++    if(*slot != NULL)
++      {
++	memcpy(*slot, line, length);
++	(*slot)[length] = '\0';
++      }
++
++    if(level == RAXML_LIBRARY_LOG_ERROR && libraryReportErrorLine < 0)
++      libraryReportErrorLine = libraryReportCount;
++
++    libraryReportCount++;
++  }
++}
++
++/* Forget the lines of the error report. */
++static void libraryReportClear(void)
++{
++  int
++    i;
++
++  for(i = 0; i < LIBRARY_REPORT_LINES; i++)
++    {
++      free(libraryReport[i]);
++      libraryReport[i] = NULL;
++    }
++
++  libraryReportCount = 0;
++  libraryReportErrorLine = -1;
++}
++
++/* Return the error report (malloc): the lines from the first ERROR or Error
++   line of the step, else from its first line, at most the last
++   LIBRARY_REPORT_LINES, joined by line ends; NULL when there are none. */
++static char *libraryReportText(void)
++{
++  long
++    first = libraryReportErrorLine >= 0 ? libraryReportErrorLine : 0,
++    i;
++
++  size_t
++    size = 0,
++    position = 0;
++
++  char
++    *text;
++
++  if(first < libraryReportCount - LIBRARY_REPORT_LINES)
++    first = libraryReportCount - LIBRARY_REPORT_LINES;
++
++  for(i = first; i < libraryReportCount; i++)
++    if(libraryReport[i % LIBRARY_REPORT_LINES] != NULL)
++      size += strlen(libraryReport[i % LIBRARY_REPORT_LINES]) + 1;
++
++  if(size == 0)
++    return NULL;
++
++  text = (char *)malloc(size);
++
++  if(text == NULL)
++    return NULL;
++
++  for(i = first; i < libraryReportCount; i++)
++    {
++      const char
++	*line = libraryReport[i % LIBRARY_REPORT_LINES];
++
++      if(line != NULL)
++	{
++	  if(position > 0)
++	    text[position++] = '\n';
++	  memcpy(text + position, line, strlen(line));
++	  position += strlen(line);
++	}
++    }
++
++  text[position] = '\0';
++
++  return text;
+ }
+ 
+ /* Append text to the unfinished line of a stream and send each finished
+@@ -215,6 +315,10 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   libraryLine = 0;
+   libraryNewick = NULL;
+   libraryExitCode = 0;
++  libraryStepStatus = RAXML_LIBRARY_INTERNAL;
++  libraryFailStatus = RAXML_LIBRARY_OK;
++  libraryFailMessage = NULL;
++  libraryReportClear();
+ 
+   /* optind 0 starts getopt_long() from its initial state with glibc, musl,
+      the BSD libc of macOS, and mingw-w64 */
+@@ -228,22 +332,36 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   libraryRequest = NULL;
+   free(argv);
+ 
+-  if(libraryExitCode == 0 && libraryNewick != NULL)
+-    {
+-      result->status = RAXML_LIBRARY_OK;
+-      result->newick = libraryNewick;
+-    }
+-  else
++  if(libraryFailStatus != RAXML_LIBRARY_OK)
+     {
+       free(libraryNewick);
+-
+-      if(libraryExitCode == 0)
+-	result->message = libraryFormat("RAxML ended without a tree");
+-      else
+-	result->message = libraryFormat("RAxML ended with the exit status %d", libraryExitCode);
++      result->status = libraryFailStatus;
++      result->message = libraryFailMessage;
+     }
++  else
++    if(libraryExitCode == 0 && libraryNewick != NULL)
++      {
++	result->status = RAXML_LIBRARY_OK;
++	result->newick = libraryNewick;
++      }
++    else
++      {
++	free(libraryNewick);
++	result->status = libraryStepStatus;
++	result->message = libraryReportText();
++
++	if(result->message == NULL)
++	  {
++	    if(libraryExitCode == 0)
++	      result->message = libraryFormat("RAxML ended without a tree");
++	    else
++	      result->message = libraryFormat("RAxML ended with the exit status %d", libraryExitCode);
++	  }
++      }
+ 
+   libraryNewick = NULL;
++  libraryFailMessage = NULL;
++  libraryReportClear();
+ }
+ 
+ void raxmlLibraryFreeResult(raxmlLibraryResult *result)
+@@ -320,7 +438,7 @@ void raxmlLibrarySetResult(const char *treeString)
+   copy = (char *)malloc(length + 1);
+ 
+   if(copy == NULL)
+-    raxmlLibraryExit(-1);
++    raxmlLibraryFail(RAXML_LIBRARY_OUT_OF_MEMORY, "Out of memory");
+ 
+   memcpy(copy, treeString, length);
+   copy[length] = '\0';
+@@ -472,3 +590,41 @@ void raxmlLibraryExit(int code)
+   libraryExitCode = code;
+   longjmp(libraryJump, 1);
+ }
++
++void raxmlLibraryStep(int status)
++{
++  libraryLogLock();
++  libraryStepStatus = status;
++  libraryReportClear();
++  libraryLogUnlock();
++}
++
++/* End the call with a failure and its message (malloc, or NULL), unless an
++   earlier failure ended it. */
++static void libraryFailWith(int status, char *message) __attribute__((noreturn));
++
++static void libraryFailWith(int status, char *message)
++{
++  if(libraryRequest == NULL)
++    abort();
++
++  if(libraryFailStatus == RAXML_LIBRARY_OK)
++    {
++      libraryFailStatus = status;
++      libraryFailMessage = message;
++    }
++  else
++    free(message);
++
++  longjmp(libraryJump, 1);
++}
++
++void raxmlLibraryFail(int status, const char *message)
++{
++  libraryFailWith(status, libraryFormat("%s", message));
++}
++
++void raxmlLibraryAssertFailed(const char *expression, const char *file, int line)
++{
++  libraryFailWith(RAXML_LIBRARY_INTERNAL, libraryFormat("RAxML failed the check %s (%s:%d)", expression, file, line));
++}
+diff --git a/library.h b/library.h
+index b5e9b10..a7ae082 100644
+--- a/library.h
++++ b/library.h
+@@ -59,7 +59,11 @@ typedef struct raxmlLibraryResult {
+   /* On RAXML_LIBRARY_OK, the tree in Newick format without a line end
+      (malloc), else NULL */
+   char *newick;
+-  /* Otherwise, what went wrong (malloc), else NULL */
++  /* Otherwise, what went wrong (malloc), else NULL: the lines that RAxML
++     wrote from the start of its error report (its first line that starts with
++     ERROR or Error, else the first line of the step that failed) up to the end
++     of the call, at most 20, joined by line ends; or the failure that the
++     library detected */
+   char *message;
+ } raxmlLibraryResult;
+ 
+diff --git a/libraryInternal.h b/libraryInternal.h
+index 48c0622..25206b9 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -27,9 +27,22 @@ void raxmlLibraryRewind(void);
+    replaces the copy of an earlier one. */
+ void raxmlLibrarySetResult(const char *treeString);
+ 
+-/* End the call with the exit status of the program. */
++/* End the call with the exit status of the program: a status other than 0,
++   or 0 before RAxML wrote its result, is a failure of the step that runs. */
+ void raxmlLibraryExit(int code) __attribute__((noreturn));
+ 
++/* Start a step of RAxML whose failure has the status: RAXML_LIBRARY_INVALID_OPTIONS
++   while RAxML checks the options and the model, RAXML_LIBRARY_INVALID_INPUT
++   while it reads and checks the alignment, RAXML_LIBRARY_INTERNAL from the
++   start of the search. The lines of an error report start after it. */
++void raxmlLibraryStep(int status);
++
++/* End the call with a failure that the library detects. */
++void raxmlLibraryFail(int status, const char *message) __attribute__((noreturn));
++
++/* End the call with a failed assert() of RAxML. */
++void raxmlLibraryAssertFailed(const char *expression, const char *file, int line) __attribute__((noreturn));
++
+ /* The library writes no file: fopen() gives every file that RAxML opens for
+    writing or appending as the null file, whose writes go nowhere, and no file
+    to read (NULL). The stdio functions with which RAxML writes take the null
+@@ -53,6 +66,11 @@ int raxmlLibraryFclose(FILE *f);
+ /* exit() of the program ends the call, not the process */
+ #define exit(code) raxmlLibraryExit(code)
+ 
++/* A failed assert() ends the call with RAXML_LIBRARY_INTERNAL, not the
++   process with abort() */
++#undef assert
++#define assert(expression) ((expression) ? (void)0 : raxmlLibraryAssertFailed(#expression, __FILE__, __LINE__))
++
+ #undef putc
+ #define fopen(path, mode) raxmlLibraryFopen(path, mode)
+ #define printf(...) raxmlLibraryPrintf(__VA_ARGS__)

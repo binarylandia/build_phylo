@@ -1,0 +1,524 @@
+raxmlLibraryBuild() runs RAxML on an alignment in memory and returns its result tree.
+
+RAxML is a program: main() reads its options, reads the alignment from a file,
+and writes its trees to files. With RAXML_LIBRARY, main() becomes raxmlMain(),
+and library.c adds the library entry raxmlLibraryBuild() (library.h), which
+runs raxmlMain() in the thread of the caller with the options of the request
+and -s and -n of its own. RAxML reads the names and sequences of the request
+as a FASTA file with one line per name and sequence, with its own FASTA parser
+and checks, and needs no working folder. The tree that RAxML writes as the
+result of the run (RAxML_bestTree, RAxML_fastTree, the -y and -X starting
+tree, the -f T tree) is the result of the call. exit() returns to the entry
+with its status, so a run that ends with exit(0) after its result (-y, -f E,
+-f F) succeeds; getopt_long() starts from its initial state in each call
+(optind 0) and prints nothing (opterr 0).
+
+Upstream: not submitted.
+On a version bump: check that each mode that the library offers writes its
+result tree through one of the raxmlLibrarySetResult() calls, and that
+getnums() and parseFasta() are the only readers of the alignment.
+
+diff --git a/axml.c b/axml.c
+index e480525..b735ab6 100644
+--- a/axml.c
++++ b/axml.c
+@@ -680,7 +680,12 @@ ssize_t rax_getline(char **lineptr, size_t *n, FILE *h)
+ 
+ static void getnums (rawdata *rdta, analdef *adef)
+ {
++#ifdef RAXML_LIBRARY
++  /* the library presents the alignment of the request as a FASTA file */
++  if(TRUE)
++#else
+   if(fscanf(INFILE, "%d %d", & rdta->numsp, & rdta->sites) != 2)
++#endif
+     {      
+       char 
+ 	*line = NULL;
+@@ -697,13 +702,19 @@ static void getnums (rawdata *rdta, analdef *adef)
+ 	taxa = 0,
+ 	sites =0;
+       
++#ifndef RAXML_LIBRARY
+       if(processID == 0)
+ 	{
+ 	  printf("\nRAxML can't, parse the alignment file as phylip file \n");
+ 	  printf("it will now try to parse it as FASTA file\n\n");
+ 	}
++#endif
+ 
++#ifdef RAXML_LIBRARY
++      while((read = raxmlLibraryGetline(&line, &len)) != -1) 
++#else
+       while((read = rax_getline(&line, &len, INFILE)) != -1) 
++#endif
+ 	{
+ 	  ssize_t
+ 	    i = 0;
+@@ -777,7 +788,11 @@ static void getnums (rawdata *rdta, analdef *adef)
+       if(line)
+ 	rax_free(line);
+ 
++#ifdef RAXML_LIBRARY
++      raxmlLibraryRewind();
++#else
+       rewind(INFILE);
++#endif
+ 
+       adef->alignmentFileType = FASTA;
+ 
+@@ -1576,7 +1591,11 @@ static void parseFasta(analdef *adef, rawdata *rdta, tree *tr)
+       sites = 0;
+     
+          
++#ifdef RAXML_LIBRARY
++    while((read = raxmlLibraryGetline(&line, &len)) != -1) 
++#else
+     while((read = rax_getline(&line, &len, INFILE)) != -1) 
++#endif
+ 	{
+ 	  ssize_t
+ 	    i = 0;
+@@ -1815,7 +1834,9 @@ static void getinput(analdef *adef, rawdata *rdta, cruncheddata *cdta, tree *tr)
+ 
+   if(!adef->readTaxaOnly)
+     {
++#ifndef RAXML_LIBRARY
+       INFILE = myfopen(seq_file, "rb");
++#endif
+   
+       getnums(rdta, adef);
+     }
+@@ -2004,7 +2025,9 @@ static void getinput(analdef *adef, rawdata *rdta, cruncheddata *cdta, tree *tr)
+ 	  addword(tr->nameList[i], tr->nameHash, i);
+ 	}
+ 
++#ifndef RAXML_LIBRARY
+       fclose(INFILE);
++#endif
+     }
+ }
+ 
+@@ -7220,6 +7243,10 @@ static void get_args(int argc, char *argv[], analdef *adef, tree *tr)
+       }
+     else
+       {
++#ifdef RAXML_LIBRARY
++	/* the library writes no file, so the file names need no folder */
++	workdir[0] = '\0';
++#else
+ 	char 
+ 	  dir[1024] = "",
+ 	  *result = getcwd(dir, sizeof(dir));
+@@ -7230,6 +7257,7 @@ static void get_args(int argc, char *argv[], analdef *adef, tree *tr)
+ 	  strcat(dir, separator);
+ 	
+ 	strcpy(workdir, dir);		
++#endif
+       }
+   }
+ 
+@@ -8041,6 +8069,12 @@ void printStartingTree(tree *tr, analdef *adef, boolean finalPrint)
+ 
+       Tree2String(tr->tree_string, tr, tr->start->back, FALSE, TRUE, FALSE, FALSE, finalPrint, adef, NO_BRANCHES, FALSE, FALSE, FALSE, FALSE);
+ 
++#ifdef RAXML_LIBRARY
++      /* the starting tree is the result of -y and -X */
++      if(finalPrint)
++	raxmlLibrarySetResult(tr->tree_string);
++#endif
++
+       if(adef->randomStartingTree)
+ 	strcpy(temporaryFileName, randomFileName);
+       else
+@@ -12720,6 +12754,9 @@ static void thoroughTreeOptimization(tree *tr, analdef *adef, rawdata *rdta, cru
+   strcat(bestTreeFileName,         run_id);
+ 
+   Tree2String(tr->tree_string, tr, tr->start->back, TRUE, TRUE, FALSE, FALSE, TRUE, adef, SUMMARIZE_LH, FALSE, FALSE, FALSE, FALSE);
++#ifdef RAXML_LIBRARY
++  raxmlLibrarySetResult(tr->tree_string);
++#endif
+   f = myfopen(bestTreeFileName, "wb");
+   fprintf(f, "%s", tr->tree_string);
+   fclose(f);
+@@ -13673,7 +13710,11 @@ static void stealBranchLengths(tree *tr, analdef *adef)
+ /*******************************************************/
+ 
+ 
++#ifdef RAXML_LIBRARY
++int raxmlMain(int argc, char *argv[])
++#else
+ int main (int argc, char *argv[])
++#endif
+ {
+ #if (defined(_WAYNE_MPI) || defined (_QUARTET_MPI))
+   MPI_Init(&argc, &argv);
+diff --git a/axml.h b/axml.h
+index 55b28ac..29c01e6 100644
+--- a/axml.h
++++ b/axml.h
+@@ -1707,3 +1707,6 @@ void newviewGTRCATPROT_AVX(int tipCase, double *extEV,
+ 
+ 
+ 
++#ifdef RAXML_LIBRARY
++#include "libraryInternal.h"
++#endif
+diff --git a/fastSearch.c b/fastSearch.c
+index c7d2ca8..18a810d 100644
+--- a/fastSearch.c
++++ b/fastSearch.c
+@@ -1311,6 +1311,9 @@ void fastSearch(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+  
+ 
+   Tree2String(tr->tree_string, tr, tr->start->back, FALSE, TRUE, FALSE, FALSE, FALSE, adef, SUMMARIZE_LH, FALSE, FALSE, FALSE, FALSE);
++#ifdef RAXML_LIBRARY
++  raxmlLibrarySetResult(tr->tree_string);
++#endif
+     
+   f = myfopen(bestTreeFileName, "wb");
+   fprintf(f, "%s", tr->tree_string);
+diff --git a/library.c b/library.c
+new file mode 100644
+index 0000000..28900ab
+--- /dev/null
++++ b/library.c
+@@ -0,0 +1,213 @@
++/*
++ * RAxML as a library: see library.h.
++ */
++#define RAXML_LIBRARY_IMPLEMENTATION
++#include "axml.h"
++
++#include <getopt.h>
++#include <setjmp.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++extern int raxmlMain(int argc, char *argv[]);
++
++/* The options that the library adds to every command line: the alignment
++   comes from the request (-s), and -n names the result files, which the
++   library does not write. */
++static char *libraryFixedOptions[] = {"-s", "request", "-n", "library"};
++
++#define LIBRARY_FIXED_OPTIONS ((int)(sizeof(libraryFixedOptions) / sizeof(libraryFixedOptions[0])))
++
++/* The state of the running call */
++static const raxmlLibraryRequest *libraryRequest = NULL;
++static jmp_buf libraryJump;
++static int libraryExitCode = 0;
++/* The next line of the alignment: two lines per sequence */
++static size_t libraryLine = 0;
++/* The copy of the result tree (malloc) */
++static char *libraryNewick = NULL;
++
++/* Return a malloc copy of a formatted text, or NULL. */
++static char *libraryFormat(const char *format, ...)
++{
++  va_list
++    args;
++
++  char
++    *text;
++
++  int
++    length;
++
++  va_start(args, format);
++  length = vsnprintf(NULL, 0, format, args);
++  va_end(args);
++
++  if(length < 0)
++    return NULL;
++
++  text = (char *)malloc((size_t)length + 1);
++
++  if(text != NULL)
++    {
++      va_start(args, format);
++      vsnprintf(text, (size_t)length + 1, format, args);
++      va_end(args);
++    }
++
++  return text;
++}
++
++void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *result)
++{
++  int
++    argc;
++
++  char
++    **argv;
++
++  result->status = RAXML_LIBRARY_INTERNAL;
++  result->newick = NULL;
++  result->message = NULL;
++
++  argc = request->argc + LIBRARY_FIXED_OPTIONS;
++  argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
++
++  if(argv == NULL)
++    {
++      result->status = RAXML_LIBRARY_OUT_OF_MEMORY;
++      return;
++    }
++
++  argv[0] = request->argv[0];
++  memcpy(argv + 1, libraryFixedOptions, sizeof(libraryFixedOptions));
++  if(request->argc > 1)
++    memcpy(argv + 1 + LIBRARY_FIXED_OPTIONS, request->argv + 1, sizeof(char *) * (size_t)(request->argc - 1));
++
++  libraryRequest = request;
++  libraryLine = 0;
++  libraryNewick = NULL;
++  libraryExitCode = 0;
++
++  /* optind 0 starts getopt_long() from its initial state with glibc, musl,
++     the BSD libc of macOS, and mingw-w64 */
++  optind = 0;
++  opterr = 0;
++
++  if(setjmp(libraryJump) == 0)
++    raxmlMain(argc, argv);
++
++  libraryRequest = NULL;
++  free(argv);
++
++  if(libraryExitCode == 0 && libraryNewick != NULL)
++    {
++      result->status = RAXML_LIBRARY_OK;
++      result->newick = libraryNewick;
++    }
++  else
++    {
++      free(libraryNewick);
++
++      if(libraryExitCode == 0)
++	result->message = libraryFormat("RAxML ended without a tree");
++      else
++	result->message = libraryFormat("RAxML ended with the exit status %d", libraryExitCode);
++    }
++
++  libraryNewick = NULL;
++}
++
++void raxmlLibraryFreeResult(raxmlLibraryResult *result)
++{
++  free(result->newick);
++  free(result->message);
++  result->newick = NULL;
++  result->message = NULL;
++}
++
++ssize_t raxmlLibraryGetline(char **lineptr, size_t *n)
++{
++  const size_t
++    index = libraryLine / 2;
++
++  const boolean
++    isName = (libraryLine % 2 == 0);
++
++  const char
++    *text;
++
++  size_t
++    length,
++    size,
++    position = 0;
++
++  if(*lineptr == (char *)NULL)
++    *n = 0;
++
++  if(index >= libraryRequest->numSequences)
++    return -1;
++
++  text = isName ? libraryRequest->names[index] : libraryRequest->sequences[index];
++  length = isName ? libraryRequest->nameLengths[index] : libraryRequest->sequenceLengths[index];
++
++  /* ">", the text, the line end, and the terminating zero */
++  size = length + 3;
++
++  if(*n < size)
++    {
++      *lineptr = (char *)rax_realloc((void *)(*lineptr), size, FALSE);
++      *n = size;
++    }
++
++  if(isName)
++    (*lineptr)[position++] = '>';
++
++  memcpy(*lineptr + position, text, length);
++  position += length;
++  (*lineptr)[position++] = '\n';
++  (*lineptr)[position] = '\0';
++
++  libraryLine++;
++
++  return (ssize_t)position;
++}
++
++void raxmlLibraryRewind(void)
++{
++  libraryLine = 0;
++}
++
++void raxmlLibrarySetResult(const char *treeString)
++{
++  size_t
++    length = strlen(treeString);
++
++  char
++    *copy;
++
++  while(length > 0 && (treeString[length - 1] == '\n' || treeString[length - 1] == '\r'))
++    length--;
++
++  copy = (char *)malloc(length + 1);
++
++  if(copy == NULL)
++    raxmlLibraryExit(-1);
++
++  memcpy(copy, treeString, length);
++  copy[length] = '\0';
++
++  free(libraryNewick);
++  libraryNewick = copy;
++}
++
++void raxmlLibraryExit(int code)
++{
++  if(libraryRequest == NULL)
++    abort();
++
++  libraryExitCode = code;
++  longjmp(libraryJump, 1);
++}
+diff --git a/library.h b/library.h
+new file mode 100644
+index 0000000..d3c8afd
+--- /dev/null
++++ b/library.h
+@@ -0,0 +1,62 @@
++/*
++ * RAxML as a library (built with RAXML_LIBRARY): raxmlLibraryBuild() runs
++ * RAxML with the options of a request on an alignment in memory, in the
++ * thread of the caller, and returns the tree that the program writes as its
++ * result. One call runs at a time.
++ */
++#ifndef RAXML_LIBRARY_H
++#define RAXML_LIBRARY_H
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* The status of a call */
++enum {
++  RAXML_LIBRARY_OK = 0,
++  /* The alignment is not valid for RAxML */
++  RAXML_LIBRARY_INVALID_INPUT = 1,
++  /* The options or the model are not valid for RAxML */
++  RAXML_LIBRARY_INVALID_OPTIONS = 2,
++  RAXML_LIBRARY_CANCELLED = 3,
++  RAXML_LIBRARY_OUT_OF_MEMORY = 4,
++  /* Any other failure */
++  RAXML_LIBRARY_INTERNAL = 5
++};
++
++typedef struct raxmlLibraryRequest {
++  /* The command line without -s and -n, which the library sets: argv[0]
++     names the program */
++  int argc;
++  char **argv;
++  /* The alignment: numSequences names and sequences, which RAxML reads as a
++     FASTA file with one line per name and sequence */
++  size_t numSequences;
++  const char *const *names;
++  const size_t *nameLengths;
++  const char *const *sequences;
++  const size_t *sequenceLengths;
++} raxmlLibraryRequest;
++
++typedef struct raxmlLibraryResult {
++  int status;
++  /* On RAXML_LIBRARY_OK, the tree in Newick format without a line end
++     (malloc), else NULL */
++  char *newick;
++  /* Otherwise, what went wrong (malloc), else NULL */
++  char *message;
++} raxmlLibraryResult;
++
++/* Build a tree; result receives the status, the tree, and the message. */
++void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *result);
++
++/* Free the tree and the message of a result. */
++void raxmlLibraryFreeResult(raxmlLibraryResult *result);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/libraryInternal.h b/libraryInternal.h
+new file mode 100644
+index 0000000..9dfef85
+--- /dev/null
++++ b/libraryInternal.h
+@@ -0,0 +1,37 @@
++/*
++ * The parts of the library (library.h) that the RAxML sources call. axml.h
++ * includes this header last, in library mode (RAXML_LIBRARY) only.
++ */
++#ifndef RAXML_LIBRARY_INTERNAL_H
++#define RAXML_LIBRARY_INTERNAL_H
++
++/* The C library headers whose functions the macros below replace, included
++   before the macros so that a later include of them declares nothing */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/types.h>
++
++#include "library.h"
++
++/* Read the next line of the alignment of the request, which the library
++   presents as a FASTA file with one line per name and sequence, as
++   rax_getline() reads a line of a file; -1 after the last line. */
++ssize_t raxmlLibraryGetline(char **lineptr, size_t *n);
++
++/* Read the alignment again from its first line. */
++void raxmlLibraryRewind(void);
++
++/* Keep a copy of a tree string that RAxML writes as its result, which
++   replaces the copy of an earlier one. */
++void raxmlLibrarySetResult(const char *treeString);
++
++/* End the call with the exit status of the program. */
++void raxmlLibraryExit(int code) __attribute__((noreturn));
++
++#ifndef RAXML_LIBRARY_IMPLEMENTATION
++/* exit() of the program ends the call, not the process */
++#define exit(code) raxmlLibraryExit(code)
++#endif
++
++#endif
+diff --git a/multiple.c b/multiple.c
+index 9724b81..04fffdf 100644
+--- a/multiple.c
++++ b/multiple.c
+@@ -1832,6 +1832,9 @@ void doInference(tree *tr, analdef *adef, rawdata *rdta, cruncheddata *cdta)
+ 	  
+ 	  
+ 	  Tree2String(tr->tree_string, tr, tr->start->back, TRUE, TRUE, FALSE, FALSE, TRUE, adef, SUMMARIZE_LH, FALSE, FALSE, FALSE, FALSE);
++#ifdef RAXML_LIBRARY
++	  raxmlLibrarySetResult(tr->tree_string);
++#endif
+ 	  
+ 	  f = myfopen(bestTreeFileName, "wb");
+ 	  fprintf(f, "%s", tr->tree_string);

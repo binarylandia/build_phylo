@@ -1,0 +1,194 @@
+Each call of the library starts from the global state of a new process.
+
+RAxML keeps its run in global variables (globalVariables.h), the state of its
+KISS32() generator of node hashes in static variables, and whether it checked
+the parsimony seed in a static flag, all of which a run changes. In library
+mode, raxmlLibraryResetState() sets each of them to its initial value before
+the run; the generator state moves from KISS32() to the file.
+
+Upstream: not submitted.
+On a version bump: compare raxmlLibraryResetState() with every writable
+global and static variable of the objects (nm of the archive: symbols of
+type b, B, d, D, C), apart from the read-only tables and the RMQ state of
+rmqs.c, which only the consensus and leave dropping modes use.
+
+diff --git a/axml.c b/axml.c
+index 3526dc3..53c7d13 100644
+--- a/axml.c
++++ b/axml.c
+@@ -870,27 +870,29 @@ static void getyspace (rawdata *rdta)
+ }
+ 
+ 
++/* The state of KISS32(), which raxmlLibraryResetState() sets to these values
++   again */
++static unsigned int 
++  kissX = 123456789, 
++  kissY = 362436069,
++  kissZ = 21288629,
++  kissW = 14921776,
++  kissC = 0;
++
+ static unsigned int KISS32(void)
+ {
+-  static unsigned int 
+-    x = 123456789, 
+-    y = 362436069,
+-    z = 21288629,
+-    w = 14921776,
+-    c = 0;
+-
+   unsigned int t;
+ 
+-  x += 545925293;
+-  y ^= (y<<13); 
+-  y ^= (y>>17); 
+-  y ^= (y<<5);
+-  t = z + w + c; 
+-  z = w; 
+-  c = (t>>31); 
+-  w = t & 2147483647;
++  kissX += 545925293;
++  kissY ^= (kissY<<13); 
++  kissY ^= (kissY>>17); 
++  kissY ^= (kissY<<5);
++  t = kissZ + kissW + kissC; 
++  kissZ = kissW; 
++  kissC = (t>>31); 
++  kissW = t & 2147483647;
+ 
+-  return (x+y+w);
++  return (kissX+kissY+kissW);
+ }
+ 
+ static boolean setupTree (tree *tr, analdef *adef)
+@@ -13724,6 +13726,78 @@ static void stealBranchLengths(tree *tr, analdef *adef)
+ 
+ 
+ #ifdef RAXML_LIBRARY
++void raxmlLibraryResetState(void)
++{
++  /* globalVariables.h; protModels, pLengths, and the other tables stay as
++     they are, because RAxML only reads them */
++  processID = 0;
++  memset(&iList, 0, sizeof(iList));
++  INFILE = (FILE *)NULL;
++  Thorough = 0;
++  globalArgc = 0;
++  globalArgv = (char **)NULL;
++  run_id[0] = '\0';
++  workdir[0] = '\0';
++  seq_file[0] = '\0';
++  tree_file[0] = '\0';
++  verboseSplitsFileName[0] = '\0';
++  weightFileName[0] = '\0';
++  modelFileName[0] = '\0';
++  excludeFileName[0] = '\0';
++  bootStrapFile[0] = '\0';
++  permFileName[0] = '\0';
++  resultFileName[0] = '\0';
++  logFileName[0] = '\0';
++  checkpointFileName[0] = '\0';
++  infoFileName[0] = '\0';
++  randomFileName[0] = '\0';
++  bootstrapFileName[0] = '\0';
++  bootstrapFileNamePID[0] = '\0';
++  bipartitionsFileName[0] = '\0';
++  bipartitionsFileNameBranchLabels[0] = '\0';
++  icFileNameBranchLabels[0] = '\0';
++  icFileNameBranchLabelsStochastic[0] = '\0';
++  icFileNameBranchLabelsUniform[0] = '\0';
++  ratesFileName[0] = '\0';
++  perSiteLLsFileName[0] = '\0';
++  lengthFileName[0] = '\0';
++  lengthFileNameModel[0] = '\0';
++  proteinModelFileName[0] = '\0';
++  secondaryStructureFileName[0] = '\0';
++  binaryModelParamsOutputFileName[0] = '\0';
++  binaryModelParamsInputFileName[0] = '\0';
++  quartetGroupingFileName[0] = '\0';
++  rellBootstrapFileName[0] = '\0';
++  rellBootstrapFileNamePID[0] = '\0';
++  mesquiteModel[0] = '\0';
++  mesquiteTrees[0] = '\0';
++  mesquiteMLTrees[0] = '\0';
++  mesquiteMLLikes[0] = '\0';
++  masterTime = 0.0;
++  optimizeRateCategoryInvocations = 1;
++  memset(&pLength, 0, sizeof(pLength));
++#ifdef _USE_PTHREADS
++  NumberOfJobs = 0;
++  jobCycle = 0;
++  threadJob = 0;
++  NumberOfThreads = 0;
++  reductionBuffer = (volatile double *)NULL;
++  reductionBufferTwo = (volatile double *)NULL;
++  reductionBufferThree = (volatile double *)NULL;
++  reductionBufferParsimony = (volatile int *)NULL;
++  barrierBuffer = (volatile char *)NULL;
++  branchInfos = (volatile branchInfo **)NULL;
++#endif
++
++  /* the static state of the other functions of RAxML */
++  kissX = 123456789;
++  kissY = 362436069;
++  kissZ = 21288629;
++  kissW = 14921776;
++  kissC = 0;
++  resetSeedCheck();
++}
++
+ int raxmlMain(int argc, char *argv[])
+ #else
+ int main (int argc, char *argv[])
+diff --git a/fastDNAparsimony.c b/fastDNAparsimony.c
+index 5342ae7..6141551 100644
+--- a/fastDNAparsimony.c
++++ b/fastDNAparsimony.c
+@@ -124,9 +124,16 @@ extern char run_id[128];
+ 
+ 
+ 
++/* Whether checkSeed() checked the seed, which resetSeedCheck() forgets */
++static boolean seedChecked = FALSE;
++
++void resetSeedCheck(void)
++{
++  seedChecked = FALSE;
++}
++
+ static void checkSeed(analdef *adef)
+ { 
+-  static boolean seedChecked = FALSE;
+ 
+   if(!seedChecked) 
+     {
+diff --git a/library.c b/library.c
+index 35a53c8..4367d25 100644
+--- a/library.c
++++ b/library.c
+@@ -320,6 +320,8 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   libraryFailMessage = NULL;
+   libraryReportClear();
+ 
++  raxmlLibraryResetState();
++
+   /* optind 0 starts getopt_long() from its initial state with glibc, musl,
+      the BSD libc of macOS, and mingw-w64 */
+   optind = 0;
+diff --git a/libraryInternal.h b/libraryInternal.h
+index 2443484..473c16f 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -37,6 +37,11 @@ void raxmlLibraryExit(int code) __attribute__((noreturn));
+    start of the search. The lines of an error report start after it. */
+ void raxmlLibraryStep(int status);
+ 
++/* Set the global and static variables of RAxML to their initial values,
++   which an earlier call changed (axml.c). */
++void raxmlLibraryResetState(void);
++void resetSeedCheck(void);
++
+ /* Free every block of rax_malloc() of the call (mem_alloc.c). */
+ void raxmlLibraryFreeAll(void);
+ 

@@ -1,0 +1,27 @@
+The library runs the Pthreads version with 1 thread, where the program takes 2.
+
+The Pthreads program raises a thread count below 2 to 2, so its 1-thread run
+needs a second thread that spins. In library mode, -T 1 runs RAxML in the
+calling thread alone, which gives the tree of the version without threads.
+
+Upstream: not submitted.
+On a version bump: check that -T 1 of the Pthreads archive gives the tree of
+the archive without threads.
+
+diff --git a/axml.c b/axml.c
+index 0d3c6af..1807c13 100644
+--- a/axml.c
++++ b/axml.c
+@@ -6695,7 +6695,12 @@ static void get_args(int argc, char *argv[], analdef *adef, tree *tr)
+     }
+ 
+ #ifdef _USE_PTHREADS
++#ifdef RAXML_LIBRARY
++  /* the library runs with 1 thread too: the calling thread alone */
++  if(NumberOfThreads < 1)
++#else
+   if(NumberOfThreads < 2)
++#endif
+     {
+       printf("\nWARNING: The number of threads is currently set to %d\n", NumberOfThreads);
+       printf("You can specify the number of threads to run via -T numberOfThreads\n");

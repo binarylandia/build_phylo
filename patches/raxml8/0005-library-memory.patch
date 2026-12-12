@@ -1,0 +1,233 @@
+A call of the library frees every allocation, also after an error.
+
+An error or a cancel returns to raxmlLibraryBuild() with longjmp, past the
+code that would free the memory of RAxML, and RAxML does not free most of its
+memory, because the program ends after the run. In library mode, each block
+of rax_malloc(), rax_calloc(), and rax_realloc() starts with a header that
+links it into a list, which a mutex guards against the threads of RAxML, and
+raxmlLibraryBuild() frees every block that remains at the end of the call,
+after the threads ended. A failed allocation, also with _aligned_malloc() on
+Windows, ends the call with RAXML_LIBRARY_OUT_OF_MEMORY.
+
+Upstream: not submitted.
+On a version bump: check that every allocation of RAxML goes through the rax_
+functions (rg '\b(malloc|calloc|realloc|free|strdup)\(' --glob '*.c' lists
+only mem_alloc.c and sse2neon.h), and that a call after a failed call keeps
+the memory flat.
+
+diff --git a/library.c b/library.c
+index 94965e2..35a53c8 100644
+--- a/library.c
++++ b/library.c
+@@ -328,6 +328,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   if(setjmp(libraryJump) == 0)
+     raxmlMain(argc, argv);
+ 
++  raxmlLibraryFreeAll();
+   libraryLogFlush();
+   libraryRequest = NULL;
+   free(argv);
+diff --git a/libraryInternal.h b/libraryInternal.h
+index 25206b9..2443484 100644
+--- a/libraryInternal.h
++++ b/libraryInternal.h
+@@ -37,6 +37,9 @@ void raxmlLibraryExit(int code) __attribute__((noreturn));
+    start of the search. The lines of an error report start after it. */
+ void raxmlLibraryStep(int status);
+ 
++/* Free every block of rax_malloc() of the call (mem_alloc.c). */
++void raxmlLibraryFreeAll(void);
++
+ /* End the call with a failure that the library detects. */
+ void raxmlLibraryFail(int status, const char *message) __attribute__((noreturn));
+ 
+diff --git a/mem_alloc.c b/mem_alloc.c
+index 920e800..2339a5d 100644
+--- a/mem_alloc.c
++++ b/mem_alloc.c
+@@ -62,6 +62,185 @@ void *rax_malloc_aligned(size_t size)
+   
+ }
+ 
++#elif defined(RAXML_LIBRARY)
++
++/* Library mode: each block of rax_malloc() starts with a header that links it
++   into the list of the blocks of the call, which raxmlLibraryFreeAll() frees
++   at the end of the call, also after a failure that left them behind. A
++   failed allocation ends the call with RAXML_LIBRARY_OUT_OF_MEMORY. */
++
++#include <stdint.h>
++
++#ifdef _USE_PTHREADS
++#include <pthread.h>
++#endif
++
++typedef struct libraryBlock {
++  struct libraryBlock
++    *previous,
++    *next;
++  size_t
++    size;
++} libraryBlock;
++
++/* The header keeps the data of a block at BYTE_ALIGNMENT */
++#define LIBRARY_HEADER_SIZE (((sizeof(libraryBlock) + BYTE_ALIGNMENT - 1) / BYTE_ALIGNMENT) * BYTE_ALIGNMENT)
++
++static libraryBlock *libraryBlocks = NULL;
++
++#ifdef _USE_PTHREADS
++/* The threads of RAxML allocate */
++static pthread_mutex_t libraryBlocksMutex = PTHREAD_MUTEX_INITIALIZER;
++#endif
++
++static void libraryBlocksLock(void)
++{
++#ifdef _USE_PTHREADS
++  pthread_mutex_lock(&libraryBlocksMutex);
++#endif
++}
++
++static void libraryBlocksUnlock(void)
++{
++#ifdef _USE_PTHREADS
++  pthread_mutex_unlock(&libraryBlocksMutex);
++#endif
++}
++
++static void outOfMemory(void)
++{
++  raxmlLibraryFail(RAXML_LIBRARY_OUT_OF_MEMORY, "RAxML was not able to allocate enough memory");
++}
++
++static libraryBlock *libraryBlockOf(void *p)
++{
++  return (libraryBlock *)((char *)p - LIBRARY_HEADER_SIZE);
++}
++
++void *rax_malloc(size_t size)
++{
++  void 
++    *memory = NULL;
++
++  libraryBlock
++    *block;
++
++  if(size > SIZE_MAX - LIBRARY_HEADER_SIZE)
++    outOfMemory();
++
++#ifdef _WIN32
++  memory = _aligned_malloc(LIBRARY_HEADER_SIZE + size, BYTE_ALIGNMENT);
++#else
++  if(posix_memalign(&memory, BYTE_ALIGNMENT, LIBRARY_HEADER_SIZE + size) != 0)
++    memory = NULL;
++#endif
++
++  if(memory == NULL)
++    outOfMemory();
++
++  block = (libraryBlock *)memory;
++  block->size = size;
++  block->previous = NULL;
++
++  libraryBlocksLock();
++  block->next = libraryBlocks;
++  if(libraryBlocks != NULL)
++    libraryBlocks->previous = block;
++  libraryBlocks = block;
++  libraryBlocksUnlock();
++
++  return (char *)memory + LIBRARY_HEADER_SIZE;
++}
++
++static void libraryRelease(libraryBlock *block)
++{
++#ifdef _WIN32
++  _aligned_free(block);
++#else
++  free(block);
++#endif
++}
++
++void rax_free(void *p) 
++{
++  libraryBlock
++    *block;
++
++  if(p == NULL)
++    return;
++
++  block = libraryBlockOf(p);
++
++  libraryBlocksLock();
++  if(block->previous != NULL)
++    block->previous->next = block->next;
++  else
++    libraryBlocks = block->next;
++  if(block->next != NULL)
++    block->next->previous = block->previous;
++  libraryBlocksUnlock();
++
++  libraryRelease(block);
++}
++
++void *rax_realloc(void *p, size_t size, boolean needsMemoryAlignment) 
++{  
++  void 
++    *ptr;
++
++  size_t
++    oldSize;
++
++  if(needsMemoryAlignment)
++    {
++      assert(0);
++      return (void*)NULL;
++    }
++
++  if(p == NULL)
++    return rax_malloc(size);
++
++  oldSize = libraryBlockOf(p)->size;
++  ptr = rax_malloc(size);
++  memcpy(ptr, p, oldSize < size ? oldSize : size);
++  rax_free(p);
++
++  return ptr;
++}
++
++void *rax_calloc(size_t n, size_t size) 
++{
++  void 
++    *ptr;
++
++  if(size != 0 && n > SIZE_MAX / size)
++    outOfMemory();
++
++  ptr = rax_malloc(size * n);  
++
++  memset(ptr, 0, size * n);
++
++  return ptr;
++}
++
++void raxmlLibraryFreeAll(void)
++{
++  libraryBlock
++    *block,
++    *next;
++
++  libraryBlocksLock();
++  block = libraryBlocks;
++  libraryBlocks = NULL;
++  libraryBlocksUnlock();
++
++  for(; block != NULL; block = next)
++    {
++      next = block->next;
++      libraryRelease(block);
++    }
++}
++
+ #else 
+ // if llalloc should not be used, forward the rax_* functions to the corresponding standard function
+ 
