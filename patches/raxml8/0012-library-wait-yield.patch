@@ -1,0 +1,94 @@
+A thread that waits at a barrier of a library call yields its CPU every 1024 turns.
+
+The workers of the Pthreads version spin until the calling thread posts the
+next job, and the calling thread spins until the workers end their part of a
+job. On a machine with more runnable threads than CPUs, such as a build
+machine under load, an emulator, or an application that runs other work
+beside the tree build, the spinning threads take the CPU time of the threads
+that they wait for: one 4-thread call on 1,200 sequences (-f E) took 23 s on
+a build machine with a load of 55 on 20 hardware threads and did not end in
+10 minutes under qemu-aarch64 at a load of 46. In library mode, each wait for
+a job and each wait for the workers now calls sched_yield() every 1024th
+turn. The jobs and the sums of the thread parts keep their order, so the tree
+stays the same.
+
+Upstream: not submitted.
+On a version bump: check that masterBarrier() and likelihoodThread() remain
+the only waits on threadJob and barrierBuffer.
+
+diff --git a/axml.c b/axml.c
+index caa52dd..50b130a 100644
+--- a/axml.c
++++ b/axml.c
+@@ -63,6 +63,9 @@
+ 
+ #ifdef _USE_PTHREADS
+ #include <pthread.h>
++#ifdef RAXML_LIBRARY
++#include <sched.h>
++#endif
+ 
+ #endif
+ 
+@@ -10191,6 +10194,32 @@ static boolean libraryJobRunning = FALSE;
+ #define LIBRARY_WORKER_STACK_SIZE ((size_t)8 << 20)
+ #endif
+ 
++/* A thread that waits for a job or for the workers gives its CPU to other
++   threads every LIBRARY_YIELD_TURNS turns of its wait: on a machine with more
++   runnable threads than CPUs, the threads that it waits for run instead of
++   the waiting ones */
++#define LIBRARY_YIELD_TURNS 1024
++
++static void libraryWaitTurn(unsigned int *turns)
++{
++  if(++*turns % LIBRARY_YIELD_TURNS == 0)
++    sched_yield();
++}
++
++/* Wait for the job after the job myCycle, and return it (worker thread). */
++static int libraryWaitForJob(int myCycle)
++{
++  int
++    job;
++  unsigned int
++    turns = 0;
++
++  while(myCycle == (job = __atomic_load_n(&threadJob, __ATOMIC_ACQUIRE)))
++    libraryWaitTurn(&turns);
++
++  return job;
++}
++
+ /* Wait until the workers 1 to n - 1 reported the job done, and clear their
+    reports. */
+ static void libraryWaitForWorkers(int n)
+@@ -10198,13 +10227,17 @@ static void libraryWaitForWorkers(int n)
+   int 
+     i, 
+     sum;
++  unsigned int
++    turns = 0;
+ 
+-  do
++  for(;;)
+     {
+       for(i = 1, sum = 1; i < n; i++)
+ 	sum += __atomic_load_n(&barrierBuffer[i], __ATOMIC_ACQUIRE);
++      if(sum >= n)
++	break;
++      libraryWaitTurn(&turns);
+     }
+-  while(sum < n);  
+ 
+   for(i = 1; i < n; i++)
+     barrierBuffer[i] = 0;
+@@ -10339,7 +10372,7 @@ static void *likelihoodThread(void *tData)
+ 
+   while(1)
+     {
+-      while (myCycle == (job = __atomic_load_n(&threadJob, __ATOMIC_ACQUIRE)));
++      job = libraryWaitForJob(myCycle);
+       myCycle = job;
+ 
+       if((job >> 16) == THREAD_EXIT_LIBRARY)
