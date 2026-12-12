@@ -93,6 +93,15 @@
  *     hits, and per node of each NNI, SPR, branch length, likelihood, and split
  *     test traversal. A cancel inside an OpenMP parallel region stops the
  *     other threads at their next node, and the call returns after the region
+ *   - Bounds, measured on the 2000 sequences of TreeTime's data/rsv/a/2000
+ *     (x86_64 Linux, default options, a shared host at load average 50 to 80
+ *     on 20 threads): the call returned 0.004 to 0.135 s after is_cancelled
+ *     answered nonzero. Only the thread of the call asks is_cancelled, so the
+ *     longest time between two questions bounds the cancel latency: 1.2 to
+ *     2.3 s with 1 thread (during the joins), and 3.6 to 5.7 s with 4 threads,
+ *     where the thread of the call waits at the end of a parallel ML NNI pass
+ *     for the other threads to finish their subtrees. Both grow with the
+ *     alignment and the host load
  */
 #ifndef TT_VERYFASTTREE_H
 #define TT_VERYFASTTREE_H
