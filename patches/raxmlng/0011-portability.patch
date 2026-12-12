@@ -66,9 +66,18 @@ index b61036b..c5ac48e 100644
        CORAX_SWAP(x[i], x[j]);
  
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index a2d8fc2..5d9844e 100644
+index a2d8fc2..c9a22da 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
+@@ -5,7 +5,7 @@
+ #include "util/EnergyMonitor.hpp"
+ #include "library.hpp"
+ 
+-#if defined(__linux__)
++#if defined(__GLIBC__)
+ #include <malloc.h>
+ #endif
+ 
 @@ -123,10 +123,11 @@ void ParallelContext::start_thread(size_t thread_id, size_t local_thread_id,
    }
  }
@@ -108,6 +117,33 @@ index a2d8fc2..5d9844e 100644
      }
    }
  #else
+@@ -323,7 +323,7 @@ void ParallelContext::finalize_threads(bool force)
+   _thread_group = &_default_group;
+ 
+ //  /* IMPORTANT: ensure that no memory is blocked by dead threads */
+-#if defined(__linux__)
++#if defined(__GLIBC__)
+   malloc_trim(0);
+ #endif
+ 
+@@ -400,7 +400,7 @@ void ParallelContext::mpi_barrier()
+ void ParallelContext::global_thread_barrier()
+ {
+ #ifdef _RAXML_ATOMIC_BARRIER
+-  std::atomic_fetch_add(&_barrier_counter, 1);
++  std::atomic_fetch_add(&_barrier_counter, 1u);
+ #else
+   __sync_fetch_and_add( &_barrier_counter, 1);
+ #endif
+@@ -435,7 +435,7 @@ void ParallelContext::thread_barrier()
+   if (g.num_threads == 1)
+     return;
+ 
+-  std::atomic_fetch_add(&g.barrier_counter, 1);
++  std::atomic_fetch_add(&g.barrier_counter, 1u);
+ #else
+   static thread_local volatile int myCycle = 0;
+   auto& g = *_thread_group;
 diff --git a/src/common.h b/src/common.h
 index bcabc75..2bc0326 100644
 --- a/src/common.h
@@ -166,6 +202,19 @@ index aa136f5..3e39f7b 100644
  using HeuristicSelection = std::unordered_set<HeuristicType>;
  
  // Names of DNA models.
+diff --git a/src/modeltest/ModelEvaluator.cpp b/src/modeltest/ModelEvaluator.cpp
+index 0333e1e..8c94097 100644
+--- a/src/modeltest/ModelEvaluator.cpp
++++ b/src/modeltest/ModelEvaluator.cpp
+@@ -175,7 +175,7 @@ void ModelEvaluator::barrier()
+   assert(status != EvaluationStatus::WAITING);
+ 
+ #ifdef _RAXML_ATOMIC_BARRIER
+-  std::atomic_fetch_add(&_barrier_counter, 1);
++  std::atomic_fetch_add(&_barrier_counter, 1u);
+ #else
+   __sync_fetch_and_add( &_barrier_counter, 1);
+ #endif
 diff --git a/src/util/EnergyMonitor.hpp b/src/util/EnergyMonitor.hpp
 index aee011e..d999521 100644
 --- a/src/util/EnergyMonitor.hpp
