@@ -123,20 +123,25 @@ function(raxmlng_libraries source_dir prefix)
        "${raxml_dir}/bootstrap/*.cpp" "${raxml_dir}/autotune/*.cpp" "${raxml_dir}/loadbalance/*.cpp"
        "${raxml_dir}/topology/*.cpp" "${raxml_dir}/adaptive/*.cpp" "${raxml_dir}/modeltest/*.cpp")
   list(REMOVE_ITEM raxml_sources "${raxml_dir}/io/VCFStream.cpp")
+  # The include folders, definitions, and thread flags of the RAxML-NG sources
+  # are public, so that the program raxml-ng-upstream compiles main.cpp with
+  # them.
   add_library(${prefix}raxmlng STATIC ${raxml_sources})
-  target_include_directories(${prefix}raxmlng PRIVATE ${corax_includes} "${cpythia_dir}" "${cpythia_dir}/corax"
+  target_include_directories(${prefix}raxmlng PUBLIC ${corax_includes} "${cpythia_dir}" "${cpythia_dir}/corax"
                              "${ebg_dir}")
   # _GNU_SOURCE, which the C++ compilers of Linux define, gives RAxML-NG
   # asprintf() and M_PI also with the MinGW headers.
-  target_compile_definitions(${prefix}raxmlng PRIVATE _GNU_SOURCE ${simd_definitions})
+  target_compile_definitions(${prefix}raxmlng PUBLIC _GNU_SOURCE ${simd_definitions})
   set_target_properties(${prefix}raxmlng PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 
-  foreach(target corax cpythia ebg raxmlng)
-    if(RAXMLNG_PTHREADS)
+  if(RAXMLNG_PTHREADS)
+    foreach(target corax cpythia ebg)
       target_compile_definitions(${prefix}${target} PRIVATE _RAXML_PTHREADS)
       target_compile_options(${prefix}${target} PRIVATE -pthread)
-    endif()
-  endforeach()
+    endforeach()
+    target_compile_definitions(${prefix}raxmlng PUBLIC _RAXML_PTHREADS)
+    target_compile_options(${prefix}raxmlng PUBLIC -pthread)
+  endif()
 endfunction()
 
 raxmlng_libraries("${RAXMLNG_SOURCE_DIR}" "")
@@ -175,6 +180,7 @@ if(NOT RAXMLNG_UPSTREAM_SOURCE_DIR STREQUAL "")
     list(APPEND upstream_libraries upstream_corax_avx upstream_corax_avx2)
   endif()
   add_executable(raxml-ng-upstream "${RAXMLNG_UPSTREAM_SOURCE_DIR}/src/main.cpp")
+  set_target_properties(raxml-ng-upstream PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(raxml-ng-upstream PRIVATE ${upstream_libraries} m)
   if(RAXMLNG_PTHREADS)
     target_link_options(raxml-ng-upstream PRIVATE -pthread)
