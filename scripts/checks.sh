@@ -213,16 +213,17 @@ function check_openmp_calls() {
 }
 
 # Fail unless a pthreads archive starts threads: it calls pthread_create, the
-# std::thread start of libstdc++ (std::thread::_M_start_thread), or
-# _beginthreadex of the Windows C runtime, which the libc++ of llvm-mingw calls.
+# std::thread start of libstdc++ (std::thread::_M_start_thread) or of libc++
+# with Windows threads (std::__libcpp_thread_create, llvm-mingw), or
+# _beginthreadex of the Windows C runtime.
 function check_thread_start() {
   local lib="${1}"
   local symbols
   symbols="$(archive_symbols "${lib}" --undefined-only)" || return
   local starts
-  starts="$(grep -E '^(pthread_create|_ZNSt6thread15_M_start_thread.*|_beginthreadex)$' <<<"${symbols}" || (($? == 1)))" || return
+  starts="$(grep -E '^(pthread_create|_ZNSt6thread15_M_start_thread.*|_ZNSt3__122__libcpp_thread_create.*|_beginthreadex)$' <<<"${symbols}" || (($? == 1)))" || return
   if [[ -z "${starts}" ]]; then
-    printf 'ERROR: %s is a pthreads archive, but starts no thread (no call of pthread_create, std::thread::_M_start_thread, or _beginthreadex)\n' "${lib}" >&2
+    printf 'ERROR: %s is a pthreads archive, but starts no thread (no call of pthread_create, std::thread::_M_start_thread, std::__libcpp_thread_create, or _beginthreadex)\n' "${lib}" >&2
     return 1
   fi
   printf 'Thread start of %s: %s\n' "${lib##*/}" "$(paste -sd ' ' - <<<"${starts}")"
