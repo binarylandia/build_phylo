@@ -1,0 +1,43 @@
+# The RAxML-NG source of every target: the 2.0.4 release. scripts/main
+# downloads the GitHub archive of the commit and of the submodules below,
+# checks their sha256, unpacks each submodule into its path, and applies
+# patches/raxmlng/ in file name order. RAxML-NG and coraxlib are
+# AGPL-3.0-or-later by their headers; the archive also compiles CPythia, the
+# difficulty prediction of the adaptive search (GPL-3.0), the L-BFGS-B code of
+# coraxlib (BSD-3-Clause, src/corax/optimize/lbfgsb/License.txt), and the
+# sse2neon.h header of coraxlib on aarch64 (MIT, in its header).
+name: "raxmlng"
+version: "2.0.4"
+license: "AGPL-3.0-or-later AND GPL-3.0-only AND BSD-3-Clause AND MIT"
+license_files:
+  - "LICENSE.txt"
+  - "libs/coraxlib/LICENSE.txt"
+  - "libs/coraxlib/lib/difficulty_prediction/LICENSE"
+  - "libs/coraxlib/src/corax/optimize/lbfgsb/License.txt"
+  - "libs/coraxlib/src/corax/sse2neon.h"
+upstream:
+  repository: "https://github.com/amkozlov/raxml-ng"
+  commit: "c6e3e1f42597d9b167de1d887050df2994c9207b"
+source:
+  url: "https://github.com/amkozlov/raxml-ng/archive/c6e3e1f42597d9b167de1d887050df2994c9207b.tar.gz"
+  sha256: "96ca7e78be541a2069085581dcd9b7ba92fd673eedbb2c89d3afcb11bc7402fe"
+# Each submodule as path, repository, commit, url, and sha256 of its archive,
+# unpacked into path of the source, in this order: CPythia is a submodule of
+# coraxlib.
+submodules:
+  - path: "libs/coraxlib"
+    repository: "https://github.com/Exelixis-Lab/coraxlib"
+    commit: "a2c8c6984438ed1e7aadd354f8396a1ddbdc3b69"
+    url: "https://github.com/Exelixis-Lab/coraxlib/archive/a2c8c6984438ed1e7aadd354f8396a1ddbdc3b69.tar.gz"
+    sha256: "4e32bcbcbbf40faad637e601daa13029a4aece1e2d7c6a8fd35c7df23b446c2d"
+  - path: "libs/coraxlib/lib/difficulty_prediction"
+    repository: "https://github.com/tschuelia/CPythia"
+    commit: "cf6ac2c44f5c0e359830b3e48a0ebf88c5662bde"
+    url: "https://github.com/tschuelia/CPythia/archive/cf6ac2c44f5c0e359830b3e48a0ebf88c5662bde.tar.gz"
+    sha256: "56f0466943c86ceaba2a86bd446007a9453556b3a6a389caa26873f3e194c768"
+# The submodules of the commit that the build leaves out: terraphast serves
+# only the --terrace command, which no option of the interface reaches.
+excluded_submodules:
+  - path: "libs/terraphast"
+    repository: "https://github.com/amkozlov/terraphast-one"
+    commit: "85ab617346b8875457bea3500e8cd1a799d853a8"
