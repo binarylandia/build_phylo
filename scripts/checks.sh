@@ -212,6 +212,22 @@ function check_openmp_calls() {
   fi
 }
 
+# Fail unless a pthreads archive starts threads: it calls pthread_create, the
+# std::thread start of libstdc++ (std::thread::_M_start_thread), or
+# _beginthreadex of the Windows C runtime, which the libc++ of llvm-mingw calls.
+function check_thread_start() {
+  local lib="${1}"
+  local symbols
+  symbols="$(archive_symbols "${lib}" --undefined-only)" || return
+  local starts
+  starts="$(grep -E '^(pthread_create|_ZNSt6thread15_M_start_thread.*|_beginthreadex)$' <<<"${symbols}" || (($? == 1)))" || return
+  if [[ -z "${starts}" ]]; then
+    printf 'ERROR: %s is a pthreads archive, but starts no thread (no call of pthread_create, std::thread::_M_start_thread, or _beginthreadex)\n' "${lib}" >&2
+    return 1
+  fi
+  printf 'Thread start of %s: %s\n' "${lib##*/}" "$(paste -sd ' ' - <<<"${starts}")"
+}
+
 # Print the names of the defined (--defined-only) or undefined (--undefined-only)
 # external symbols of an archive, or all symbols with --no-extern-only, without
 # the symbol prefix of the target, sorted and without duplicates.
@@ -476,9 +492,10 @@ function check_archive_exports() {
 CONSUMER_CHECK_TIMEOUT=900s
 BASELINE_CHECK_TIMEOUT=2700s
 
-# Run the consumer check program with a command and fail unless it exits with 0
-# within the time limit and writes nothing to stdout and stderr: the library
-# must send all its output to the log callback.
+# Run the consumer check program with a command in an empty working folder and
+# fail unless it exits with 0 within the time limit, writes nothing to stdout
+# and stderr, and leaves the folder empty: the library must send all its output
+# to the log callback and write no file.
 #   run_consumer_check <label> <time limit> <command>...
 function run_consumer_check() {
   local label="${1}"
@@ -486,21 +503,30 @@ function run_consumer_check() {
   shift 2
   local out_file
   local err_file
+  local work_dir
   out_file="$(mktemp)"
   err_file="$(mktemp)"
+  work_dir="$(mktemp -d)"
   local status=0
-  timeout --kill-after=10s "${limit}" "$@" >"${out_file}" 2>"${err_file}" || status=$?
+  timeout --kill-after=10s "${limit}" env -C "${work_dir}" "$@" >"${out_file}" 2>"${err_file}" || status=$?
   local out
   local err
+  local files
   out="$(<"${out_file}")"
   err="$(<"${err_file}")"
+  files="$(find "${work_dir}" -mindepth 1 -printf '%P\n')"
   rm -f -- "${out_file}" "${err_file}"
+  rm -rf -- "${work_dir}"
   if ((status != 0)) || [[ -n "${out}" || -n "${err}" ]]; then
     printf 'ERROR: the consumer check (%s) exited with %s and wrote to stdout:\n%s\nand to stderr:\n%s\n' \
       "${label}" "${status}" "${out}" "${err}" >&2
     return 1
   fi
-  printf 'Consumer check passed (%s): stdout and stderr empty\n' "${label}"
+  if [[ -n "${files}" ]]; then
+    printf 'ERROR: the consumer check (%s) wrote files into its working folder:\n%s\n' "${label}" "${files}" >&2
+    return 1
+  fi
+  printf 'Consumer check passed (%s): stdout and stderr empty, no file written\n' "${label}"
 }
 
 # Link the consumer check program against installed library archives and the
@@ -538,6 +564,13 @@ function check_consumer() {
     )
     if [[ "${variant}" == mt || "${variant}" == mt-* ]]; then
       link+=(-pthread -sPTHREAD_POOL_SIZE=8 -sPTHREAD_POOL_SIZE_STRICT=2 -DTT_CHECK_SECOND_THREAD)
+    fi
+    # The threads of a pthreads library block the thread that calls it until
+    # they end, which the main thread of the browser and of node must not do:
+    # main() runs on a pthread, as a program that calls the library from a
+    # worker does.
+    if [[ "${variant}" == *-pthreads ]]; then
+      link+=(-sPROXY_TO_PTHREAD)
     fi
     local program="${work_dir}/consumer-check.js"
     printf '{"type": "commonjs"}\n' >"${work_dir}/package.json"

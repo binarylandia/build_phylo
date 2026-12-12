@@ -1,0 +1,2146 @@
+# The options of RAxML-NG at the commit of pins/raxmlng.yaml: the reference for exposing an
+# option through the tt_build.h interface. Each option names its upstream flag,
+# type, range, default, and what calling the library in-process needs for it.
+tool: "raxmlng"
+upstream:
+  repository: "https://github.com/amkozlov/raxml-ng"
+  commit: "c6e3e1f42597d9b167de1d887050df2994c9207b"
+  version: "2.0.4"
+sources:
+  - "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L611-L733  (defaults of the options)"
+  - "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L736-L1700  (argument parser)"
+  - "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1709-L1860  (help text)"
+  - "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/Options.cpp#L27-L53  (Options defaults)"
+options:
+  - name: "alignment"
+    upstream: "--msa"
+    aliases: []
+    category: "input"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The library entry builds the alignment from the names and sequences of the request (patch 0001) and passes --msa in-memory, a name that no file needs. The shim rejects it with TT_STATUS_INVALID_PARAMETERS."
+    since: null
+    deprecated: false
+    description: "Alignment file (FASTA, PHYLIP, CATG, or a binary RBA file)."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L779"
+  - name: "msa_format"
+    upstream: "--msa-format"
+    aliases: []
+    category: "input"
+    relevance: "unrelated"
+    type: "enum"
+    items: null
+    values: ["auto", "fasta", "phylip", "catg", "vcf", "binary"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "auto"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library reads no file."
+    since: null
+    deprecated: false
+    description: "Format of the alignment file."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L943"
+  - name: "data_type"
+    upstream: "--data-type"
+    aliases: []
+    category: "data_type"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["auto", "dna", "aa", "bin", "multi", "udf", "geno"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "auto"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The library entry passes --data-type dna. The shim rejects it with TT_STATUS_INVALID_PARAMETERS."
+    since: null
+    deprecated: false
+    description: "Data type of the alignment."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L795"
+  - name: "model"
+    upstream: "--model"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "string"
+    items: null
+    values: null
+    pattern: "^[A-Za-z0-9+{}/.,_=:-]+$"
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Required for --search; no default."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The model of the request, passed as --model. The library never reads it as a partition file (patch 0001) and rejects the prefixes auto= and all=. DNA selects the model by the model selection of RAxML-NG."
+    since: null
+    deprecated: false
+    description: "Model string, such as GTR+G4, HKY+I+G4m, GTR{r1/../r6}+FU{a/c/g/t}+R4{r..}{w..}+ASC_LEWIS, a model name for the model selection (DNA), or a partition file."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L791"
+  - name: "seed"
+    upstream: "--seed"
+    aliases: []
+    category: "random"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: 2147483647
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "The current time."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The seed of the request, passed as --seed; the shim rejects seeds above 2147483647."
+    since: null
+    deprecated: false
+    description: "Seed of the random number generator (rand(), corax_random)."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L884"
+  - name: "threads"
+    upstream: "--threads"
+    aliases: []
+    category: "threads"
+    relevance: "build"
+    type: "string"
+    items: null
+    values: null
+    pattern: "^([1-9][0-9]*|auto(\\{[1-9][0-9]*\\})?)$"
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "auto{<CPU cores>}"
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The thread count of the request, passed as --threads: 1 for the archive without threads, 1 to std::thread::hardware_concurrency() for the pthreads archive. The worker split (--workers auto) depends on the alignment and the thread count only (patch 0009)."
+    since: null
+    deprecated: false
+    description: "Number of threads, or auto{N} to let RAxML-NG choose up to N."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L892"
+  - name: "workers"
+    upstream: "--workers"
+    aliases: []
+    category: "threads"
+    relevance: "build"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "auto"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the worker count follows from the thread count and the alignment."
+    since: null
+    deprecated: false
+    description: "Number of tree searches in parallel, or auto."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1410"
+  - name: "tree"
+    upstream: "--tree"
+    aliases: []
+    category: "start_tree"
+    relevance: "build"
+    type: "list"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "auto with the adaptive search; rand{10},pars{10} otherwise; pars{1} with --fast."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it as auto, or rand{<count>} and pars{<count>} separated by commas, each kind at most once, counts 1 to 1073741823. Any other value names a tree file, which the shim rejects."
+    since: null
+    deprecated: false
+    description: "Start trees: rand{N}, pars{N}, auto (adaptive count), cons, or a Newick file of user trees."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L783"
+  - name: "tree_constraint"
+    upstream: "--tree-constraint"
+    aliases: []
+    category: "constraints"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it reads a file."
+    since: null
+    deprecated: false
+    description: "Constraint tree file."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1110"
+  - name: "outgroup"
+    upstream: "--outgroup"
+    aliases: []
+    category: "rooting"
+    relevance: "report"
+    type: "list"
+    items: "string"
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with names of the request separated by commas, each at most once, and passes the names t<index> of the library; an unknown name fails before the call."
+    since: null
+    deprecated: false
+    description: "Outgroup taxa for drawing the tree; the search ignores it."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1164"
+  - name: "prefix"
+    upstream: "--prefix"
+    aliases: []
+    category: "output"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "The alignment file name."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: --nofiles writes no file."
+    since: null
+    deprecated: false
+    description: "Prefix of the output files."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L787"
+  - name: "log"
+    upstream: "--log"
+    aliases: []
+    category: "logging"
+    relevance: "report"
+    type: "enum"
+    items: null
+    values: ["error", "warning", "result", "info", "progress", "verbose", "debug"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "progress"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the log goes to the log callback at the default level."
+    since: null
+    deprecated: false
+    description: "Log verbosity."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L980"
+  - name: "redo"
+    upstream: "--redo"
+    aliases: []
+    category: "output"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS."
+    since: null
+    deprecated: false
+    description: "Overwrite result files and ignore checkpoints."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1013"
+  - name: "nofiles"
+    upstream: "--nofiles"
+    aliases: []
+    category: "output"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The library entry passes --nofiles. The shim rejects it with TT_STATUS_INVALID_PARAMETERS."
+    since: null
+    deprecated: false
+    description: "Create no output files."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1116"
+  - name: "precision"
+    upstream: "--precision"
+    aliases: []
+    category: "output"
+    relevance: "report"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 6
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS."
+    since: null
+    deprecated: false
+    description: "Decimal places of the printed values and the branch lengths."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1149"
+  - name: "site_weights"
+    upstream: "--site-weights"
+    aliases: []
+    category: "input"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it reads a file."
+    since: null
+    deprecated: false
+    description: "File with alignment column weights."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1428"
+  - name: "pattern_compression"
+    upstream: "--pat-comp"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "on"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with on or off."
+    since: null
+    deprecated: false
+    description: "Alignment pattern compression; the adaptive search and Pythia need it."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L835"
+  - name: "tip_inner"
+    upstream: "--tip-inner"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "off"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with on or off; on turns site repeats off."
+    since: null
+    deprecated: false
+    description: "Tip-inner likelihood kernels."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L839"
+  - name: "site_repeats"
+    upstream: "--site-repeats"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "on"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with on or off; on turns tip-inner off."
+    since: null
+    deprecated: false
+    description: "Site repeats likelihood kernels."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1034"
+  - name: "simd"
+    upstream: "--simd"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["none", "sse3", "avx", "avx2"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "The best kernel of the CPU."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: coraxlib selects the kernel by the CPU."
+    since: null
+    deprecated: false
+    description: "SIMD kernels."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L907"
+  - name: "rate_scalers"
+    upstream: "--rate-scalers"
+    aliases: []
+    category: "speed"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "off; on above 2,000 sequences."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with on or off; RAxML-NG turns them on above 2,000 sequences unless --force."
+    since: null
+    deprecated: false
+    description: "Per-rate-category CLV scalers."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L977"
+  - name: "force"
+    upstream: "--force"
+    aliases: []
+    category: "other"
+    relevance: "environment"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "No check off."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "api"
+    in_process_note: "The library entry passes --force perf_threads, which turns off the host load and pattern count aborts. The shim rejects it with TT_STATUS_INVALID_PARAMETERS."
+    since: null
+    deprecated: false
+    description: "Turn off safety checks (all, or a list)."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1016"
+  - name: "brlen_linkage"
+    upstream: "--brlen"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["linked", "scaled", "unlinked"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "scaled"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library has one partition."
+    since: null
+    deprecated: false
+    description: "Branch length linkage between partitions."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L845"
+  - name: "branch_length_min"
+    upstream: "--blmin"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1e-300
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1e-06
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a decimal number from 1e-300 below --blmax (100 by default). It also sets the decimals of the branch lengths in the tree."
+    since: null
+    deprecated: false
+    description: "Minimum branch length."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1092"
+  - name: "branch_length_max"
+    upstream: "--blmax"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 100
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a decimal number above 0 and above --blmin (1e-6 by default)."
+    since: null
+    deprecated: false
+    description: "Maximum branch length."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1102"
+  - name: "branch_length_method"
+    upstream: "--blopt"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["nr_fast", "nr_safe", "nr_oldfast", "nr_oldsafe", "nr_fallback", "nr_global", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "nr_fast"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with nr_fast, nr_safe, nr_oldfast, nr_oldsafe, nr_fallback, or nr_global (not off)."
+    since: null
+    deprecated: false
+    description: "Branch length optimization method."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1074"
+  - name: "optimize_model"
+    upstream: "--opt-model"
+    aliases: []
+    category: "model"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "on"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with on or off."
+    since: null
+    deprecated: false
+    description: "ML optimization of the model parameters."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L812"
+  - name: "optimize_branches"
+    upstream: "--opt-branches"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "on"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with on or off."
+    since: null
+    deprecated: false
+    description: "ML optimization of the branch lengths."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L816"
+  - name: "probabilistic_msa"
+    upstream: "--prob-msa"
+    aliases: []
+    category: "input"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "off"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it needs a CATG or VCF file."
+    since: null
+    deprecated: false
+    description: "Probabilistic alignment."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L820"
+  - name: "lh_epsilon"
+    upstream: "--lh-epsilon"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 10
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a decimal number above 0 (upstream accepts 0). It also turns the stop rule off."
+    since: null
+    deprecated: false
+    description: "Log-likelihood epsilon of the optimization and the search."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L875"
+  - name: "lh_epsilon_triplet"
+    upstream: "--lh-epsilon-triplet"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 1000
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a decimal number from 0."
+    since: null
+    deprecated: false
+    description: "Log-likelihood epsilon of the branch length triplet optimization."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1437"
+  - name: "free_rate_method"
+    upstream: "--opt-freerate"
+    aliases: ["bfgs"]
+    category: "rates"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["auto", "em-bfgs", "em-brent", "lbfgsb"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "auto"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with auto, em-bfgs, em-brent, or lbfgsb."
+    since: null
+    deprecated: false
+    description: "Optimization method of the FreeRate model."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1601"
+  - name: "topology"
+    upstream: "--opt-topology"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["adaptive", "adafast", "simplified", "classic", "nni", "rbs", "none"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "adaptive"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with adaptive, adafast, simplified, classic, nni, rbs, or none. rbs searches with a random SPR radius from a random state that patch 0010 creates; upstream loops for ever."
+    since: null
+    deprecated: false
+    description: "Topology optimization method."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1534"
+  - name: "adaptive"
+    upstream: "--adaptive"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["on", "off", "start"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "on"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: --opt-topology and --stop-rule cover it."
+    since: null
+    deprecated: false
+    description: "Adaptive search with difficulty prediction, or only its start trees."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1444"
+  - name: "difficulty_trees"
+    upstream: "--pythia-trees"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: 24
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a count from 2 to 65535: CPythia compares at least 2 trees."
+    since: null
+    deprecated: false
+    description: "Parsimony trees of the difficulty prediction."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1470"
+  - name: "nni_tolerance"
+    upstream: "--nni-tolerance"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 1.0
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a decimal number above 0 (upstream accepts NaN)."
+    since: null
+    deprecated: false
+    description: "NNI tolerance of the adafast and nni searches."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1479"
+  - name: "nni_epsilon"
+    upstream: "--nni-epsilon"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 10
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a decimal number above 0 (upstream accepts NaN)."
+    since: null
+    deprecated: false
+    description: "NNI branch length epsilon of the adafast and nni searches."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1487"
+  - name: "stop_rule"
+    upstream: "--stop-rule"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["off", "kh", "kh-mult", "sn-rell", "sn-normal"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "off"
+    default_note: "off; kh-mult with --fast and adafast."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with off, kh, kh-mult, sn-rell, or sn-normal."
+    since: null
+    deprecated: false
+    description: "Stopping criterion of the SPR rounds."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1557"
+  - name: "spr_radius"
+    upstream: "--spr-radius"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    pattern: null
+    minimum: 1
+    maximum: 2147483647
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: "Detected by the search."
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with a count from 1 to 2147483647 (upstream overflows larger values)."
+    since: null
+    deprecated: false
+    description: "SPR radius of the fast iterations."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L856"
+  - name: "spr_cutoff"
+    upstream: "--spr-cutoff"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    pattern: null
+    minimum: 0
+    maximum: null
+    exclusive_minimum: true
+    exclusive_maximum: false
+    unit: null
+    default: 1.0
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it with off or a decimal number above 0 (upstream accepts any number, also NaN)."
+    since: null
+    deprecated: false
+    description: "Relative likelihood cutoff for descending into subtrees, or off."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L863"
+  - name: "fast"
+    upstream: "--fast"
+    aliases: []
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: false
+    default_note: null
+    requires: []
+    excludes: []
+    implies: ["tree", "topology", "stop_rule", "extra_pars_spr", "free_rate_method"]
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it. It sets pars{1} start trees unless --tree is given, the simplified search, the kh-mult stop rule, parsimony SPRs, EM-Brent FreeRate optimization, and no difficulty prediction; later options override it."
+    since: null
+    deprecated: false
+    description: "Fast tree search."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1589"
+  - name: "extra_pars_spr"
+    upstream: "--extra pars-spr | pars-nospr"
+    aliases: []
+    category: "start_tree"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["pars-spr", "pars-nospr"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "pars-nospr"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it as --extra pars-spr or --extra pars-nospr."
+    since: null
+    deprecated: false
+    description: "Parsimony SPR moves on the parsimony start trees."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1231"
+  - name: "extra_brlen_start"
+    upstream: "--extra brlen-start-pars | brlen-start-fixed"
+    aliases: []
+    category: "branch_lengths"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["brlen-start-pars", "brlen-start-fixed"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "brlen-start-pars"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it as --extra brlen-start-pars or --extra brlen-start-fixed."
+    since: null
+    deprecated: false
+    description: "Start branch lengths of parsimony trees: from the parsimony score, or fixed."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1243"
+  - name: "extra_allgap_sequences"
+    upstream: "--extra seq-allgap-keep | seq-allgap-remove | seq-allgap-error"
+    aliases: []
+    category: "input"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["seq-allgap-keep", "seq-allgap-remove", "seq-allgap-error"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "seq-allgap-error"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it as --extra seq-allgap-keep, seq-allgap-remove, or seq-allgap-error; with remove, the tree lacks the removed sequences."
+    since: null
+    deprecated: false
+    description: "Action for sequences without data."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1247"
+  - name: "extra_duplicate_sequences"
+    upstream: "--extra seq-dup-keep | seq-dup-regraft | seq-dup-remove | seq-dup-error"
+    aliases: []
+    category: "input"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values: ["seq-dup-keep", "seq-dup-regraft", "seq-dup-remove", "seq-dup-error"]
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: "seq-dup-keep"
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "parser"
+    in_process_note: "the shim accepts it as --extra seq-dup-keep, seq-dup-regraft, seq-dup-remove, or seq-dup-error; with remove, the tree lacks the removed sequences."
+    since: null
+    deprecated: false
+    description: "Action for duplicate sequences."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1253"
+  - name: "extra_other"
+    upstream: "--extra (lb-*, thread-pin, tbe-*, rba-nopartload, energy-off, constraint-*, fastclv-*, bs-start-*, pars-par, pars-seq, pythia-*, brlen-reset, brlen-keep, newick-stream, moose-*, compat-*)"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "list"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: load balancing, thread pinning, bootstrap, constraint, output, and compatibility settings outside the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Expert settings."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1191"
+  - name: "help"
+    upstream: "--help"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Print the help."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L759"
+  - name: "version"
+    upstream: "--version"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Print the version."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L764"
+  - name: "evaluate"
+    upstream: "--evaluate"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Evaluate the likelihood of a tree."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L769"
+  - name: "bootstrap"
+    upstream: "--bootstrap"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Bootstrapping."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L999"
+  - name: "all"
+    upstream: "--all"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "ML search and bootstrapping."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1003"
+  - name: "support"
+    upstream: "--support"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Branch support of a reference tree."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1043"
+  - name: "terrace"
+    upstream: "--terrace"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Terrace check."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1047"
+  - name: "check"
+    upstream: "--check"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Check the alignment."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1064"
+  - name: "parse"
+    upstream: "--parse"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Parse the alignment into a binary file."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1068"
+  - name: "start"
+    upstream: "--start"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Write the start trees and stop."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1134"
+  - name: "loglh"
+    upstream: "--loglh"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Print the likelihood of a tree."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1140"
+  - name: "bsconverge"
+    upstream: "--bsconverge"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Bootstrap convergence test."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1185"
+  - name: "search1"
+    upstream: "--search1"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Search from one parsimony tree."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1363"
+  - name: "bsmsa"
+    upstream: "--bsmsa"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Write bootstrap alignments."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1368"
+  - name: "rfdist"
+    upstream: "--rfdist"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Robinson-Foulds distances."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1374"
+  - name: "rf"
+    upstream: "--rf"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Robinson-Foulds distances, printed."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1381"
+  - name: "consense"
+    upstream: "--consense"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Consensus tree."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1391"
+  - name: "ancestral"
+    upstream: "--ancestral"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Ancestral states."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1400"
+  - name: "sitelh"
+    upstream: "--sitelh"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Per-site likelihoods."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1423"
+  - name: "pythia"
+    upstream: "--pythia"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Difficulty score."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1495"
+  - name: "pt"
+    upstream: "--pt"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Difficulty score, printed."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1500"
+  - name: "sh"
+    upstream: "--sh"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "SH-aLRT support."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1508"
+  - name: "ebg"
+    upstream: "--ebg"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "EBG support."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1579"
+  - name: "allfast"
+    upstream: "--allfast"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Fast search and EBG support."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1595"
+  - name: "gcf"
+    upstream: "--gcf"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Gene concordance factors."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1613"
+  - name: "modeltest"
+    upstream: "--modeltest"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Model selection only."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1623"
+  - name: "moose"
+    upstream: "--moose"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Model selection only."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1624"
+  - name: "mutmap"
+    upstream: "--mutmap"
+    aliases: []
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: it selects another command than the tree search of the library."
+    since: null
+    deprecated: false
+    description: "Mutation mapping."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1635"
+  - name: "bs_trees"
+    upstream: "--bs-trees"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "Bootstrap replicates."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1009"
+  - name: "terrace_maxsize"
+    upstream: "--terrace-maxsize"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "Terrace size limit."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1057"
+  - name: "bs_cutoff"
+    upstream: "--bs-cutoff"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "Bootstopping cutoff."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1171"
+  - name: "bs_metric"
+    upstream: "--bs-metric"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "Branch support metrics."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1305"
+  - name: "bs_write_msa"
+    upstream: "--bs-write-msa"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "Write bootstrap alignments."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1432"
+  - name: "sh_reps"
+    upstream: "--sh-reps"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "SH-aLRT replicates."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1517"
+  - name: "sh_epsilon"
+    upstream: "--sh-epsilon"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "SH-aLRT epsilon."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1527"
+  - name: "moose_options"
+    upstream: "--moose-options"
+    aliases: []
+    category: "support"
+    relevance: "unrelated"
+    type: "string"
+    items: null
+    values: null
+    pattern: null
+    minimum: null
+    maximum: null
+    exclusive_minimum: false
+    exclusive_maximum: false
+    unit: null
+    default: null
+    default_note: null
+    requires: []
+    excludes: []
+    implies: []
+    applies_when: null
+    in_process: "none"
+    in_process_note: "The shim rejects it with TT_STATUS_INVALID_PARAMETERS: the library computes no branch support or model selection report."
+    since: null
+    deprecated: false
+    description: "Model selection options."
+    source: "https://github.com/amkozlov/raxml-ng/blob/c6e3e1f42597d9b167de1d887050df2994c9207b/src/CommandLineParser.cpp#L1632"

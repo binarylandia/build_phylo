@@ -36,11 +36,18 @@
 #
 # The variants and their names:
 #
-#   variant  flavor   suffix  targets      library threads
-#   plain                     all          1
-#   omp      -omp     _omp    native       OpenMP, with libomp of LLVM
-#   mt       -mt              WebAssembly  1, in a module with threads
-#   mt-omp   -mt-omp  _omp    WebAssembly  OpenMP, with libopenmp of Emscripten
+#   variant      flavor        suffix     targets      library threads
+#   plain                                 all          1
+#   omp          -omp          _omp       native       OpenMP, with libomp of LLVM
+#   pthreads     -pthreads     _pthreads  native       the threads of the library
+#   mt           -mt                      WebAssembly  1, in a module with threads
+#   mt-omp       -mt-omp       _omp       WebAssembly  OpenMP, with libopenmp of Emscripten
+#   mt-pthreads  -mt-pthreads  _pthreads  WebAssembly  the threads of the library, in a
+#                                                      module with threads
+#
+# Each library has the threaded variants of its kind of threads
+# (LIBRARY_THREADS): OpenMP, or the threads that the library starts itself
+# (pthreads, std::thread).
 #
 # The build image names the OpenMP runtime of its target (OPENMP_RUNTIME), or
 # none and the reason (OPENMP_UNAVAILABLE), which leaves the target without the
@@ -109,22 +116,30 @@ LTO_LIBRARIES="cmaple"
 # The thread count of every request of the consumer check of an OpenMP archive.
 OPENMP_CHECK_THREADS=4
 
+# The thread count of every request of the consumer check of a pthreads archive.
+PTHREADS_CHECK_THREADS=4
+
 # The libraries, in build order: the consumer checks of IQ-TREE and FastTree
 # also link the CMAPLE archive of their variant, when the build has one.
-ALL_LIBRARIES="cmaple iqtree fasttree veryfasttree"
+ALL_LIBRARIES="cmaple iqtree fasttree veryfasttree raxmlng"
 
 # The name of each library in descriptions and messages.
-declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree" [veryfasttree]="VeryFastTree")
+declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree" [veryfasttree]="VeryFastTree" [raxmlng]="RAxML-NG")
+
+# The kind of threads of each library, which selects its threaded variants:
+# openmp, or pthreads for a library that starts its own threads. A library
+# without an entry has openmp.
+declare -A LIBRARY_THREADS=([raxmlng]=pthreads)
 
 # The source pins of each library beyond its own: header libraries that it
 # compiles, whose licenses and pins the archive carries.
-declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="" [veryfasttree]="")
+declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="" [veryfasttree]="" [raxmlng]="")
 
 # The bundled code of each library whose license file its source lacks: the
 # archive carries share/<name>/ of this repository as share/doc/<library>/<name>/.
 # CMAPLE compiles the SIMDe headers of libraries/SIMDe (MIT, the COPYING file of
 # the SIMDe repository).
-declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="")
+declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="" [raxmlng]="")
 
 # The kernel files of each library that compile with CPU flags beyond the
 # target baseline (AVX, FMA), as an extended regular expression of
@@ -135,12 +150,14 @@ declare -A LIBRARY_KERNEL_FILES=(
   [iqtree]='/(tree/(phylotreeavx|phylokernelfma)\.cpp|pll/avxLikelihood\.c)$'
   [fasttree]=""
   [veryfasttree]=""
+  [raxmlng]='/kernel/avx2?/[^/]+\.c$'
 )
 declare -A LIBRARY_KERNEL_LIBS=(
   [cmaple]=""
   [iqtree]="iqtree/libkernelavx.a iqtree/libkernelfma.a iqtree/pll/libpllavx.a"
   [fasttree]=""
   [veryfasttree]=""
+  [raxmlng]="libcorax_avx.a libcorax_avx2.a"
 )
 
 # The consumer check macros of each library beyond the defaults of
@@ -176,6 +193,17 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_VERSION_PREFIX="VeryFastTree "
 -DTT_CHECK_OPTIONS={"-nt",3},{"-nosupport",10},{"-double-precision",17}
 -DTT_CHECK_REJECTED_OPTION="-out"'
+  [raxmlng]='-includett_raxmlng.h
+-DTT_CHECK_BUILD=tt_raxmlng_build
+-DTT_CHECK_FREE=tt_raxmlng_free_result
+-DTT_CHECK_MODEL="GTR+G4"
+-DTT_CHECK_BAD_MODEL="NOPE"
+-DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
+-DTT_CHECK_REJECTED_MESSAGE="J"
+-DTT_CHECK_VERSION_PREFIX="RAxML-NG "
+-DTT_CHECK_REJECTED_OPTION="--prefix"
+-DTT_CHECK_FEW_SEQUENCES_MESSAGE="Your alignment contains less than 4 sequences!\nAlignment check failed (see details above)!"
+-DTT_CHECK_LARGE_OPTIONS={"--fast",6}'
 )
 
 # The libraries whose threads change the tree of a request: their OpenMP
@@ -188,11 +216,11 @@ THREADS_CHANGE_TREE="iqtree fasttree"
 # build image names a static OpenMP runtime (OPENMP_RUNTIME).
 function default_variants() {
   if is_wasm; then
-    printf 'plain mt mt-omp\n'
+    printf 'plain mt mt-omp mt-pthreads\n'
   elif [[ -n "${OPENMP_RUNTIME:-}" ]]; then
-    printf 'plain omp\n'
+    printf 'plain omp pthreads\n'
   else
-    printf 'plain\n'
+    printf 'plain pthreads\n'
   fi
 }
 
@@ -205,9 +233,10 @@ function lto_enabled() {
 # Print the module of a variant, which selects its runtime archive and compile
 # flags: plain, or mt for WebAssembly modules with threads.
 function variant_module() {
-  local module="${1%omp}"
-  module="${module%-}"
-  printf '%s\n' "${module:-plain}"
+  case "${1}" in
+  mt | mt-*) printf 'mt\n' ;;
+  *) printf 'plain\n' ;;
+  esac
 }
 
 # Succeed when a variant builds the libraries with OpenMP.
@@ -215,15 +244,36 @@ function variant_openmp() {
   [[ "${1}" == "omp" || "${1}" == *-omp ]]
 }
 
+# Succeed when a variant builds the libraries with their own threads.
+function variant_pthreads() {
+  [[ "${1}" == "pthreads" || "${1}" == *-pthreads ]]
+}
+
+# Succeed when a library has an archive of a variant: every library has the
+# single-threaded variants, and the threaded variants of its kind of threads
+# (LIBRARY_THREADS).
+#   library_has_variant <library> <variant>
+function library_has_variant() {
+  local threads="${LIBRARY_THREADS[${1}]:-openmp}"
+  if variant_openmp "${2}"; then
+    [[ "${threads}" == openmp ]]
+  elif variant_pthreads "${2}"; then
+    [[ "${threads}" == pthreads ]]
+  fi
+}
+
 # Print the archive name suffix of a variant or module: plain has none.
 function variant_flavor() {
   [[ "${1}" == "plain" ]] || printf -- '-%s\n' "${1}"
 }
 
-# Print the library and pkg-config name suffix of a variant: _omp for OpenMP.
+# Print the library and pkg-config name suffix of a variant: _omp for OpenMP,
+# _pthreads for the threads of the library.
 function library_suffix() {
   if variant_openmp "${1}"; then
     printf '_omp\n'
+  elif variant_pthreads "${1}"; then
+    printf '_pthreads\n'
   fi
 }
 
@@ -658,6 +708,82 @@ function build_veryfasttree() {
     "${libs[@]/#/${cmake_dir}/}"
 }
 
+# Build libtt_raxmlng<suffix>.a: RAxML-NG as a library (RAXML_LIBRARY, patch
+# 0001) with coraxlib, CPythia, and EBG, which shim/raxmlng/CMakeLists.txt
+# compiles from their sources with the flags of the variant and the CPU flags of
+# the target, with the threads of RAxML-NG (_RAXML_PTHREADS) for a pthreads
+# variant, plus the shim, merged into one archive. On x86_64, coraxlib selects
+# its AVX and AVX2 kernels, which compile into their own libraries, by the CPU
+# at run time.
+function build_raxmlng() {
+  local variant="${1}"
+  local build_dir="${2}"
+  local install_dir="${4}"
+  local src_dir="${build_dir}/raxmlng-src"
+  local cmake_dir="${build_dir}/raxmlng-build"
+  local log_file="${build_dir}/raxmlng-build.log"
+  fetch_pinned_source raxmlng "${src_dir}"
+  rm -rf "${cmake_dir}" "${install_dir}"
+
+  local cflags
+  local cxxflags
+  cflags="$(library_cflags raxmlng "${variant}")"
+  cxxflags="$(variant_cxxflags raxmlng "${variant}")"
+  CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
+  CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
+  : >"${CMAKE_C_PREFIX_FILE}"
+  : >"${CMAKE_CXX_PREFIX_FILE}"
+  local target_args=()
+  mapfile -t target_args < <(cmake_target_args)
+  cflags="$(<"${CMAKE_C_PREFIX_FILE}") ${cflags}"
+  cxxflags="$(<"${CMAKE_CXX_PREFIX_FILE}") ${cxxflags}"
+
+  local commit
+  commit="$(pin raxmlng upstream.commit)"
+  local threads="OFF"
+  variant_pthreads "${variant}" && threads="ON"
+  local version_line
+  version_line="-- RAxML-NG $(pin raxmlng version), threads: ${threads}"
+  ${NICE} cmake -S "${ROOT_DIR}/shim/raxmlng" -B "${cmake_dir}" \
+    "${target_args[@]}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+    -DCMAKE_C_FLAGS="${cflags}" \
+    -DCMAKE_CXX_FLAGS="${cxxflags}" \
+    -DRAXMLNG_SOURCE_DIR="${src_dir}" \
+    -DTT_LIBRARY_COMMIT="${commit:0:7}" \
+    -DRAXMLNG_PTHREADS="${threads}" \
+    >"${log_file}" 2>&1 || {
+    tail -40 "${log_file}" >&2
+    return 1
+  }
+  if ! grep -qxF -- "${version_line}" "${log_file}"; then
+    printf 'ERROR: the RAxML-NG source is not version %s of pins/raxmlng.yaml, or CMake does not print "%s"; see %s\n' \
+      "$(pin raxmlng version)" "${version_line}" "${log_file}" >&2
+    return 1
+  fi
+  ${NICE} cmake --build "${cmake_dir}" --parallel "$(nproc)" >>"${log_file}" 2>&1 || {
+    grep -E -m 20 'error|Error' "${log_file}" >&2
+    return 1
+  }
+  check_compile_commands "${cmake_dir}" "$(lto_enabled raxmlng && printf true || printf false)" "${LIBRARY_KERNEL_FILES[raxmlng]}"
+
+  local libs=()
+  mapfile -t libs < <(find "${cmake_dir}" -name '*.a' -printf '%P\n' | LC_ALL=C sort)
+  local expected=(libcorax.a libcpythia.a libebg.a libraxmlng.a libtt_raxmlng_shim.a)
+  if ! is_wasm && [[ "${CROSS_TARGET}" == x86_64-* ]]; then
+    expected=(libcorax.a libcorax_avx.a libcorax_avx2.a libcpythia.a libebg.a libraxmlng.a libtt_raxmlng_shim.a)
+  fi
+  if [[ "${libs[*]}" != "${expected[*]}" ]]; then
+    printf 'ERROR: the CMake build of RAxML-NG made the libraries\n  %s\nexpected\n  %s\n' "${libs[*]}" "${expected[*]}" >&2
+    return 1
+  fi
+  mkdir -p "${install_dir}/lib"
+  link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_raxmlng$(library_suffix "${variant}").a" raxmlng \
+    "${libs[@]/#/${cmake_dir}/}"
+}
+
 # Install the headers (tt_build.h, and include/tt_<library>.h where the library
 # has one), the licenses, the pins, and the patches of a library and of the
 # sources that it compiles into its installed archive.
@@ -1033,6 +1159,8 @@ function library_metadata() {
     threads="1 to the CPU cores that the OpenMP runtime detects"
     openmp="true"
     openmp_runtime="$(openmp_runtime_metadata "${release}")"
+  elif variant_pthreads "${variant}"; then
+    threads="1 to the hardware threads that std::thread::hardware_concurrency() reports, in threads that the library starts and joins in each call"
   fi
   # The other archives of the release that a program links with this one.
   local required_archives=("$(runtime_archive_name "$(variant_module "${variant}")" "${release}")")
@@ -1251,6 +1379,43 @@ function library_openmp_unavailable() {
   printf '%s' "${!name:-${OPENMP_UNAVAILABLE:-}}"
 }
 
+# Print the variant of the CMAPLE archive that the consumer check of a variant
+# links: the OpenMP variant of the same module for a pthreads variant, else the
+# same variant.
+function joint_cmaple_variant() {
+  printf '%s\n' "${1/pthreads/omp}"
+}
+
+# Print the folder of the installed CMAPLE archive that the consumer check of a
+# library and variant links (joint_cmaple_variant): the archive that this build
+# made, else the archive of the release folder, unpacked; nothing for CMAPLE,
+# and when neither exists.
+#   joint_cmaple_dir <library> <variant> <release>
+function joint_cmaple_dir() {
+  local library="${1}"
+  local variant="${2}"
+  local release="${3}"
+  [[ "${library}" != cmaple ]] || return 0
+  local cmaple_variant
+  cmaple_variant="$(joint_cmaple_variant "${variant}")"
+  if [[ " ${BUILT_LIBRARIES[${cmaple_variant}]:-} " == *" cmaple "* ]]; then
+    printf '%s\n' "${BUILD_DIR}/${cmaple_variant}/install/cmaple"
+    return
+  fi
+  local archive
+  archive="${OUT_DIR}/cmaple-static$(variant_flavor "${cmaple_variant}")-$(pin cmaple version)-$(target_name)-${release}.tar.xz"
+  if [[ ! -f "${archive}" ]]; then
+    printf 'No CMAPLE archive of the %s variant in this build or the release folder: the consumer check of %s links no CMAPLE archive\n' \
+      "${cmaple_variant}" "${LIBRARY_TITLES[${library}]}" >&2
+    return 0
+  fi
+  local dir="${BUILD_DIR}/${variant}/joint-cmaple"
+  rm -rf "${dir}"
+  mkdir -p "${dir}"
+  tar -xJf "${archive}" -C "${dir}" || return
+  printf '%s\n' "${dir}"
+}
+
 # Build, check, and package the archive of a library and variant against the
 # installed runtime archive of its module.
 function build_library_variant() {
@@ -1303,6 +1468,10 @@ function build_library_variant() {
     fi
     macros+=("-DTT_CHECK_NUM_THREADS=${OPENMP_CHECK_THREADS}")
     [[ " ${THREADS_CHANGE_TREE} " == *" ${library} "* ]] && macros+=(-DTT_CHECK_SAME_TREE=0 -DTT_CHECK_LARGE=0)
+  elif variant_pthreads "${variant}"; then
+    description+=" with threads"
+    macros+=("-DTT_CHECK_NUM_THREADS=${PTHREADS_CHECK_THREADS}")
+    [[ " ${THREADS_CHANGE_TREE} " == *" ${library} "* ]] && macros+=(-DTT_CHECK_SAME_TREE=0 -DTT_CHECK_LARGE=0)
   fi
   # shellcheck disable=SC2016 # pkg-config expands ${includedir}
   write_pkg_config "${library_dir}/lib/pkgconfig/${module_name}.pc" "${module_name}" \
@@ -1328,6 +1497,7 @@ function build_library_variant() {
     parallel_call="__kmpc_fork_call"
   fi
   check_openmp_calls "${lib}" "${parallel_call}"
+  variant_pthreads "${variant}" && check_thread_start "${lib}"
   if [[ "${CROSS_TARGET}" == x86_64-* ]]; then
     # The static libraries of the CMake build: the kernels and the others.
     local kernel_args=()
@@ -1349,14 +1519,20 @@ function build_library_variant() {
   fi
   [[ "${CROSS_TARGET}" == *-apple-darwin ]] && check_macos_version_min "${lib}"
   [[ "$(object_format)" == coff ]] && check_archive_exports "${lib}"
-  # The consumer check of a library after CMAPLE also links the CMAPLE archive
-  # that this build made for the variant, so that the archives of both, which
-  # bundle the same NCL, link into one program.
+  # The consumer check of a library other than CMAPLE also links the CMAPLE
+  # archive of the same module and threads, so that the archives of both (IQ-TREE
+  # and CMAPLE bundle the same NCL) link and run in one program.
   local check_modules="${module_name}"
-  local cmaple_dir="${build_dir}/install/cmaple"
-  if [[ "${library}" != cmaple && " ${BUILT_LIBRARIES[${variant}]:-} " == *" cmaple "* ]]; then
-    check_modules+=" tt_cmaple${suffix}"
+  local cmaple_dir
+  cmaple_dir="$(joint_cmaple_dir "${library}" "${variant}" "${release}")"
+  if [[ -n "${cmaple_dir}" ]]; then
+    local cmaple_variant
+    cmaple_variant="$(joint_cmaple_variant "${variant}")"
+    check_modules+=" tt_cmaple$(library_suffix "${cmaple_variant}")"
     pc_path+=":${cmaple_dir}/lib/pkgconfig"
+    if libomp_variant "${cmaple_variant}" && ! libomp_variant "${variant}"; then
+      pc_path+=":${OPENMP_DIR:?}/lib/pkgconfig"
+    fi
     macros+=(-DTT_CHECK_JOINT_CMAPLE)
   fi
   check_consumer "${pc_path}" "${check_modules}" "${build_dir}/consumer-check-${library}" "${variant}" ${macros[@]+"${macros[@]}"}
@@ -1429,6 +1605,7 @@ main() {
   for variant in ${variants}; do
     for library in ${ALL_LIBRARIES}; do
       [[ " ${libraries} " == *" ${library} "* ]] || continue
+      library_has_variant "${library}" "${variant}" || continue
       unavailable="$(library_openmp_unavailable "${library}")"
       if variant_openmp "${variant}" && [[ -n "${unavailable}" ]]; then
         printf 'No %s archive of the %s variant for %s: %s\n' "${LIBRARY_TITLES[${library}]}" "${variant}" "${CROSS_TARGET}" "${unavailable}"

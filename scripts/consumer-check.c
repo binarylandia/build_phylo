@@ -15,7 +15,8 @@
 //   - the log callback receives the output of the library, the progress grows
 //     to 1, and the library asks is_cancelled
 //   - with several threads per request (TT_CHECK_LARGE): an alignment large
-//     enough for the parallel placement of CMAPLE gives the same tree twice
+//     enough for the parallel placement of CMAPLE gives the same tree twice,
+//     with the options TT_CHECK_LARGE_OPTIONS where the library has them
 //   - with TT_CHECK_JOINT_CMAPLE: the CMAPLE archive of the same variant, linked
 //     into the same program, builds a tree after the checks
 //
@@ -29,7 +30,11 @@
 // rejects with a message that contains TT_CHECK_REJECTED_MESSAGE, and
 // TT_CHECK_VERSION_PREFIX the start of its version, TT_CHECK_OPTIONS the option
 // tokens of every request (tt_str initializers), and TT_CHECK_REJECTED_OPTION an
-// option that it rejects. Every request asks for
+// option that it rejects. TT_CHECK_REJECTED_FULL_MESSAGE,
+// TT_CHECK_BAD_MODEL_MESSAGE, and TT_CHECK_REJECTED_OPTION_MESSAGE give the
+// whole message of these failures, and TT_CHECK_FEW_SEQUENCES_MESSAGE the whole
+// message of an alignment of 3 sequences, which the library rejects with
+// TT_STATUS_INVALID_INPUT. Every request asks for
 // TT_CHECK_NUM_THREADS threads (default 1). A single-threaded archive must
 // reject 2 threads, and an OpenMP archive (TT_CHECK_NUM_THREADS above 1) a
 // count above the CPU cores. TT_CHECK_SAME_TREE=0 accepts a different valid
@@ -68,6 +73,16 @@
 
 #ifndef TT_CHECK_LARGE
 #define TT_CHECK_LARGE (TT_CHECK_NUM_THREADS > 1)
+#endif
+
+#ifndef TT_CHECK_REJECTED_FULL_MESSAGE
+#define TT_CHECK_REJECTED_FULL_MESSAGE NULL
+#endif
+#ifndef TT_CHECK_BAD_MODEL_MESSAGE
+#define TT_CHECK_BAD_MODEL_MESSAGE NULL
+#endif
+#ifndef TT_CHECK_REJECTED_OPTION_MESSAGE
+#define TT_CHECK_REJECTED_OPTION_MESSAGE NULL
 #endif
 
 // A thread count that the archive rejects: 2 for a single-threaded archive,
@@ -303,26 +318,39 @@ static tt_status run(const char *where, const tt_build_request *request, probe *
   return status;
 }
 
-static void expect_status(const char *where, const tt_build_request *request, tt_status expected, const char *part) {
+// Run a request that fails with the expected status, and check its message:
+// that it contains part, when part is not NULL, and that it is whole, when
+// whole is not NULL.
+static void expect_status(const char *where, const tt_build_request *request, tt_status expected, const char *part,
+                          const char *whole) {
   probe p = {0};
   tt_build_request with_probe = *request;
   with_probe.ctx = &p;
-  char message[512];
+  char message[2048];
   const tt_status status = run(where, &with_probe, &p, NULL, NULL, message, sizeof(message));
   CHECK(where, status == expected, "status %d, expected %d: %s", (int)status, (int)expected, message);
   if (part != NULL) {
     CHECK(where, strstr(message, part) != NULL, "message \"%s\" does not contain \"%s\"", message, part);
   }
+  if (whole != NULL) {
+    CHECK(where, strcmp(message, whole) == 0, "message \"%s\", expected \"%s\"", message, whole);
+  }
 }
 
-// Build the tree of the alignment and check it against the first tree, when
-// one is given. Returns the number of is_cancelled questions.
-static long expect_tree(const char *where, const alignment *aln, char **first, size_t *first_len) {
+// Build the tree of the alignment, with the options of every request or the
+// given ones, and check it against the first tree, when one is given. Returns
+// the number of is_cancelled questions.
+static long expect_tree_with(const char *where, const alignment *aln, const tt_str *options, size_t num_options,
+                             char **first, size_t *first_len) {
   probe p = {0};
-  const tt_build_request request = make_request(aln, &p);
+  tt_build_request request = make_request(aln, &p);
+  if (options != NULL) {
+    request.options = options;
+    request.num_options = num_options;
+  }
   char *newick = NULL;
   size_t newick_len = 0;
-  char message[512];
+  char message[2048];
   const tt_status status = run(where, &request, &p, &newick, &newick_len, message, sizeof(message));
   CHECK(where, status == TT_STATUS_OK, "status %d: %s", (int)status, message);
   if (status != TT_STATUS_OK) {
@@ -347,10 +375,14 @@ static long expect_tree(const char *where, const alignment *aln, char **first, s
   return p.cancel_questions;
 }
 
+static long expect_tree(const char *where, const alignment *aln, char **first, size_t *first_len) {
+  return expect_tree_with(where, aln, NULL, 0, first, first_len);
+}
+
 static void expect_cancel(const char *where, const alignment *aln, long cancel_at) {
   probe p = {.cancel_at = cancel_at};
   const tt_build_request request = make_request(aln, &p);
-  char message[512];
+  char message[2048];
   const tt_status status = run(where, &request, &p, NULL, NULL, message, sizeof(message));
   CHECK(where, status == TT_STATUS_CANCELLED, "status %d, expected %d (cancel at question %ld): %s", (int)status,
         (int)TT_STATUS_CANCELLED, cancel_at, message);
@@ -373,7 +405,7 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     probe p = {0};
     const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, a letter that the library rejects", where);
-    expect_status(label, &request, TT_STATUS_INVALID_INPUT, TT_CHECK_REJECTED_MESSAGE);
+    expect_status(label, &request, TT_STATUS_INVALID_INPUT, TT_CHECK_REJECTED_MESSAGE, TT_CHECK_REJECTED_FULL_MESSAGE);
     free_alignment(bad);
   }
   {
@@ -382,7 +414,7 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     probe p = {0};
     const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, sequences of unequal length", where);
-    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL, NULL);
     free_alignment(bad);
   }
   {
@@ -391,7 +423,7 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     probe p = {0};
     const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, a name with a space", where);
-    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL, NULL);
     free_alignment(bad);
   }
   {
@@ -400,7 +432,7 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     probe p = {0};
     const tt_build_request request = make_request(bad, &p);
     snprintf(label, sizeof(label), "%s, a repeated name", where);
-    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL, NULL);
     free_alignment(bad);
   }
   {
@@ -408,14 +440,23 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     tt_build_request request = make_request(aln, &p);
     request.num_sequences = 2;
     snprintf(label, sizeof(label), "%s, 2 sequences", where);
-    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL, NULL);
   }
+#ifdef TT_CHECK_FEW_SEQUENCES_MESSAGE
+  {
+    probe p = {0};
+    tt_build_request request = make_request(aln, &p);
+    request.num_sequences = 3;
+    snprintf(label, sizeof(label), "%s, 3 sequences", where);
+    expect_status(label, &request, TT_STATUS_INVALID_INPUT, NULL, TT_CHECK_FEW_SEQUENCES_MESSAGE);
+  }
+#endif
   {
     probe p = {0};
     tt_build_request request = make_request(aln, &p);
     request.model = (tt_str){TT_CHECK_BAD_MODEL, strlen(TT_CHECK_BAD_MODEL)};
     snprintf(label, sizeof(label), "%s, a model that the library rejects", where);
-    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, TT_CHECK_BAD_MODEL_MESSAGE);
   }
 #ifdef TT_CHECK_REJECTED_OPTION
   {
@@ -425,7 +466,7 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     request.num_options = 1;
     request.options = rejected;
     snprintf(label, sizeof(label), "%s, an option that the library rejects", where);
-    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, TT_CHECK_REJECTED_OPTION_MESSAGE);
   }
 #endif
   {
@@ -433,14 +474,14 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     tt_build_request request = make_request(aln, &p);
     request.num_threads = 0;
     snprintf(label, sizeof(label), "%s, 0 threads", where);
-    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, NULL);
   }
   {
     probe p = {0};
     tt_build_request request = make_request(aln, &p);
     request.num_threads = TT_CHECK_REJECTED_THREADS;
     snprintf(label, sizeof(label), "%s, %u threads", where, TT_CHECK_REJECTED_THREADS);
-    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL);
+    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, NULL);
   }
   {
     snprintf(label, sizeof(label), "%s, a NULL request", where);
@@ -466,14 +507,24 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
 }
 
 #if TT_CHECK_LARGE
+#ifdef TT_CHECK_LARGE_OPTIONS
+static const tt_str kLargeOptions[] = {TT_CHECK_LARGE_OPTIONS};
+#define TT_CHECK_LARGE_OPTION_LIST kLargeOptions
+#define TT_CHECK_NUM_LARGE_OPTIONS (sizeof(kLargeOptions) / sizeof(kLargeOptions[0]))
+#else
+#define TT_CHECK_LARGE_OPTION_LIST NULL
+#define TT_CHECK_NUM_LARGE_OPTIONS 0
+#endif
+
 // Build the tree of the large alignment twice: with several threads, CMAPLE
 // places its sequences after the first 1000 in parallel.
 static void run_large_checks(void) {
   alignment *aln = make_alignment(kLargeSequences);
   char *first = NULL;
   size_t first_len = 0;
-  expect_tree("large alignment", aln, &first, &first_len);
-  expect_tree("large alignment again", aln, &first, &first_len);
+  expect_tree_with("large alignment", aln, TT_CHECK_LARGE_OPTION_LIST, TT_CHECK_NUM_LARGE_OPTIONS, &first, &first_len);
+  expect_tree_with("large alignment again", aln, TT_CHECK_LARGE_OPTION_LIST, TT_CHECK_NUM_LARGE_OPTIONS, &first,
+                   &first_len);
   free(first);
   free_alignment(aln);
 }
