@@ -1,0 +1,47 @@
+A build without threads keeps one thread group per phase, as a build with threads does.
+
+ParallelContext::finalize_threads() cleared the thread groups of a phase only
+with _RAXML_PTHREADS. Without threads, the groups of the difficulty
+prediction and of the parsimony start trees stayed, so the tree search made
+one worker per accumulated group (three on a default search) and one
+checkpoint for its one group: balance_load_coarse() fails its assertion
+instance.workers.size() == ckpfile.checkp_list.size() (src/main.cpp#L2141 of
+2.0.4) on every search of the upstream program built without threads, and
+with NDEBUG reads checkp_list beyond its end. finalize_threads() now clears
+the groups and points the master thread at the default group in every build.
+
+Upstream: not submitted.
+On a version bump: build without _RAXML_PTHREADS and with asserts, and run a
+default search.
+
+diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
+index c9a22da..23ef9e2 100644
+--- a/src/ParallelContext.cpp
++++ b/src/ParallelContext.cpp
+@@ -316,12 +316,8 @@ void ParallelContext::finalize_threads(bool force)
+   RAXML_UNUSED(force);
+   for (thread& t: _threads)
+     t.join();
+-  _thread_groups.clear();
+   _threads.clear();
+ 
+-  /* the group of the master thread was an element of _thread_groups */
+-  _thread_group = &_default_group;
+-
+ //  /* IMPORTANT: ensure that no memory is blocked by dead threads */
+ #if defined(__GLIBC__)
+   malloc_trim(0);
+@@ -330,6 +326,13 @@ void ParallelContext::finalize_threads(bool force)
+ #else
+   RAXML_UNUSED(force);
+ #endif
++
++  /* the thread groups belong to the phase that ends here, also without
++   * threads: the next phase creates its own */
++  _thread_groups.clear();
++
++  /* the group of the master thread was an element of _thread_groups */
++  _thread_group = &_default_group;
+ }
+ 
+ void ParallelContext::finalize_mpi(bool force)
