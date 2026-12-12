@@ -280,6 +280,23 @@ function library_suffix() {
   fi
 }
 
+# Print the flags that link the thread library of the target, which the
+# pkg-config file of a pthreads archive names in Libs.private, so that a
+# consumer links the archive with the flags of pkg-config alone: -pthread on
+# Linux and WebAssembly, the winpthreads of the MinGW toolchain on Windows, and
+# nothing on macOS, whose libSystem holds the threads.
+function pthreads_libs() {
+  case "${CROSS_TARGET}" in
+  *-linux-* | wasm32-*) printf '%s\n' -pthread ;;
+  *-windows-*) printf '%s\n' -lwinpthread ;;
+  *-apple-darwin) ;;
+  *)
+    printf 'ERROR: no thread library of pthreads archives for %s\n' "${CROSS_TARGET}" >&2
+    return 1
+    ;;
+  esac
+}
+
 # Print the C and C++ flags of a variant or module (without the C++ exception
 # mode and OpenMP, which the CMake projects add): on native targets with
 # function and data sections, so that a program that links the one object of
@@ -1473,6 +1490,9 @@ function build_library_variant() {
     [[ " ${THREADS_CHANGE_TREE} " == *" ${library} "* ]] && macros+=(-DTT_CHECK_SAME_TREE=0 -DTT_CHECK_LARGE=0)
   elif variant_pthreads "${variant}"; then
     description+=" with threads"
+    pc_libs_private="$(pthreads_libs)"
+    # shellcheck disable=SC2206 # the flags are words
+    expected+=(${pc_libs_private})
     macros+=("-DTT_CHECK_NUM_THREADS=${PTHREADS_CHECK_THREADS}")
     [[ " ${THREADS_CHANGE_TREE} " == *" ${library} "* ]] && macros+=(-DTT_CHECK_SAME_TREE=0 -DTT_CHECK_LARGE=0)
   fi

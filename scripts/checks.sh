@@ -535,6 +535,9 @@ function run_consumer_check() {
 # TARGET_BASELINE_RUNNER, the emulator of the oldest CPU of the target baseline,
 # where the image names one. The macros select the library and the thread
 # count of each request (TT_CHECK_NUM_THREADS, see scripts/consumer-check.c).
+# A pthreads archive gets a second program without a thread of its own, linked
+# without -pthread, which proves that its pkg-config file names the thread
+# library.
 #   check_consumer <pkg-config path> <modules> <work dir> <variant> [-D... macros]
 function check_consumer() {
   local pc_path="${1}"
@@ -562,19 +565,27 @@ function check_consumer() {
     local link=(
       -O2 -fwasm-exceptions -sDEFAULT_TO_CXX -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=8MB -sEXIT_RUNTIME
     )
+    local second_thread=()
     if [[ "${variant}" == mt || "${variant}" == mt-* ]]; then
-      link+=(-pthread -sPTHREAD_POOL_SIZE=8 -sPTHREAD_POOL_SIZE_STRICT=2 -DTT_CHECK_SECOND_THREAD)
+      link+=(-sPTHREAD_POOL_SIZE=8 -sPTHREAD_POOL_SIZE_STRICT=2)
+      second_thread=(-pthread -DTT_CHECK_SECOND_THREAD)
     fi
+    printf '{"type": "commonjs"}\n' >"${work_dir}/package.json"
     # The threads of a pthreads library block the thread that calls it until
     # they end, which the main thread of the browser and of node must not do:
     # main() runs on a pthread, as a program that calls the library from a
-    # worker does.
+    # worker does. A first program, which starts no thread of its own, links
+    # with the -pthread of the pkg-config file alone and runs every check;
+    # the second-thread program then skips the large alignment.
     if [[ "${variant}" == *-pthreads ]]; then
       link+=(-sPROXY_TO_PTHREAD)
+      local main_program="${work_dir}/consumer-check-main.js"
+      emcc "${link[@]}" ${macros[@]+"${macros[@]}"} "${CONSUMER_CHECK_SOURCE}" "${words[@]}" -o "${main_program}" || return
+      run_consumer_check "node, ${variant} module, pkg-config flags only" "${CONSUMER_CHECK_TIMEOUT}" node "${main_program}" || return
+      second_thread+=(-DTT_CHECK_LARGE=0)
     fi
     local program="${work_dir}/consumer-check.js"
-    printf '{"type": "commonjs"}\n' >"${work_dir}/package.json"
-    emcc "${link[@]}" ${macros[@]+"${macros[@]}"} "${CONSUMER_CHECK_SOURCE}" "${words[@]}" -o "${program}" || return
+    emcc "${link[@]}" ${second_thread[@]+"${second_thread[@]}"} ${macros[@]+"${macros[@]}"} "${CONSUMER_CHECK_SOURCE}" "${words[@]}" -o "${program}" || return
     run_consumer_check "node, ${variant} module" "${CONSUMER_CHECK_TIMEOUT}" node "${program}" || return
     if [[ "${variant}" == "plain" ]]; then
       run_consumer_check "bun, ${variant} module" "${CONSUMER_CHECK_TIMEOUT}" bun "${program}" || return
@@ -583,7 +594,8 @@ function check_consumer() {
   fi
 
   local program="${work_dir}/consumer-check"
-  local link=(-O2 -pthread)
+  local exe=""
+  local link=(-O2)
   case "${CROSS_TARGET}" in
   *-linux-gnu) link+=("-L${STATIC_UNWINDER_DIR}") ;;
   # Static programs, as TreeTime links them: musl, and on Windows everything
@@ -591,22 +603,12 @@ function check_consumer() {
   # second thread).
   *-linux-musl | *-windows-*) link+=(-static) ;;
   esac
-  [[ "${CROSS_TARGET}" == *-windows-* ]] && program+=".exe"
+  [[ "${CROSS_TARGET}" == *-windows-* ]] && exe=".exe"
   local consumer_cc
   read -ra consumer_cc <<<"${CONSUMER_CC:-${CC}}"
-  "${consumer_cc[@]}" "${link[@]}" -DTT_CHECK_SECOND_THREAD ${macros[@]+"${macros[@]}"} -o "${program}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
-  check_system_dependencies "${program}" || return
-  if ! target_runs; then
-    printf 'Linked %s without running it: %s\n' "${program##*/}" "${TARGET_NO_RUN}"
-    return
-  fi
-  # The program runs in the emulator or loader that TARGET_RUNNER names, or
-  # directly when TARGET_RUNNER is empty.
-  local runner=()
-  read -ra runner <<<"${TARGET_RUNNER?TARGET_RUNNER names the runner of the target, empty when programs run directly}"
   # A runner that prepares its state on the first run (the Wine prefix) does
-  # that before the check, which must find stdout and stderr empty.
-  if [[ -n "${TARGET_RUNNER_INIT:-}" ]]; then
+  # that before the checks, which must find stdout and stderr empty.
+  if target_runs && [[ -n "${TARGET_RUNNER_INIT:-}" ]]; then
     local init=()
     read -ra init <<<"${TARGET_RUNNER_INIT}"
     local init_log
@@ -615,10 +617,38 @@ function check_consumer() {
       return 1
     }
   fi
-  run_consumer_check "${CROSS_TARGET}, main thread and a second thread" "${CONSUMER_CHECK_TIMEOUT}" ${runner[@]+"${runner[@]}"} "${program}" || return
+  local second_thread=(-pthread -DTT_CHECK_SECOND_THREAD)
+  # The program of a pthreads archive that starts no thread of its own links
+  # with the thread library of the pkg-config file alone and runs every check;
+  # the second-thread program then skips the large alignment.
+  if [[ "${variant}" == pthreads ]]; then
+    "${consumer_cc[@]}" "${link[@]}" ${macros[@]+"${macros[@]}"} -o "${program}-main${exe}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
+    run_native_consumer_check "${program}-main${exe}" "main thread, pkg-config flags only" || return
+    second_thread+=(-DTT_CHECK_LARGE=0)
+  fi
+  "${consumer_cc[@]}" "${link[@]}" "${second_thread[@]}" ${macros[@]+"${macros[@]}"} -o "${program}${exe}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
+  run_native_consumer_check "${program}${exe}" "main thread and a second thread"
+}
+
+# Check the system dependencies of a native consumer check program and run it
+# in the emulator or loader that TARGET_RUNNER names (directly when it is
+# empty), and in TARGET_BASELINE_RUNNER where the image names one; only link it
+# when programs of the target do not run on the build machine.
+#   run_native_consumer_check <program> <label>
+function run_native_consumer_check() {
+  local program="${1}"
+  local label="${2}"
+  check_system_dependencies "${program}" || return
+  if ! target_runs; then
+    printf 'Linked %s without running it: %s\n' "${program##*/}" "${TARGET_NO_RUN}"
+    return
+  fi
+  local runner=()
+  read -ra runner <<<"${TARGET_RUNNER?TARGET_RUNNER names the runner of the target, empty when programs run directly}"
+  run_consumer_check "${CROSS_TARGET}, ${label}" "${CONSUMER_CHECK_TIMEOUT}" ${runner[@]+"${runner[@]}"} "${program}" || return
   if [[ -n "${TARGET_BASELINE_RUNNER:-}" ]]; then
     local baseline=()
     read -ra baseline <<<"${TARGET_BASELINE_RUNNER}"
-    run_consumer_check "${TARGET_BASELINE_RUNNER}, main thread and a second thread" "${BASELINE_CHECK_TIMEOUT}" "${baseline[@]}" "${program}" || return
+    run_consumer_check "${TARGET_BASELINE_RUNNER}, ${label}" "${BASELINE_CHECK_TIMEOUT}" "${baseline[@]}" "${program}" || return
   fi
 }
