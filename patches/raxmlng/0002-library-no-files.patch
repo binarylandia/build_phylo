@@ -1,0 +1,26 @@
+Model selection writes its thread log to no file.
+
+ModelTest::optimize_model() opens /dev/null as the log of each thread unless
+the log level is debug with an output prefix. On Windows, /dev/null is a path on
+the current drive, where the open can create a file. An unopened std::ofstream
+drops the writes on every system.
+
+Upstream: not submitted.
+On a version bump: grep src/ for ofstream, fopen, and NewickStream and check
+that --nofiles reaches none of them.
+
+diff --git a/src/modeltest/ModelTest.cpp b/src/modeltest/ModelTest.cpp
+index 945d8fb..8eaa3be 100644
+--- a/src/modeltest/ModelTest.cpp
++++ b/src/modeltest/ModelTest.cpp
+@@ -119,7 +119,9 @@ const vector<Model>& ModelTest::optimize_model()
+                                        std::to_string(ParallelContext::rank_id()) + ".thread" +
+                                        std::to_string(ParallelContext::thread_id()) + ".log"));
+   } else {
+-    thread_log.reset(new std::ofstream("/dev/null"));
++    /* a stream without a file drops what the threads write to it, on every
++     * system and without a path that a library call could create */
++    thread_log.reset(new std::ofstream());
+   }
+ 
+   // sync ALL threads across ALL workers

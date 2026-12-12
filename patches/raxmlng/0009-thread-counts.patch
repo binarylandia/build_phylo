@@ -1,0 +1,33 @@
+The thread and worker counts depend only on the options and the alignment.
+
+autotune_threads() limits the number of workers, and build_trees_parallel()
+the threads of the parallel parsimony, by the memory of the host, so the same
+request can run with other counts, and build another tree, on another host.
+The limits are gone; --threads and the alignment decide the counts.
+
+Upstream: not submitted.
+On a version bump: grep src/ for sysutil_get_memtotal() and
+sysutil_get_cpu_cores() in the paths that choose thread and worker counts.
+
+diff --git a/src/main.cpp b/src/main.cpp
+index 17bc3c1..7bb0b65 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1153,8 +1153,6 @@ void autotune_threads(RaxmlInstance& instance)
+ 
+   unsigned int num_bs_searches = opts.num_bootstrap_ml_trees();
+   unsigned int max_workers = std::max(opts.num_searches, num_bs_searches);
+-  unsigned int max_workers_mem = (unsigned int) floor(0.9 * num_ranks * sysutil_get_memtotal() / res.total_mem_size);
+-  max_workers = std::min(max_workers, max_workers_mem);
+   max_workers = std::min(max_workers, opts.num_workers_max);
+ 
+   if (opts.use_rba_partload) max_workers = 1;
+@@ -1925,8 +1923,6 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
+   {
+     auto mem_per_thread = instance.parted_msa_parsimony->memsize_estimate();
+     LOG_VERB << "Estimated memory per parsimony thread: " <<  mem_per_thread/1024/1024 << " MB" << endl;
+-    unsigned int num_threads_max = (unsigned int) floor(0.7 * sysutil_get_memtotal() / mem_per_thread);
+-    num_threads = std::min(num_threads, num_threads_max);
+     LOG_INFO_TS << "Parallel parsimony: " << tree_count <<  " trees with " << num_threads << " threads" << endl;
+   }
+   ParallelContext::init_pthreads_custom(opts, thread_fn, num_threads, num_threads);

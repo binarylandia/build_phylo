@@ -1,0 +1,368 @@
+A library entry runs one tree search of an in-memory alignment without files.
+
+RAxML-NG is a program: main() reads the alignment and the model from files and
+writes the trees to files. raxml_library::build_tree() (src/library.hpp; the
+library build defines RAXML_LIBRARY, which leaves out main() and dll_main())
+runs the steps of internal_main() for one --search with the arguments of the
+request plus --msa in-memory --data-type dna --nofiles --force perf_threads,
+builds the alignment from the labels and sequences of the request as the
+FASTA reader does, and returns the best ML tree in Newick format, as the best
+tree file holds it. In library mode, init_part_info() checks no alignment
+file, never reads the model string as a partition file, also when a file of
+that name exists, and rejects the auto= and all= prefixes, which name such
+files. The progress handler of the request learns each stage (options, model,
+alignment, search), so the caller can tell what a failure belongs to.
+
+Upstream: not submitted.
+On a version bump: compare build_tree() with internal_main() and master_main(),
+and check that load_msa() and init_part_info() read files only on the paths
+that library mode skips.
+
+diff --git a/src/library.cpp b/src/library.cpp
+new file mode 100644
+index 0000000..abdb933
+--- /dev/null
++++ b/src/library.cpp
+@@ -0,0 +1,65 @@
++#include "library.hpp"
++
++#include <stdexcept>
++
++namespace raxml_library
++{
++
++namespace
++{
++
++/* The state of the running call. The calling thread sets it before it starts
++ * any thread of the call and clears it after every thread has ended. */
++struct CallState
++{
++  explicit CallState(const Request& r) : request(r) {}
++
++  const Request& request;
++  Stage stage = Stage::options;
++  double progress = 0.;
++};
++
++CallState* g_call = nullptr;
++
++void report(CallState& call)
++{
++  if (call.request.progress)
++    call.request.progress(call.stage, call.progress);
++}
++
++}
++
++bool active()
++{
++  return g_call != nullptr;
++}
++
++const Request& request()
++{
++  if (!g_call)
++    throw std::logic_error("No library call runs");
++  return g_call->request;
++}
++
++void stage(Stage stage)
++{
++  if (!g_call)
++    return;
++  g_call->stage = stage;
++  report(*g_call);
++}
++
++CallScope::CallScope(const Request& request)
++{
++  if (g_call)
++    throw std::logic_error("Another library call runs; the calls must run one at a time");
++  g_call = new CallState(request);
++}
++
++CallScope::~CallScope()
++{
++  delete g_call;
++  g_call = nullptr;
++}
++
++}
+diff --git a/src/library.hpp b/src/library.hpp
+new file mode 100644
+index 0000000..9d14838
+--- /dev/null
++++ b/src/library.hpp
+@@ -0,0 +1,71 @@
++/*
++ * The library entry of RAxML-NG: one ML tree search of an in-memory DNA
++ * alignment per call, without files, with the log and the progress of the call
++ * going to the caller.
++ */
++#ifndef RAXML_LIBRARY_HPP_
++#define RAXML_LIBRARY_HPP_
++
++#include <functional>
++#include <ostream>
++#include <string>
++#include <vector>
++
++namespace raxml_library
++{
++
++/* The part of a call that runs, in this order. A failure belongs to the stage
++ * that runs when it happens: the options, the model string, the alignment, or
++ * the search with everything after the alignment. */
++enum class Stage
++{
++  options,
++  model,
++  alignment,
++  search
++};
++
++/* The input of a call. */
++struct Request
++{
++  /* The command line arguments after the program name. The entry adds the
++   * command and the input (--search --msa in-memory --data-type dna --nofiles
++   * --force perf_threads); the arguments must not name files */
++  std::vector<std::string> arguments;
++  /* The alignment: the labels and the sequences, in the same order */
++  std::vector<std::string> labels;
++  std::vector<std::string> sequences;
++  /* Receives every line that RAxML-NG writes during the call */
++  std::ostream* log = nullptr;
++  /* Called on the thread of the call with the stage and the fraction of the
++   * call done, from 0 to 1, at each stage change and between the steps of the
++   * search. May be empty */
++  std::function<void(Stage, double)> progress;
++};
++
++/* Run a tree search and return the best ML tree in Newick format, with the
++ * labels of the request. Throws on failure. The calls of the process run one
++ * at a time. */
++std::string build_tree(const Request& request);
++
++/* For the code of RAxML-NG: whether a library call runs, and its request. */
++bool active();
++const Request& request();
++
++/* Report a stage change of the running call to its progress handler. */
++void stage(Stage stage);
++
++/* Set up and end the state of one call on the calling thread. */
++class CallScope
++{
++public:
++  explicit CallScope(const Request& request);
++  ~CallScope();
++
++  CallScope(const CallScope&) = delete;
++  CallScope& operator=(const CallScope&) = delete;
++};
++
++}
++
++#endif /* RAXML_LIBRARY_HPP_ */
+diff --git a/src/main.cpp b/src/main.cpp
+index e9b96a3..18f5407 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -59,6 +59,7 @@
+ #include "adaptive/DifficultyPredictor.hpp"
+ #include "adaptive/StoppingCriterion.hpp"
+ #include "modeltest/ModelTest.hpp"
++#include "library.hpp"
+ 
+ #ifdef _RAXML_TERRAPHAST
+ #include "terraces/TerraceWrapper.hpp"
+@@ -210,7 +211,16 @@ void init_part_info(RaxmlInstance& instance)
+   instance.parted_msa = std::make_shared<PartitionedMSA>();
+   auto& parted_msa = *instance.parted_msa;
+ 
+-  if (!sysutil_file_exists(opts.msa_file))
++  /* the library reads no file: the alignment comes from the request, and the
++   * model is always a model string, also when a file of that name exists */
++  const bool library = raxml_library::active();
++  if (library)
++  {
++    raxml_library::stage(raxml_library::Stage::model);
++    if (isprefixi(opts.model_file, "auto=") || isprefixi(opts.model_file, "all="))
++      throw runtime_error("The library takes no partition file: " + opts.model_file);
++  }
++  else if (!sysutil_file_exists(opts.msa_file))
+   {
+     throw runtime_error("Alignment file not found: " + opts.msa_file);
+   }
+@@ -218,7 +228,7 @@ void init_part_info(RaxmlInstance& instance)
+   /* process model file modifiers */
+   auto model_file = opts.model_file;
+   bool model_global = false;
+-  if (!sysutil_file_exists(model_file))
++  if (!library && !sysutil_file_exists(model_file))
+   {
+     if (isprefixi(opts.model_file, "auto="))
+       model_file = opts.model_file.substr(5);
+@@ -230,8 +240,8 @@ void init_part_info(RaxmlInstance& instance)
+   }
+ 
+   /* check if we have a binary input file */
+-  if (opts.msa_format == FileFormat::binary ||
+-      (opts.msa_format == FileFormat::autodetect && RBAStream::rba_file(opts.msa_file)))
++  if (!library && (opts.msa_format == FileFormat::binary ||
++      (opts.msa_format == FileFormat::autodetect && RBAStream::rba_file(opts.msa_file))))
+   {
+     opts.msa_format = FileFormat::binary;
+ 
+@@ -276,7 +286,7 @@ void init_part_info(RaxmlInstance& instance)
+     LOG_INFO << endl;
+   }
+   /* check if model is a file */
+-  else if (sysutil_file_exists(model_file))
++  else if (!library && sysutil_file_exists(model_file))
+   {
+     // read partition definitions from file
+     try
+@@ -1255,16 +1265,44 @@ void load_msa_weights(MSA& msa, const Options& opts)
+   }
+ }
+ 
++/* The alignment of the library request, as the FASTA reader builds it. */
++MSA load_library_msa()
++{
++  const auto& request = raxml_library::request();
++  if (request.sequences.empty() || request.labels.size() != request.sequences.size())
++    throw runtime_error("The request has no sequences, or not one label per sequence");
++
++  MSA msa(request.sequences.front().size());
++  for (size_t i = 0; i < request.sequences.size(); ++i)
++  {
++    if (request.sequences[i].size() != msa.num_sites())
++      throw runtime_error("Sequence " + to_string(i + 1) + " has " + to_string(request.sequences[i].size()) +
++                          " sites, sequence 1 has " + to_string(msa.num_sites()));
++    msa.append(request.sequences[i], request.labels[i]);
++  }
++  return msa;
++}
++
+ void load_msa(RaxmlInstance& instance)
+ {
+   const auto& opts = instance.opts;
+   auto& parted_msa = *instance.parted_msa;
+ 
+-  LOG_INFO_TS << "Reading alignment from file: " << opts.msa_file << endl;
++  MSA msa;
++  if (raxml_library::active())
++  {
++    raxml_library::stage(raxml_library::Stage::alignment);
++    LOG_INFO_TS << "Reading alignment from the library request" << endl;
++    msa = load_library_msa();
++  }
++  else
++  {
++    LOG_INFO_TS << "Reading alignment from file: " << opts.msa_file << endl;
+ 
+-  /* load MSA */
+-  auto expected_data_type = parted_msa.model(0).data_type();
+-  auto msa = msa_load_from_file(opts.msa_file, opts.msa_format, opts, expected_data_type);
++    /* load MSA */
++    auto expected_data_type = parted_msa.model(0).data_type();
++    msa = msa_load_from_file(opts.msa_file, opts.msa_format, opts, expected_data_type);
++  }
+   
+   if (!msa.size())
+     throw runtime_error("Alignment file is empty!");
+@@ -2025,6 +2063,8 @@ void load_parted_msa(RaxmlInstance& instance)
+   if (instance.opts.msa_format != FileFormat::binary)
+     load_msa(instance);
+ 
++  raxml_library::stage(raxml_library::Stage::search);
++
+   // use MSA sequences IDs as "normalized" tip IDs in all trees
+   instance.tip_id_map = instance.parted_msa->taxon_id_map();
+ 
+@@ -4449,7 +4489,81 @@ int internal_main(int argc, char** argv, void* comm)
+ }
+ 
+ 
+-#ifdef _RAXML_BUILD_AS_LIB
++#if defined(RAXML_LIBRARY)
++
++char * newick_print_cb(const corax_unode_t * node);
++
++/* The Newick string of a tree as the best tree file holds it, without the line end. */
++static string library_newick(const Tree& tree)
++{
++  char * newick = corax_utree_export_newick(&tree.pll_utree_root(), newick_print_cb);
++  if (!newick)
++    coraxlib_check_error("Failed to generate Newick", true);
++  string result(newick);
++  free(newick);
++  return result;
++}
++
++/* internal_main() for one tree search of the library request: the same steps
++ * without files, which returns the best tree instead of writing it. */
++string raxml_library::build_tree(const Request& request)
++{
++  CallScope call(request);
++
++  RaxmlInstance instance;
++  auto& opts = instance.opts;
++
++  vector<string> args = {"raxml-ng", "--search", "--msa", "in-memory", "--data-type", "dna",
++                         "--nofiles", "--force", "perf_threads"};
++  args.insert(args.end(), request.arguments.begin(), request.arguments.end());
++  vector<char*> argv;
++  for (auto& arg: args)
++    argv.push_back(&arg[0]);
++  argv.push_back(nullptr);
++
++  ParallelContext::init_mpi(0, nullptr, nullptr);
++  opts.num_ranks = (unsigned int) ParallelContext::num_ranks();
++
++  CommandLineParser cmdline;
++  cmdline.parse_options((int) args.size(), argv.data(), opts);
++  if (opts.command != Command::search || !opts.nofiles_mode)
++    throw runtime_error("The library runs a tree search without files; the arguments select another command");
++
++  srand(opts.random_seed);
++
++  logger().log_level(instance.opts.log_level);
++  logger().precision(instance.opts.precision);
++
++  print_banner();
++  LOG_INFO << opts;
++
++  check_options_early(opts);
++
++  if (opts.bootstop_criterion == BootstopCriterion::autoMRE)
++  {
++    instance.bootstop_checker.reset(new BootstopCheckMRE(opts.num_bootstraps,
++                                                         opts.bootstop_cutoff,
++                                                         opts.bootstop_permutations));
++  }
++
++  CheckpointManager cm(opts);
++
++  instance.num_threads_parsimony = opts.num_threads ? opts.num_threads : opts.num_threads_max;
++
++  if (opts.use_pythia)
++    instance.msa_diff_predictor = make_shared<DifficultyPredictor>();
++
++  master_main(instance, cm);
++  ParallelContext::finalize_threads();
++
++  print_final_output(instance, cm.checkp_file());
++
++  Tree best_tree = instance.ml_tree.tree;
++  postprocess_tree(instance, best_tree);
++  return library_newick(best_tree);
++}
++
++#elif defined(_RAXML_BUILD_AS_LIB)
+ 
+ extern "C" int dll_main(int argc, char** argv, void* comm)
+ {

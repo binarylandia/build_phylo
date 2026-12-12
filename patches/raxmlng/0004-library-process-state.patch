@@ -1,0 +1,230 @@
+Each library call starts from the state of a new process.
+
+RAxML-NG keeps global state that a run changes and never resets: the thread,
+rank, and group counts of ParallelContext, the phase of the global thread
+barrier in function statics, the start time of the global timer, the coraxlib
+error, and the getopt position. A second call in one process would start with
+the state of the first, and a call that a failure ends inside a barrier would
+leave the barrier out of phase. ParallelContext::reset() and the library entry
+set this state as a new process has it, and the entry turns off the energy
+monitor, which reads /sys/class/powercap. The barrier phase moves into class
+statics, which init_pthreads_custom() also resets, while no thread of the phase
+runs. After the threads of a phase end, the main thread points to a static
+default thread group instead of the freed element of the group vector, which
+RAXML_LOG_WORKERID reads after the parallel parsimony. The entry sets opterr
+to 0, so getopt prints nothing.
+
+Upstream: not submitted.
+On a version bump: grep src/ for function statics and globals that a run
+changes, and compare the trees of two calls in one process with one request.
+
+diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
+index 66127c6..47e4ea6 100644
+--- a/src/ParallelContext.cpp
++++ b/src/ParallelContext.cpp
+@@ -30,6 +30,17 @@ MutexType ParallelContext::mtx;
+ thread_local size_t ParallelContext::_local_thread_id = 0;
+ thread_local ThreadGroup * ParallelContext::_thread_group = nullptr;
+ std::vector<ThreadGroup> ParallelContext::_thread_groups;
++ThreadGroup ParallelContext::_default_group(0, 0, 1);
++
++#ifdef _RAXML_ATOMIC_BARRIER
++std::atomic_uint ParallelContext::_barrier_counter { 0 };
++std::atomic_uint ParallelContext::_barrier_proceed { 0 };
++thread_local unsigned int ParallelContext::_barrier_cycle = 0;
++#else
++volatile unsigned int ParallelContext::_barrier_counter = 0;
++volatile int ParallelContext::_barrier_proceed = 0;
++thread_local volatile int ParallelContext::_barrier_cycle = 0;
++#endif
+ 
+ 
+ #ifdef _RAXML_MPI
+@@ -137,6 +148,12 @@ void ParallelContext::init_pthreads_custom(const Options& opts, const std::funct
+   _num_groups = std::max(num_workers, 1u);
+   _parallel_buf.reserve(PARALLEL_BUF_SIZE);
+ 
++  /* no thread of an earlier phase runs: start the global barrier in its
++   * initial state, also after a phase that a failure ended inside a barrier */
++  _barrier_counter = 0;
++  _barrier_proceed = 0;
++  _barrier_cycle = 0;
++
+   _local_rank_id = _num_ranks > _num_groups ? _rank_id : 0;
+ 
+   /* init thread groups */
+@@ -181,6 +198,26 @@ void ParallelContext::init_pthreads_custom(const Options& opts, const std::funct
+ #endif
+ }
+ 
++void ParallelContext::reset()
++{
++  _threads.clear();
++  _thread_groups.clear();
++  std::vector<char>().swap(_parallel_buf);
++  _num_threads = 1;
++  _num_ranks = 1;
++  _num_nodes = 1;
++  _num_groups = 1;
++  _rank_id = 0;
++  _local_rank_id = 0;
++  _node_master_rank = true;
++  _thread_id = 0;
++  _local_thread_id = 0;
++  _thread_group = &_default_group;
++  _barrier_counter = 0;
++  _barrier_proceed = 0;
++  _barrier_cycle = 0;
++}
++
+ void ParallelContext::detect_num_nodes()
+ {
+ #ifdef _RAXML_MPI
+@@ -270,6 +307,9 @@ void ParallelContext::finalize_threads(bool force)
+   _thread_groups.clear();
+   _threads.clear();
+ 
++  /* the group of the master thread was an element of _thread_groups */
++  _thread_group = &_default_group;
++
+ //  /* IMPORTANT: ensure that no memory is blocked by dead threads */
+ #if defined(__linux__)
+   malloc_trim(0);
+@@ -348,29 +388,21 @@ void ParallelContext::mpi_barrier()
+ void ParallelContext::global_thread_barrier()
+ {
+ #ifdef _RAXML_ATOMIC_BARRIER
+-  static atomic_uint barrier_counter { 0 };
+-  static atomic_uint proceed { false };
+-  static thread_local atomic_uint myCycle { proceed.load() };
+-
+-  std::atomic_fetch_add(&barrier_counter, 1);
++  std::atomic_fetch_add(&_barrier_counter, 1);
+ #else
+-  static volatile unsigned int barrier_counter = 0;
+-  static thread_local volatile int myCycle = 0;
+-  static volatile int proceed = 0;
+-
+-  __sync_fetch_and_add( &barrier_counter, 1);
++  __sync_fetch_and_add( &_barrier_counter, 1);
+ #endif
+ 
+   if(_thread_id == 0)
+   {
+-    while(barrier_counter != ParallelContext::_num_threads) RAXML_WAIT;
+-    barrier_counter = 0;
+-    proceed = !proceed;
++    while(_barrier_counter != ParallelContext::_num_threads) RAXML_WAIT;
++    _barrier_counter = 0;
++    _barrier_proceed = !_barrier_proceed;
+   }
+   else
+   {
+-    while(myCycle == proceed) RAXML_WAIT;
+-    myCycle = !myCycle;
++    while(_barrier_cycle == _barrier_proceed) RAXML_WAIT;
++    _barrier_cycle = !_barrier_cycle;
+   }
+ }
+ 
+diff --git a/src/ParallelContext.hpp b/src/ParallelContext.hpp
+index 9d717d8..a2c12ec 100644
+--- a/src/ParallelContext.hpp
++++ b/src/ParallelContext.hpp
+@@ -87,6 +87,9 @@ public:
+   static size_t calculate_workers_per_rank(unsigned int num_workers);
+ 
+   static void finalize_threads(bool force = false);
++  /* Set the parallel state to the state of a new process, for the next call
++   * of the library */
++  static void reset();
+   static void finalize_mpi(bool force = false);
+   static void finalize(bool force = false);
+ 
+@@ -202,6 +205,19 @@ private:
+   static thread_local ThreadGroup * _thread_group;
+ 
+   static std::vector<ThreadGroup> _thread_groups;
++  /* The group of the master thread outside the thread phases */
++  static ThreadGroup _default_group;
++
++  /* The state of global_thread_barrier(), reset for each thread phase */
++#ifdef _RAXML_ATOMIC_BARRIER
++  static std::atomic_uint _barrier_counter;
++  static std::atomic_uint _barrier_proceed;
++  static thread_local unsigned int _barrier_cycle;
++#else
++  static volatile unsigned int _barrier_counter;
++  static volatile int _barrier_proceed;
++  static thread_local volatile int _barrier_cycle;
++#endif
+ 
+   static bool _node_master_rank;
+   static std::string _node_name;
+diff --git a/src/common.h b/src/common.h
+index b49266b..bcabc75 100644
+--- a/src/common.h
++++ b/src/common.h
+@@ -38,6 +38,7 @@ unsigned int sysutil_simd_autodetect();
+ double sysutil_get_energy();
+ 
+ const SystemTimer& global_timer();
++void global_timer_reset();
+ std::string sysutil_fmt_time(const time_t& t);
+ 
+ std::string sysutil_realpath(const std::string& path);
+diff --git a/src/main.cpp b/src/main.cpp
+index d356dbe..e82040a 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -61,6 +61,8 @@
+ #include "modeltest/ModelTest.hpp"
+ #include "library.hpp"
+ 
++#include <getopt.h>
++
+ #ifdef _RAXML_TERRAPHAST
+ #include "terraces/TerraceWrapper.hpp"
+ #endif
+@@ -4527,6 +4529,13 @@ string raxml_library::build_tree(const Request& request)
+   CallScope call(request);
+   LibraryLogScope log(request.log);
+ 
++  /* the state that a process starts with, which an earlier call changed */
++  ParallelContext::reset();
++  coraxlib_reset_error();
++  global_timer_reset();
++  global_energy_monitor.disable();
++  opterr = 0;
++
+   RaxmlInstance instance;
+   auto& opts = instance.opts;
+ 
+diff --git a/src/util/SystemTimer.hpp b/src/util/SystemTimer.hpp
+index 91e5695..a64d6a8 100644
+--- a/src/util/SystemTimer.hpp
++++ b/src/util/SystemTimer.hpp
+@@ -11,6 +11,7 @@ public:
+   time_t start_time() const;
+   time_t current_time() const;
+   double elapsed_seconds() const;
++  void reset() { _start_time = std::chrono::system_clock::now(); }
+ private:
+   std::chrono::time_point<std::chrono::system_clock> _start_time;
+ };
+diff --git a/src/util/sysutil.cpp b/src/util/sysutil.cpp
+index bd45869..613f6cf 100644
+--- a/src/util/sysutil.cpp
++++ b/src/util/sysutil.cpp
+@@ -513,6 +513,11 @@ void sysutil_file_remove(const std::string& fname, bool must_exist)
+ }
+ 
+ 
++void global_timer_reset()
++{
++  systimer.reset();
++}
++
+ const SystemTimer& global_timer()
+ {
+   return systimer;

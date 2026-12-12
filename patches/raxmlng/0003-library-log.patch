@@ -1,0 +1,286 @@
+The log of a library call goes to the log stream of its request.
+
+The logger of RAxML-NG writes to the streams that the program adds (std::cout
+and the log file), and coraxlib, CPythia, and RAxML-NG print some messages with
+the C stdio functions, which a caller of the library cannot redirect for one
+call. The library entry gives the logger the log stream of the request as its
+only stream for the call (Logging::reset_log_streams()). The library build
+includes src/library_stdio.h first in every source file; its macros send what
+the C stdio functions write to stdout and stderr to std::cout and std::cerr,
+which the caller can capture, and pass other files to the C stdio functions.
+
+Upstream: not submitted.
+On a version bump: check that no new C stdio function writes to stdout or
+stderr: run a library call with stdout and stderr captured.
+
+diff --git a/src/library_stdio.cpp b/src/library_stdio.cpp
+new file mode 100644
+index 0000000..f889b69
+--- /dev/null
++++ b/src/library_stdio.cpp
+@@ -0,0 +1,117 @@
++/*
++ * The functions of library_stdio.h: the C stdio output to stdout and stderr goes
++ * to std::cout and std::cerr, other files to the C stdio functions.
++ */
++#include "library_stdio.h"
++
++#include <cerrno>
++#include <cstring>
++#include <iostream>
++#include <string>
++
++// The C stdio functions themselves, which library_stdio.h replaces in every
++// other file.
++#undef fprintf
++#undef fputc
++#undef fputs
++#undef fwrite
++#undef perror
++#undef printf
++#undef putc
++#undef putchar
++#undef puts
++#undef vfprintf
++#undef vprintf
++
++namespace {
++
++// The C++ stream of a C stdio stream: std::cout for stdout, std::cerr for
++// stderr, nullptr for other files.
++std::ostream *console_of(FILE *stream) {
++    if (stream == stdout)
++        return &std::cout;
++    if (stream == stderr)
++        return &std::cerr;
++    return nullptr;
++}
++
++int write_text(std::ostream &out, const char *text, size_t length) {
++    out.write(text, static_cast<std::streamsize>(length));
++    return out ? static_cast<int>(length) : EOF;
++}
++
++}  // namespace
++
++extern "C" int raxml_console_vfprintf(FILE *stream, const char *format, va_list args) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return vfprintf(stream, format, args);
++    va_list size_args;
++    va_copy(size_args, args);
++    const int length = vsnprintf(nullptr, 0, format, size_args);
++    va_end(size_args);
++    if (length < 0)
++        return length;
++    std::string text(static_cast<size_t>(length) + 1, '\0');
++    vsnprintf(&text[0], text.size(), format, args);
++    return write_text(*out, text.data(), static_cast<size_t>(length));
++}
++
++extern "C" int raxml_console_fprintf(FILE *stream, const char *format, ...) {
++    va_list args;
++    va_start(args, format);
++    const int result = raxml_console_vfprintf(stream, format, args);
++    va_end(args);
++    return result;
++}
++
++extern "C" int raxml_console_vprintf(const char *format, va_list args) {
++    return raxml_console_vfprintf(stdout, format, args);
++}
++
++extern "C" int raxml_console_printf(const char *format, ...) {
++    va_list args;
++    va_start(args, format);
++    const int result = raxml_console_vfprintf(stdout, format, args);
++    va_end(args);
++    return result;
++}
++
++extern "C" int raxml_console_fputs(const char *text, FILE *stream) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return fputs(text, stream);
++    return write_text(*out, text, strlen(text)) == EOF ? EOF : 0;
++}
++
++extern "C" int raxml_console_puts(const char *text) {
++    if (raxml_console_fputs(text, stdout) == EOF)
++        return EOF;
++    return raxml_console_fputc('\n', stdout) == EOF ? EOF : 0;
++}
++
++extern "C" int raxml_console_fputc(int c, FILE *stream) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return fputc(c, stream);
++    const char ch = static_cast<char>(c);
++    return write_text(*out, &ch, 1) == EOF ? EOF : static_cast<unsigned char>(ch);
++}
++
++extern "C" int raxml_console_putchar(int c) {
++    return raxml_console_fputc(c, stdout);
++}
++
++extern "C" size_t raxml_console_fwrite(const void *data, size_t size, size_t count, FILE *stream) {
++    std::ostream *out = console_of(stream);
++    if (out == nullptr)
++        return fwrite(data, size, count, stream);
++    return write_text(*out, static_cast<const char *>(data), size * count) == EOF ? 0 : count;
++}
++
++extern "C" void raxml_console_perror(const char *text) {
++    const char *reason = strerror(errno);
++    if (text != nullptr && text[0] != '\0')
++        std::cerr << text << ": ";
++    std::cerr << reason << '\n';
++}
+diff --git a/src/library_stdio.h b/src/library_stdio.h
+new file mode 100644
+index 0000000..41c6757
+--- /dev/null
++++ b/src/library_stdio.h
+@@ -0,0 +1,79 @@
++/*
++ * The console output of the C stdio functions in the library build.
++ *
++ * The library build (RAXML_LIBRARY) includes this header first in every source
++ * file of RAxML-NG, coraxlib, CPythia, and EBG. Its macros send what the code
++ * writes with the C stdio functions to stdout and stderr to std::cout and
++ * std::cerr instead, so a caller that redirects the C++ standard streams
++ * receives all of it. Writes to other files reach the C stdio functions
++ * unchanged. The macros take arguments, so a function name without them,
++ * such as in __attribute__((format(printf, 1, 2))), stays as it is.
++ */
++#ifndef RAXML_LIBRARY_STDIO_H_
++#define RAXML_LIBRARY_STDIO_H_
++
++/* The C++ <cstdio> undefines macros of these names when it is included first,
++ * so it is included before the macros below, and its later inclusions keep
++ * them. */
++#ifdef __cplusplus
++#include <cstdarg>
++#include <cstddef>
++#include <cstdio>
++extern "C" {
++#else
++#include <stdarg.h>
++#include <stddef.h>
++#include <stdio.h>
++#endif
++
++int raxml_console_vfprintf(FILE *stream, const char *format, va_list args);
++int raxml_console_fprintf(FILE *stream, const char *format, ...);
++int raxml_console_vprintf(const char *format, va_list args);
++int raxml_console_printf(const char *format, ...);
++int raxml_console_fputs(const char *text, FILE *stream);
++int raxml_console_puts(const char *text);
++int raxml_console_fputc(int c, FILE *stream);
++int raxml_console_putchar(int c);
++size_t raxml_console_fwrite(const void *data, size_t size, size_t count, FILE *stream);
++void raxml_console_perror(const char *text);
++
++#ifdef __cplusplus
++}
++namespace std {
++using ::raxml_console_fprintf;
++using ::raxml_console_fputc;
++using ::raxml_console_fputs;
++using ::raxml_console_fwrite;
++using ::raxml_console_perror;
++using ::raxml_console_printf;
++using ::raxml_console_putchar;
++using ::raxml_console_puts;
++using ::raxml_console_vfprintf;
++using ::raxml_console_vprintf;
++}
++#endif
++
++#undef fprintf
++#undef fputc
++#undef fputs
++#undef fwrite
++#undef perror
++#undef printf
++#undef putc
++#undef putchar
++#undef puts
++#undef vfprintf
++#undef vprintf
++#define fprintf(...) raxml_console_fprintf(__VA_ARGS__)
++#define fputc(...) raxml_console_fputc(__VA_ARGS__)
++#define fputs(...) raxml_console_fputs(__VA_ARGS__)
++#define fwrite(...) raxml_console_fwrite(__VA_ARGS__)
++#define perror(...) raxml_console_perror(__VA_ARGS__)
++#define printf(...) raxml_console_printf(__VA_ARGS__)
++#define putc(...) raxml_console_fputc(__VA_ARGS__)
++#define putchar(...) raxml_console_putchar(__VA_ARGS__)
++#define puts(...) raxml_console_puts(__VA_ARGS__)
++#define vfprintf(...) raxml_console_vfprintf(__VA_ARGS__)
++#define vprintf(...) raxml_console_vprintf(__VA_ARGS__)
++
++#endif /* RAXML_LIBRARY_STDIO_H_ */
+diff --git a/src/log.cpp b/src/log.cpp
+index b1b9a08..82153a1 100644
+--- a/src/log.cpp
++++ b/src/log.cpp
+@@ -50,6 +50,12 @@ void Logging::add_log_stream(std::ostream* stream)
+     _full_stream.add_stream(stream);
+ }
+ 
++void Logging::reset_log_streams()
++{
++  _full_stream.streams().clear();
++  _full_stream.add_stream(&_logfile);
++}
++
+ void Logging::log_level(LogLevel level)
+ {
+   _log_level = level;
+diff --git a/src/log.hpp b/src/log.hpp
+index 18e6022..6ae7915 100644
+--- a/src/log.hpp
++++ b/src/log.hpp
+@@ -81,6 +81,8 @@ public:
+ 
+   void set_log_filename(const std::string& fname, std::ios_base::openmode mode = std::ios::out);
+   void add_log_stream(std::ostream* stream);
++  /* Remove every stream that add_log_stream() added */
++  void reset_log_streams();
+ 
+   void precision(const LogElementMap& prec);
+   void precision(unsigned int prec, LogElement elem = LogElement::all);
+diff --git a/src/main.cpp b/src/main.cpp
+index 18f5407..d356dbe 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -4504,11 +4504,28 @@ static string library_newick(const Tree& tree)
+   return result;
+ }
+ 
++/* While it exists, the log of RAxML-NG goes to the log stream of the library
++ * request, and to no other stream. */
++struct LibraryLogScope
++{
++  explicit LibraryLogScope(std::ostream* stream)
++  {
++    logger().reset_log_streams();
++    logger().add_log_stream(stream);
++  }
++
++  ~LibraryLogScope() { logger().reset_log_streams(); }
++
++  LibraryLogScope(const LibraryLogScope&) = delete;
++  LibraryLogScope& operator=(const LibraryLogScope&) = delete;
++};
++
+ /* internal_main() for one tree search of the library request: the same steps
+  * without files, which returns the best tree instead of writing it. */
+ string raxml_library::build_tree(const Request& request)
+ {
+   CallScope call(request);
++  LibraryLogScope log(request.log);
+ 
+   RaxmlInstance instance;
+   auto& opts = instance.opts;

@@ -1,0 +1,120 @@
+Errors that end the process throw an exception instead.
+
+sysutil_fatal() prints to stderr and calls exit(), and the command line parser
+calls exit() after an unknown option or an option without its value; in a
+library call, both end the calling program. Both now throw: the program prints
+the message as for every other error, and the library returns it. An
+allocation failure (xmemalign(), CORAX_ERROR_MEM_ALLOC in
+coraxlib_check_error()) throws std::bad_alloc. The parser no longer leaks the
+strdup() copy of the --tree value. The removal of sequences (--extra
+seq-allgap-remove, seq-dup-remove) can leave fewer than 4 sequences, which the
+search asserts against later; the alignment check now fails with the error of
+an alignment with fewer than 4 sequences.
+
+Upstream: not submitted.
+On a version bump: grep src/ and libs/ for exit(, abort(, and sysutil_fatal(,
+and check the asserts that an input reaches (the library builds with NDEBUG).
+
+diff --git a/src/CommandLineParser.cpp b/src/CommandLineParser.cpp
+index c1c7ca6..8d93b35 100644
+--- a/src/CommandLineParser.cpp
++++ b/src/CommandLineParser.cpp
+@@ -781,7 +781,7 @@ void CommandLineParser::parse_options(int argc, char** argv, Options &opts)
+         break;
+ 
+       case 5: /* starting tree */
+-        optarg_tree = strdup(optarg);
++        optarg_tree = optarg;
+         break;
+ 
+       case 6: /* set prefix for output files */
+@@ -1644,8 +1644,10 @@ void CommandLineParser::parse_options(int argc, char** argv, Options &opts)
+     }
+   }
+ 
++  /* an option that getopt does not know, or without its value */
+   if (c != -1)
+-    exit(EXIT_FAILURE);
++    throw OptionException(string("Unknown option, or an option without its value: ") +
++                          (optind > 0 && optind <= argc ? argv[optind - 1] : "?"));
+ 
+   /* if more than one independent command, fail */
+   if (num_commands > 1)
+diff --git a/src/main.cpp b/src/main.cpp
+index a10621b..06886c9 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1342,6 +1342,15 @@ void load_msa(RaxmlInstance& instance)
+   if (!check_msa(instance))
+     throw runtime_error("Alignment check failed (see details above)!");
+ 
++  /* the removal of sequences (--extra seq-allgap-remove, seq-dup-remove) can
++   * leave fewer sequences than a tree search needs */
++  const auto taxon_count = parted_msa.taxon_count();
++  if (taxon_count < 4 && !(taxon_count == 3 && opts.command == Command::evaluate))
++  {
++    LOG_ERROR << "\nERROR: Your alignment contains less than 4 sequences after the removal of sequences! " << endl;
++    throw runtime_error("Alignment check failed (see details above)!");
++  }
++
+   if (opts.use_pattern_compression)
+   { 
+     LOG_VERB_TS << "Compressing alignment patterns... " << endl;
+diff --git a/src/util/sysutil.cpp b/src/util/sysutil.cpp
+index 613f6cf..7222e0e 100644
+--- a/src/util/sysutil.cpp
++++ b/src/util/sysutil.cpp
+@@ -16,6 +16,7 @@
+ #endif
+ 
+ #include <chrono>
++#include <new>
+ #include <thread>
+ 
+ #include "../common.h"
+@@ -24,14 +25,22 @@ using namespace std;
+ 
+ SystemTimer systimer;
+ 
++/* Throw the message as an error, which ends the program in main() and the call
++ * in the library, instead of ending the process here. */
+ void sysutil_fatal(const char * format, ...)
+ {
+   va_list argptr;
+   va_start(argptr, format);
+-  vfprintf(stderr, format, argptr);
++  va_list size_args;
++  va_copy(size_args, argptr);
++  const int length = vsnprintf(nullptr, 0, format, size_args);
++  va_end(size_args);
++  string message(length > 0 ? (size_t) length + 1 : 1, '\0');
++  if (length > 0)
++    vsnprintf(&message[0], message.size(), format, argptr);
+   va_end(argptr);
+-  fprintf(stderr, "\n");
+-  exit(EXIT_FAILURE);
++  message.resize(length > 0 ? (size_t) length : 0);
++  throw runtime_error(message);
+ }
+ 
+ void sysutil_fatal_coraxlib()
+@@ -41,7 +50,9 @@ void sysutil_fatal_coraxlib()
+ 
+ void coraxlib_check_error(const std::string& errmsg, bool force)
+ {
+-  if (corax_errno)
++  if (corax_errno == CORAX_ERROR_MEM_ALLOC)
++    throw std::bad_alloc();
++  else if (corax_errno)
+     throw runtime_error(errmsg +  " (CORAX-" + to_string(corax_errno) + "): " + string(corax_errmsg));
+   else if (force)
+     throw runtime_error("Unknown CORAXLIB error.");
+@@ -59,7 +70,7 @@ void * xmemalign(size_t size, size_t alignment)
+   int err = posix_memalign(& t, alignment, size);
+ 
+   if (err || !t)
+-    sysutil_fatal("Unable to allocate enough memory.");
++    throw std::bad_alloc();
+ 
+   return t;
+ }

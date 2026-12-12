@@ -1,0 +1,372 @@
+A failure in one thread of a library call stops and joins all its threads.
+
+An exception that leaves a worker thread calls std::terminate, and the other
+threads spin in their barriers for ever when one thread of a phase leaves;
+finalize_threads(true) detaches the threads, which then read the freed data of
+the run. raxml_library keeps a stop flag per call: start_thread() catches the
+exception of a thread, keeps the first one, and sets the flag; every spin loop
+of the thread barriers and of the model selection (ModelEvaluator) leaves when
+the flag is set, by the exception raxml_library::Stopped, and inside a
+reduction callback of coraxlib, which no exception may cross, by a return
+without the reduction, after which the thread runs to the next interruption
+point. finalize_threads() always joins. The library entry joins every thread
+before it destroys the data that they read, and throws the exception of the
+calling thread or, when that thread only stopped, the first exception of
+another thread.
+
+Upstream: not submitted.
+On a version bump: grep src/ for spin loops (RAXML_WAIT, while on a shared
+flag) and check that each leaves on raxml_library::leave_wait().
+
+diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
+index 47e4ea6..a2d8fc2 100644
+--- a/src/ParallelContext.cpp
++++ b/src/ParallelContext.cpp
+@@ -3,6 +3,7 @@
+ #include "Options.hpp"
+ 
+ #include "util/EnergyMonitor.hpp"
++#include "library.hpp"
+ 
+ #if defined(__linux__)
+ #include <malloc.h>
+@@ -106,7 +107,20 @@ void ParallelContext::start_thread(size_t thread_id, size_t local_thread_id,
+   ParallelContext::_thread_id = thread_id;
+   ParallelContext::_local_thread_id = local_thread_id;
+   ParallelContext::_thread_group = &thread_grp;
+-  thread_main();
++
++  /* an exception ends this thread only: the call keeps it and stops its
++   * other threads, which end with Stopped */
++  try
++  {
++    thread_main();
++  }
++  catch (const raxml_library::Stopped&)
++  {
++  }
++  catch (...)
++  {
++    raxml_library::thread_failed(std::current_exception());
++  }
+ }
+ 
+ #ifdef _RAXML_PTHREADS
+@@ -297,13 +311,11 @@ void ParallelContext::resize_buffers(size_t reduce_buf_size, size_t worker_buf_s
+ void ParallelContext::finalize_threads(bool force)
+ {
+ #ifdef _RAXML_PTHREADS
++  /* every thread ends before the data that it reads: a thread that the
++   * failure of another thread stops leaves its barriers */
++  RAXML_UNUSED(force);
+   for (thread& t: _threads)
+-  {
+-    if (force)
+-      t.detach();
+-    else
+-      t.join();
+-  }
++    t.join();
+   _thread_groups.clear();
+   _threads.clear();
+ 
+@@ -395,13 +407,21 @@ void ParallelContext::global_thread_barrier()
+ 
+   if(_thread_id == 0)
+   {
+-    while(_barrier_counter != ParallelContext::_num_threads) RAXML_WAIT;
++    while(_barrier_counter != ParallelContext::_num_threads)
++    {
++      RAXML_WAIT;
++      if (raxml_library::leave_wait()) return;
++    }
+     _barrier_counter = 0;
+     _barrier_proceed = !_barrier_proceed;
+   }
+   else
+   {
+-    while(_barrier_cycle == _barrier_proceed) RAXML_WAIT;
++    while(_barrier_cycle == _barrier_proceed)
++    {
++      RAXML_WAIT;
++      if (raxml_library::leave_wait()) return;
++    }
+     _barrier_cycle = !_barrier_cycle;
+   }
+ }
+@@ -428,13 +448,21 @@ void ParallelContext::thread_barrier()
+ 
+   if(_local_thread_id == 0)
+   {
+-    while(g.barrier_counter != g.num_threads) RAXML_WAIT;
++    while(g.barrier_counter != g.num_threads)
++    {
++      RAXML_WAIT;
++      if (raxml_library::leave_wait()) return;
++    }
+     g.barrier_counter = 0;
+     g.proceed = !g.proceed;
+   }
+   else
+   {
+-    while(myCycle == g.proceed) RAXML_WAIT;
++    while(myCycle == g.proceed)
++    {
++      RAXML_WAIT;
++      if (raxml_library::leave_wait()) return;
++    }
+     myCycle = !myCycle;
+   }
+ }
+@@ -513,6 +541,13 @@ void ParallelContext::mpi_reduce(double * data, size_t size, int op)
+ void ParallelContext::parallel_reduce_cb(void * context, double * data, size_t size, int op)
+ {
+   RAXML_UNUSED(context);
++
++  /* when the call stops, the reduction gives the values of this thread until
++   * coraxlib reaches its next interruption point */
++  raxml_library::ReduceScope reduce_scope;
++  if (raxml_library::stop_requested())
++    return;
++
+   if (ParallelContext::threads_per_group() > 1)
+     ParallelContext::parallel_reduce(data, size, op);
+   if (node_master())
+diff --git a/src/library.cpp b/src/library.cpp
+index abdb933..fd06ced 100644
+--- a/src/library.cpp
++++ b/src/library.cpp
+@@ -1,5 +1,7 @@
+ #include "library.hpp"
+ 
++#include <atomic>
++#include <mutex>
+ #include <stdexcept>
+ 
+ namespace raxml_library
+@@ -17,10 +19,32 @@ struct CallState
+   const Request& request;
+   Stage stage = Stage::options;
+   double progress = 0.;
++  std::atomic<bool> stop{false};
++  std::mutex failure_mutex;
++  std::exception_ptr failure;
+ };
+ 
+ CallState* g_call = nullptr;
+ 
++/* The depth of the reduction callbacks of coraxlib on this thread */
++thread_local int t_reduce_depth = 0;
++
++bool is_stopped(std::exception_ptr error)
++{
++  try
++  {
++    std::rethrow_exception(error);
++  }
++  catch (const Stopped&)
++  {
++    return true;
++  }
++  catch (...)
++  {
++    return false;
++  }
++}
++
+ void report(CallState& call)
+ {
+   if (call.request.progress)
+@@ -41,6 +65,59 @@ const Request& request()
+   return g_call->request;
+ }
+ 
++bool stop_requested()
++{
++  return g_call && g_call->stop.load(std::memory_order_relaxed);
++}
++
++void request_stop()
++{
++  if (g_call)
++    g_call->stop.store(true);
++}
++
++void thread_failed(std::exception_ptr error)
++{
++  if (!g_call)
++    std::terminate();
++  {
++    std::lock_guard<std::mutex> lock(g_call->failure_mutex);
++    if (!g_call->failure)
++      g_call->failure = error;
++  }
++  g_call->stop.store(true);
++}
++
++void rethrow_failure(std::exception_ptr own)
++{
++  if (g_call && is_stopped(own))
++  {
++    std::lock_guard<std::mutex> lock(g_call->failure_mutex);
++    if (g_call->failure)
++      own = g_call->failure;
++  }
++  std::rethrow_exception(own);
++}
++
++bool leave_wait()
++{
++  if (!stop_requested())
++    return false;
++  if (t_reduce_depth > 0)
++    return true;
++  throw Stopped();
++}
++
++ReduceScope::ReduceScope()
++{
++  ++t_reduce_depth;
++}
++
++ReduceScope::~ReduceScope()
++{
++  --t_reduce_depth;
++}
++
+ void stage(Stage stage)
+ {
+   if (!g_call)
+diff --git a/src/library.hpp b/src/library.hpp
+index 9d14838..98a797a 100644
+--- a/src/library.hpp
++++ b/src/library.hpp
+@@ -6,6 +6,7 @@
+ #ifndef RAXML_LIBRARY_HPP_
+ #define RAXML_LIBRARY_HPP_
+ 
++#include <exception>
+ #include <functional>
+ #include <ostream>
+ #include <string>
+@@ -52,6 +53,48 @@ std::string build_tree(const Request& request);
+ bool active();
+ const Request& request();
+ 
++/* Thrown in the threads of a call that stop because another thread of the
++ * call failed or the call was cancelled. */
++class Stopped : public std::exception
++{
++public:
++  const char* what() const noexcept override { return "The tree search stopped"; }
++};
++
++/* Whether the threads of the running call must stop; cheap enough for spin
++ * loops. */
++bool stop_requested();
++
++/* Make the threads of the running call stop. */
++void request_stop();
++
++/* Keep the first exception that ends a thread other than the calling thread,
++ * and make the threads of the call stop. Ends the process when no call runs,
++ * as an exception that leaves a thread does. */
++void thread_failed(std::exception_ptr error);
++
++/* Throw the exception that ends the call, after its threads have ended: the
++ * exception of the calling thread, unless that is Stopped and another thread
++ * failed first. */
++[[noreturn]] void rethrow_failure(std::exception_ptr own);
++
++/* Whether a thread that waits for the other threads of the call leaves the
++ * wait: false while the call runs; when the call stops, true inside a
++ * reduction that coraxlib called (ReduceScope), whose C frames no exception
++ * may cross, and else it throws Stopped. */
++bool leave_wait();
++
++/* Marks the reduction callback of coraxlib on the thread that runs it. */
++class ReduceScope
++{
++public:
++  ReduceScope();
++  ~ReduceScope();
++
++  ReduceScope(const ReduceScope&) = delete;
++  ReduceScope& operator=(const ReduceScope&) = delete;
++};
++
+ /* Report a stage change of the running call to its progress handler. */
+ void stage(Stage stage);
+ 
+diff --git a/src/main.cpp b/src/main.cpp
+index e82040a..a10621b 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -4579,8 +4579,21 @@ string raxml_library::build_tree(const Request& request)
+   if (opts.use_pythia)
+     instance.msa_diff_predictor = make_shared<DifficultyPredictor>();
+ 
+-  master_main(instance, cm);
++  /* every thread of the call ends before instance and cm, which it reads */
++  try
++  {
++    master_main(instance, cm);
++  }
++  catch (...)
++  {
++    auto error = std::current_exception();
++    raxml_library::request_stop();
++    ParallelContext::finalize_threads();
++    raxml_library::rethrow_failure(error);
++  }
+   ParallelContext::finalize_threads();
++  if (raxml_library::stop_requested())
++    raxml_library::rethrow_failure(std::make_exception_ptr(raxml_library::Stopped()));
+ 
+   print_final_output(instance, cm.checkp_file());
+ 
+diff --git a/src/modeltest/ModelEvaluator.cpp b/src/modeltest/ModelEvaluator.cpp
+index 9936299..0333e1e 100644
+--- a/src/modeltest/ModelEvaluator.cpp
++++ b/src/modeltest/ModelEvaluator.cpp
+@@ -1,4 +1,5 @@
+ #include "ModelEvaluator.hpp"
++#include "../library.hpp"
+ #include "ModelDefinitions.hpp"
+ #include <cmath>
+ #include <utility>
+@@ -120,6 +121,7 @@ void ModelEvaluator::skip()
+ void ModelEvaluator::wait() const
+ {
+     while (status == EvaluationStatus::WAITING) {
++      raxml_library::leave_wait();
+     }
+ }
+ 
+@@ -184,6 +186,7 @@ void ModelEvaluator::barrier()
+         #ifdef HAVE_X86INTRIN_H
+         _mm_pause();
+         #endif
++        if (raxml_library::leave_wait()) return;
+     }
+     _barrier_counter = 0;
+     _barrier_proceed = !_barrier_proceed;
+@@ -194,6 +197,7 @@ void ModelEvaluator::barrier()
+         #ifdef HAVE_X86INTRIN_H
+         _mm_pause();
+         #endif
++        if (raxml_library::leave_wait()) return;
+     }
+     _barrier_mycycle = !_barrier_mycycle;
+   }
+@@ -203,6 +207,10 @@ void ModelEvaluator::reduce(void *context, double *data, size_t size, int op)
+ {
+   ModelEvaluator *c = static_cast<ModelEvaluator *>(context);
+ 
++  raxml_library::ReduceScope reduce_scope;
++  if (raxml_library::stop_requested())
++    return;
++
+   assert(c->_reduce_buffer.size() >= size * c->_assigned_threads);
+ 
+   /* synchronize */

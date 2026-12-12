@@ -1,0 +1,326 @@
+The SPR round and the stepwise parsimony free their memory on every error.
+
+The error path of corax_algo_spr_round() leaked the best and the temporary
+topology and the branch length buffers, and destroyed the node and rollback
+lists twice when the restore of the best topology failed. The cleanup of
+corax_fastparsimony_stepwise() after an allocation failure walked unlinked
+nodes through their NULL neighbors and crashed; it now frees each node it
+allocated. corax_fastparsimony_stepwise_spr_round() checks its allocations and
+frees them on one cleanup path. corax_utree_create_parsimony_multipart_spr()
+ran the parsimony SPR rounds on the NULL tree of a failed stepwise build, and
+returned a tree whose SPR rounds failed; it now returns NULL with the error.
+
+Upstream: not submitted.
+On a version bump: check the error paths of these functions with a failing
+allocation (a wrapped malloc).
+
+diff --git a/libs/coraxlib/src/corax/optimize/spr_round.c b/libs/coraxlib/src/corax/optimize/spr_round.c
+index 2c28c82..b8e4b9f 100644
+--- a/libs/coraxlib/src/corax/optimize/spr_round.c
++++ b/libs/coraxlib/src/corax/optimize/spr_round.c
+@@ -1125,6 +1125,8 @@ CORAX_EXPORT double corax_algo_spr_round(corax_treeinfo_t *treeinfo,
+ 
+   double static_brlen_buf[BRLEN_BUF_COUNT];
+ 
++  for (i = 0; i < BRLEN_BUF_COUNT; ++i) params.brlen_buf[i] = NULL;
++
+   /* process search params */
+   params.thorough         = thorough;
+   params.ntopol_keep      = ntopol_keep;
+@@ -1236,7 +1238,7 @@ CORAX_EXPORT double corax_algo_spr_round(corax_treeinfo_t *treeinfo,
+   {
+     corax_set_error(CORAX_ERROR_INVALID_TREE,
+                     "Constraint check failed after reinsert_nodes() in SPR round!");
+-    return CORAX_FAILURE;
++    goto error_exit;
+   }
+ 
+   /* in FAST mode, we re-insert a subset of best-scoring subtrees with BLO
+@@ -1466,13 +1468,20 @@ CORAX_EXPORT double corax_algo_spr_round(corax_treeinfo_t *treeinfo,
+   }
+ 
+   free(rollback2);
++  rollback2 = NULL;
+ 
+   algo_bestnode_list_destroy(bestnode_list);
+   algo_rollback_list_destroy(rollback_list);
++  bestnode_list = NULL;
++  rollback_list = NULL;
+ 
+   if (brlen_unlinked)
+   {
+-    for (i = 0; i < BRLEN_BUF_COUNT; ++i) free(params.brlen_buf[i]);
++    for (i = 0; i < BRLEN_BUF_COUNT; ++i)
++    {
++      free(params.brlen_buf[i]);
++      params.brlen_buf[i] = NULL;
++    }
+   }
+ 
+   /* update LH cutoff */
+@@ -1486,6 +1495,7 @@ CORAX_EXPORT double corax_algo_spr_round(corax_treeinfo_t *treeinfo,
+   {
+     retval = corax_treeinfo_set_topology(treeinfo, best_topol);
+     corax_treeinfo_destroy_topology(best_topol);
++    best_topol = NULL;
+     if (!retval) goto error_exit;
+   }
+ 
+@@ -1520,6 +1530,14 @@ error_exit:
+   if (rollback2) free(rollback2);
+   algo_bestnode_list_destroy(bestnode_list);
+   algo_rollback_list_destroy(rollback_list);
++  if (best_topol) corax_treeinfo_destroy_topology(best_topol);
++#ifndef CORAX_SEARCH_GREEDY_BLO
++  if (tmp_topol) corax_treeinfo_destroy_topology(tmp_topol);
++#endif
++  if (brlen_unlinked)
++  {
++    for (i = 0; i < BRLEN_BUF_COUNT; ++i) free(params.brlen_buf[i]);
++  }
+ 
+   /* make sure coraxlib error code is set and exit */
+   assert(corax_errno);
+diff --git a/libs/coraxlib/src/corax/tree/utree_parsimony.c b/libs/coraxlib/src/corax/tree/utree_parsimony.c
+index eabe0b6..c8f4fc6 100644
+--- a/libs/coraxlib/src/corax/tree/utree_parsimony.c
++++ b/libs/coraxlib/src/corax/tree/utree_parsimony.c
+@@ -139,9 +139,15 @@ corax_utree_create_parsimony_multipart_spr(unsigned int       taxon_count,
+   tree = corax_fastparsimony_stepwise(
+       parsimony, taxon_names, score, partition_count, random_seed);
+ 
+-  /* apply SPR moves to improve parsimony score */
+-  corax_utree_parsimony_spr(tree, partition_count, parsimony,
+-                            max_spr_rounds, spr_cost_epsilon, random_seed, score);
++  /* apply SPR moves to improve parsimony score; a tree whose SPR rounds fail
++   * is no result */
++  if (tree &&
++      !corax_utree_parsimony_spr(tree, partition_count, parsimony,
++                                 max_spr_rounds, spr_cost_epsilon, random_seed, score))
++  {
++    corax_utree_destroy(tree, NULL);
++    tree = NULL;
++  }
+ 
+   if (tree)
+   {
+diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
+index 48a9a50..8d2b08c 100644
+--- a/libs/coraxlib/src/corax/util/stepwise.c
++++ b/libs/coraxlib/src/corax/util/stepwise.c
+@@ -251,6 +251,42 @@ static corax_unode_t *utree_tip_create(unsigned int i)
+   return node;
+ }
+ 
++/* Free the nodes that corax_fastparsimony_stepwise() allocated, one by one,
++ * whichever of them the construction linked: the root and inner node rings and
++ * the tips, with their data and labels. NULL entries are skipped. */
++static void stepwise_free_nodes(corax_unode_t * root,
++                                corax_unode_t **inner_node_list,
++                                unsigned int    inner_count,
++                                corax_unode_t **tip_node_list,
++                                unsigned int    tip_count)
++{
++  unsigned int i, k;
++
++  for (i = 0; i <= inner_count; ++i)
++  {
++    corax_unode_t *node = i < inner_count
++                              ? (inner_node_list ? inner_node_list[i] : NULL)
++                              : root;
++    if (!node) continue;
++    corax_unode_t *ring[3] = {node, node->next, node->next->next};
++    free(node->label);
++    for (k = 0; k < 3; ++k)
++    {
++      free(ring[k]->data);
++      free(ring[k]);
++    }
++  }
++
++  for (i = 0; tip_node_list && i < tip_count; ++i)
++  {
++    corax_unode_t *tip = tip_node_list[i];
++    if (!tip) continue;
++    free(tip->data);
++    free(tip->label);
++    free(tip);
++  }
++}
++
+ static void utree_link(corax_unode_t *a, corax_unode_t *b)
+ {
+   /*
+@@ -572,7 +608,7 @@ CORAX_EXPORT corax_utree_t *
+                                           unsigned int        count,
+                                           unsigned int        seed)
+ {
+-  unsigned int i, j;
++  unsigned int i;
+ 
+   unsigned int tips_count  = list[0]->tips;
+   unsigned int inner_nodes = list[0]->inner_nodes;
+@@ -628,7 +664,7 @@ CORAX_EXPORT corax_utree_t *
+ 
+   if (!inner_node_list || !pars_info || !tip_node_list || !root)
+   {
+-    corax_utree_graph_destroy(root, NULL);
++    stepwise_free_nodes(root, NULL, 0, NULL, 0);
+     destroy_pars_info(pars_info);
+     free(inner_node_list);
+     free(tip_node_list);
+@@ -643,11 +679,9 @@ CORAX_EXPORT corax_utree_t *
+     inner_node_list[i] = utree_inner_create(i, tips_count);
+     if (!inner_node_list[i])
+     {
+-      corax_utree_graph_destroy(root, NULL);
++      stepwise_free_nodes(root, inner_node_list, i, NULL, 0);
+       destroy_pars_info(pars_info);
+       free(tip_node_list);
+-      for (j = 0; j < i; ++j)
+-        corax_utree_graph_destroy(inner_node_list[j], NULL);
+       free(inner_node_list);
+ 
+       corax_set_error(CORAX_ERROR_MEM_ALLOC,
+@@ -658,7 +692,14 @@ CORAX_EXPORT corax_utree_t *
+ 
+   /* shuffle the order of iterating tip sequences */
+   unsigned int *order = create_shuffled(tips_count, seed);
+-  if (!order) return NULL;
++  if (!order)
++  {
++    stepwise_free_nodes(root, inner_node_list, tips_count - 3, NULL, 0);
++    destroy_pars_info(pars_info);
++    free(tip_node_list);
++    free(inner_node_list);
++    return NULL;
++  }
+ 
+   /* allocate all tips */
+   for (i = 0; i < tips_count; ++i)
+@@ -674,12 +715,10 @@ CORAX_EXPORT corax_utree_t *
+ 
+     if (!tip_node_list[i] || !tip_node_list[i]->label)
+     {
+-      free(tip_node_list[i]);
+-
+-      corax_utree_graph_destroy(root, NULL);
++      stepwise_free_nodes(root, inner_node_list, tips_count - 3, tip_node_list, i + 1);
+       destroy_pars_info(pars_info);
++      free(order);
+       free(inner_node_list);
+-      for (j = 0; j < i; ++j) corax_utree_graph_destroy(tip_node_list[j], NULL);
+       free(tip_node_list);
+ 
+       corax_set_error(CORAX_ERROR_MEM_ALLOC,
+@@ -707,6 +746,15 @@ CORAX_EXPORT corax_utree_t *
+   /* available placements */
+   corax_unode_t **edge_list =
+       (corax_unode_t **)calloc(2 * tips_count - 3, sizeof(corax_unode_t *));
++  if (!edge_list)
++  {
++    stepwise_free_nodes(root, inner_node_list, tips_count - 3, tip_node_list, tips_count);
++    destroy_pars_info(pars_info);
++    free(inner_node_list);
++    free(tip_node_list);
++    corax_set_error(CORAX_ERROR_MEM_ALLOC, "Unable to allocate enough memory.");
++    return NULL;
++  }
+   edge_list[0] = root;
+   edge_list[1] = root->next;
+   edge_list[2] = root->next->next;
+@@ -776,6 +824,9 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+   unsigned int subtree_count = inner_count * 3;
+   unsigned int new_tip_count = pars_list[0]->tips;
+   unsigned int ext_tip_count = new_tip_count - tip_count;
++  int retval = CORAX_FAILURE;
++  int remapped = 0;
++  unsigned int * order = NULL;
+ 
+   pars_info_t * pars_info = create_pars_info(pars_list, pars_count);
+ 
+@@ -790,8 +841,17 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+ 
+   unsigned int * constraint = NULL;
+   if (clv_index_map)
+-  {
+     constraint = (unsigned int *) calloc(node_count, sizeof(unsigned int));
++
++  if (!pars_info || !all_nodes || !edge_list || !orig_idmap ||
++      (clv_index_map && !constraint))
++  {
++    corax_set_error(CORAX_ERROR_MEM_ALLOC, "Unable to allocate enough memory.");
++    goto cleanup;
++  }
++
++  if (clv_index_map)
++  {
+     for (i = 0; i < node_count; ++i)
+     {
+       unsigned int clv_id = tree->nodes[i]->clv_index;
+@@ -821,11 +881,12 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+       node->next->node_index += ext_tip_count;
+       node->next->next->node_index += ext_tip_count;
+     }
++    remapped = 1;
+   }
+ 
+-  unsigned int * order = create_shuffled(subtree_count, seed);
++  order = create_shuffled(subtree_count, seed);
+   if (!order)
+-    return CORAX_FAILURE;
++    goto cleanup;
+ 
+   /* collect all nodes */
+   for (i = 0; i < inner_count; ++i)
+@@ -840,6 +901,11 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+   for (i = 0; i < subtree_count; ++i)
+   {
+     all_nodes[i]->data = (node_info_t *) calloc(1, sizeof(node_info_t));
++    if (!all_nodes[i]->data)
++    {
++      corax_set_error(CORAX_ERROR_MEM_ALLOC, "Unable to allocate enough memory.");
++      goto cleanup;
++    }
+   }
+ 
+   /* prune and regraft subtrees in random order */
+@@ -874,8 +940,11 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+     //utree_iterate(pars_info->pars_list, edge_list,new_inner,  )
+   }
+ 
++  retval = CORAX_SUCCESS;
++
++cleanup:
+   /* restore original node_index */
+-  if (tip_msa_idmap)
++  if (remapped)
+   {
+     for (i = 0; i < tip_count; ++i)
+     {
+@@ -898,8 +967,14 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+   destroy_pars_info(pars_info);
+ 
+   /* delete data elements */
+-  for (i = 0; i < node_count; ++i)
+-    dealloc_data(tree->nodes[i]);
++  for (i = 0; all_nodes && i < subtree_count; ++i)
++  {
++    if (all_nodes[i])
++    {
++      free(all_nodes[i]->data);
++      all_nodes[i]->data = NULL;
++    }
++  }
+ 
+   free(order);
+   free(edge_list);
+@@ -907,7 +982,7 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+   free(constraint);
+   free(orig_idmap);
+ 
+-  return CORAX_SUCCESS;
++  return retval;
+ }
+ 
+ CORAX_EXPORT int corax_fastparsimony_stepwise_extend(corax_utree_t * tree,

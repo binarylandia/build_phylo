@@ -1,0 +1,698 @@
+A library call reports its progress and stops at interruption points.
+
+RAxML-NG has no progress or cancel interface. coraxlib gets an interrupt
+callback (corax_set_interrupt_callback()), which every thread calls per pruned
+subtree and per rollback of an SPR round, per optimized branch, per node of an
+NNI round, per added sequence of the stepwise parsimony, and per pruned subtree
+of its SPR rounds; a nonzero result ends the computation with
+CORAX_ERROR_INTERRUPTED, and coraxlib_check_error() throws the exception that
+caused it. RAxML-NG asks per start tree, per tree search, per search step and
+SPR round (CheckpointManager::update_and_write()), per model optimization
+round, per model evaluation of the model selection, and per parameter and
+branch length optimization. At each interruption point, a thread throws
+raxml_library::Stopped when the call stops, and the calling thread calls the
+progress handler of the request, which may throw to cancel the call. The
+progress fraction runs through the difficulty prediction (to 0.10), the start
+trees (to 0.15), the model selection (to 0.30), and the tree searches (to 1),
+each in units of trees, model evaluations, or searches; within a search, the
+search step and the SPR rounds give the fraction of the unit.
+
+Upstream: not submitted.
+On a version bump: check that each loop above still asks, and measure the
+longest time between two questions on a large alignment.
+
+diff --git a/libs/coraxlib/src/corax/core/common.c b/libs/coraxlib/src/corax/core/common.c
+index b78c3d5..afcfe4d 100644
+--- a/libs/coraxlib/src/corax/core/common.c
++++ b/libs/coraxlib/src/corax/core/common.c
+@@ -5,6 +5,23 @@
+ __thread int  corax_errno;
+ __thread char corax_errmsg[200] = {0};
+ 
++static int (*corax_interrupt_callback)(void) = NULL;
++
++void corax_set_interrupt_callback(int (*callback)(void))
++{
++  corax_interrupt_callback = callback;
++}
++
++int corax_interrupted(void)
++{
++  if (corax_interrupt_callback && corax_interrupt_callback())
++  {
++    corax_set_error(CORAX_ERROR_INTERRUPTED, "The computation was interrupted");
++    return 1;
++  }
++  return 0;
++}
++
+ /**
+  * @brief Set corax error (corax_errno and corax_errmsg)
+  *
+diff --git a/libs/coraxlib/src/corax/core/common.h b/libs/coraxlib/src/corax/core/common.h
+index aed9eb4..ef8ddf2 100644
+--- a/libs/coraxlib/src/corax/core/common.h
++++ b/libs/coraxlib/src/corax/core/common.h
+@@ -182,6 +182,8 @@
+ #define CORAX_ERROR_EINVAL 130
+ #define CORAX_ERROR_MSA_EMPTY 131
+ #define CORAX_ERROR_MSA_MAP_INVALID 132
++/* corax_interrupted() stopped a computation */
++#define CORAX_ERROR_INTERRUPTED 140
+ /** @} */
+ 
+ 
+@@ -202,6 +204,18 @@ extern "C"
+   void corax_set_error(int _errno, const char *errmsg_fmt, ...);
+   void corax_reset_error();
+ 
++  /* The interruption points of the long computations (the SPR, NNI, and
++   * branch length rounds, the stepwise parsimony) call the interrupt callback
++   * from every thread that runs them. A callback that returns a value other
++   * than 0 stops the computation: it ends with the error
++   * CORAX_ERROR_INTERRUPTED and frees what it allocated. Set the callback
++   * while no computation runs; NULL removes it. */
++  void corax_set_interrupt_callback(int (*callback)(void));
++
++  /* Call the interrupt callback, and on a value other than 0 set the error
++   * CORAX_ERROR_INTERRUPTED and return 1; else return 0. */
++  int corax_interrupted(void);
++
+   CORAX_EXPORT void *corax_aligned_alloc(size_t size, size_t alignment);
+   CORAX_EXPORT void corax_aligned_free(void *ptr);
+ 
+diff --git a/libs/coraxlib/src/corax/optimize/nni_round.c b/libs/coraxlib/src/corax/optimize/nni_round.c
+index 23632c7..3d83dc4 100644
+--- a/libs/coraxlib/src/corax/optimize/nni_round.c
++++ b/libs/coraxlib/src/corax/optimize/nni_round.c
+@@ -468,6 +468,8 @@ static int nni_recursive(corax_treeinfo_t *treeinfo,
+   double tree_logl;
+   double new_logl;
+ 
++  if (corax_interrupted()) return CORAX_FAILURE;
++
+   if (!CORAX_UTREE_IS_TIP(q))
+   {
+     corax_treeinfo_set_root(treeinfo, q);
+diff --git a/libs/coraxlib/src/corax/optimize/opt_branches.c b/libs/coraxlib/src/corax/optimize/opt_branches.c
+index d7802d2..6df0f0d 100644
+--- a/libs/coraxlib/src/corax/optimize/opt_branches.c
++++ b/libs/coraxlib/src/corax/optimize/opt_branches.c
+@@ -470,6 +470,9 @@ static int recomp_iterative_multi(corax_newton_tree_params_multi_t *params,
+   int unlinked     = params->brlen_linkage == CORAX_BRLEN_UNLINKED ? 1 : 0;
+   int apply_change = 0;
+ 
++  /* every optimized branch is an interruption point */
++  if (corax_interrupted()) return CORAX_FAILURE;
++
+   tr_p          = params->tree;
+   tr_q          = params->tree->next;
+   tr_z          = tr_q ? tr_q->next : NULL;
+diff --git a/libs/coraxlib/src/corax/optimize/spr_round.c b/libs/coraxlib/src/corax/optimize/spr_round.c
+index b8e4b9f..2d9770b 100644
+--- a/libs/coraxlib/src/corax/optimize/spr_round.c
++++ b/libs/coraxlib/src/corax/optimize/spr_round.c
+@@ -935,6 +935,9 @@ static double reinsert_nodes(corax_treeinfo_t            *treeinfo,
+   {
+     corax_unode_t *p_edge = nodes[i];
+ 
++    /* return and spread error */
++    if (corax_interrupted()) return 0;
++
+     assert(!CORAX_UTREE_IS_TIP(p_edge));
+ 
+     /* if remaining pruned tree would only contain 2 taxa, skip this node */
+@@ -1313,6 +1316,8 @@ CORAX_EXPORT double corax_algo_spr_round(corax_treeinfo_t *treeinfo,
+ 
+   while (rollback_counter < rollback_list->size)
+   {
++    if (corax_interrupted()) goto error_exit;
++
+     const int rollback_num = algo_rollback_list_abspos(rollback_list);
+     toplist_index          = algo_bestnode_list_next_index(
+         bestnode_list, rollback_num, toplist_index);
+diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
+index 8d2b08c..b61036b 100644
+--- a/libs/coraxlib/src/corax/util/stepwise.c
++++ b/libs/coraxlib/src/corax/util/stepwise.c
+@@ -772,6 +772,17 @@ CORAX_EXPORT corax_utree_t *
+ 
+     for (i = 3; i < tips_count; ++i)
+     {
++      /* every added tip is an interruption point */
++      if (corax_interrupted())
++      {
++        stepwise_free_nodes(root, inner_node_list, tips_count - 3, tip_node_list, tips_count);
++        destroy_pars_info(pars_info);
++        free(inner_node_list);
++        free(tip_node_list);
++        free(edge_list);
++        return NULL;
++      }
++
+       /* printf("%d -- adding %s\n", i, tip_node_list[i]->label); */
+       *cost = utree_insert_best(pars_info,
+                                  edge_list,
+@@ -915,6 +926,9 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+     corax_unode_t * new_root = NULL;
+     corax_unode_t * prune_edge = NULL;
+ 
++    /* every pruned subtree is an interruption point */
++    if (corax_interrupted()) goto cleanup;
++
+     assert(new_inner->next);
+ 
+     /* if remaining pruned tree would only contain 2 taxa, skip this node */
+diff --git a/src/Checkpoint.cpp b/src/Checkpoint.cpp
+index 2006f72..4a92593 100644
+--- a/src/Checkpoint.cpp
++++ b/src/Checkpoint.cpp
+@@ -1,4 +1,5 @@
+ #include <chrono>
++#include <cmath>
+ #include <stdio.h>
+ 
+ #include "Checkpoint.hpp"
+@@ -7,6 +8,7 @@
+ #include "io/file_io.hpp"
+ #include "modeltest/ModelDefinitions.hpp"
+ #include "util/EnergyMonitor.hpp"
++#include "library.hpp"
+ 
+ using namespace std;
+ 
+@@ -293,8 +295,41 @@ void CheckpointManager::save_bs_tree()
+   }
+ }
+ 
++/* The fraction of a tree search done at the start of a search step: the steps
++ * of the SPR rounds take most of the time, the model optimization rounds
++ * little. Within the steps of SPR rounds, each round does half of the rest of
++ * its step. */
++static double search_part(const SearchState& state)
++{
++  static const double step_start[] = {
++    0.,   /* start */
++    0.,   /* brlenOpt */
++    .05,  /* modOpt1 */
++    .10,  /* radiusDetectOrNNI */
++    .25,  /* modOpt2 */
++    .30,  /* fastSPR */
++    .55,  /* modOpt3 */
++    .60,  /* slowSPR */
++    .95,  /* modOpt4 */
++    1.    /* finish */
++  };
++  const auto step = (size_t) state.step;
++  if (step + 1 >= sizeof(step_start) / sizeof(step_start[0]))
++    return 1.;
++  double part = step_start[step];
++  if (state.step == CheckpointStep::radiusDetectOrNNI || state.step == CheckpointStep::fastSPR ||
++      state.step == CheckpointStep::slowSPR)
++  {
++    part += (step_start[step + 1] - step_start[step]) * (1. - std::pow(.5, (double) state.iteration));
++  }
++  return part;
++}
++
+ void CheckpointManager::update_and_write(const TreeInfo& treeinfo)
+ {
++  /* every search step and SPR round is an interruption point */
++  raxml_library::checkpoint(search_part(search_state()));
++
+   if (ParallelContext::master_thread())
+     _updated_models.clear();
+ 
+diff --git a/src/Optimizer.cpp b/src/Optimizer.cpp
+index e04f248..980322c 100644
+--- a/src/Optimizer.cpp
++++ b/src/Optimizer.cpp
+@@ -1,6 +1,7 @@
+ #include "Optimizer.hpp"
+ #include "topology/RFDistCalculator.hpp"
+ #include "adaptive/StoppingCriterion.hpp"
++#include "library.hpp"
+ 
+ using namespace std;
+ 
+@@ -46,6 +47,8 @@ double Optimizer::optimize_model(TreeInfo& treeinfo, double lh_epsilon)
+   double cur_loglh;
+   do
+   {
++    raxml_library::checkpoint();
++
+     cur_loglh = new_loglh;
+ 
+     treeinfo.optimize_params_all(lh_epsilon);
+diff --git a/src/TreeInfo.cpp b/src/TreeInfo.cpp
+index aab7688..8738281 100644
+--- a/src/TreeInfo.cpp
++++ b/src/TreeInfo.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "TreeInfo.hpp"
+ #include "ParallelContext.hpp"
++#include "library.hpp"
+ #include "corax/tree/treeinfo.h"
+ 
+ const intVector PARAM_OPT_ORDER_DEFAULT = {CORAX_OPT_PARAM_SUBST_RATES, CORAX_OPT_PARAM_FREQUENCIES,
+@@ -343,6 +344,8 @@ void TreeInfo::model(size_t partition_id, const Model &model)
+ 
+ double TreeInfo::optimize_branches(double lh_epsilon, double brlen_smooth_factor)
+ {
++  raxml_library::checkpoint();
++
+   /* update all CLVs and p-matrices before calling BLO */
+   double new_loglh = loglh();
+ 
+@@ -419,6 +422,8 @@ double TreeInfo::optimize_branches(double lh_epsilon, double brlen_smooth_factor
+ 
+ double TreeInfo::optimize_params(int params_to_optimize, double lh_epsilon)
+ {
++  raxml_library::checkpoint();
++
+   assert(!corax_errno);
+ 
+   double
+diff --git a/src/library.cpp b/src/library.cpp
+index fd06ced..dea081a 100644
+--- a/src/library.cpp
++++ b/src/library.cpp
+@@ -1,8 +1,12 @@
+ #include "library.hpp"
+ 
++#include <corax/corax.h>
++
++#include <algorithm>
+ #include <atomic>
+ #include <mutex>
+ #include <stdexcept>
++#include <utility>
+ 
+ namespace raxml_library
+ {
+@@ -18,7 +22,14 @@ struct CallState
+ 
+   const Request& request;
+   Stage stage = Stage::options;
+-  double progress = 0.;
++  /* The current part of the work: its range of the progress fraction, its
++   * units, the units done, and the part of its current unit that the calling
++   * thread has done */
++  double phase_begin = 0.;
++  double phase_end = 0.;
++  size_t units = 0;
++  std::atomic<size_t> units_done{0};
++  double unit_part = 0.;
+   std::atomic<bool> stop{false};
+   std::mutex failure_mutex;
+   std::exception_ptr failure;
+@@ -29,6 +40,31 @@ CallState* g_call = nullptr;
+ /* The depth of the reduction callbacks of coraxlib on this thread */
+ thread_local int t_reduce_depth = 0;
+ 
++/* Whether this thread runs the call: it calls the progress handler */
++thread_local bool t_caller = false;
++
++/* The exception that ended the last coraxlib computation on this thread at an
++ * interruption point */
++thread_local std::exception_ptr t_interrupt;
++
++/* The range of the progress fraction of each part of the work, from the
++ * running times on the zika/86 and rsv/a/2000 alignments: the difficulty
++ * prediction builds 24 parsimony trees by default, the start trees take one
++ * parsimony tree each, model selection evaluates every candidate model, and
++ * the tree searches take the rest. */
++struct PhaseRange
++{
++  Phase phase;
++  double begin;
++  double end;
++};
++const PhaseRange phase_ranges[] = {
++  {Phase::difficulty_prediction, 0.00, 0.10},
++  {Phase::start_trees, 0.10, 0.15},
++  {Phase::model_selection, 0.15, 0.30},
++  {Phase::search, 0.30, 1.00},
++};
++
+ bool is_stopped(std::exception_ptr error)
+ {
+   try
+@@ -45,10 +81,46 @@ bool is_stopped(std::exception_ptr error)
+   }
+ }
+ 
++double fraction(const CallState& call)
++{
++  if (!call.units)
++    return call.phase_begin;
++  const double done = (double) call.units_done.load() + call.unit_part;
++  return call.phase_begin + (call.phase_end - call.phase_begin) * std::min(1., done / (double) call.units);
++}
++
++/* Call the progress handler on the calling thread; an exception that it
++ * throws stops the other threads of the call. */
+ void report(CallState& call)
+ {
+-  if (call.request.progress)
+-    call.request.progress(call.stage, call.progress);
++  if (!call.request.progress)
++    return;
++  try
++  {
++    call.request.progress(call.stage, fraction(call));
++  }
++  catch (...)
++  {
++    thread_failed(std::current_exception());
++    throw;
++  }
++}
++
++/* The interrupt callback of coraxlib: an interruption point, which keeps the
++ * exception that ends the computation for rethrow_interrupt(), because no
++ * exception may cross the C code of coraxlib. */
++int interrupt_callback() noexcept
++{
++  try
++  {
++    checkpoint();
++    return 0;
++  }
++  catch (...)
++  {
++    t_interrupt = std::current_exception();
++    return 1;
++  }
+ }
+ 
+ }
+@@ -126,15 +198,70 @@ void stage(Stage stage)
+   report(*g_call);
+ }
+ 
++void begin_phase(Phase phase, size_t units)
++{
++  if (!g_call)
++    return;
++  for (const auto& range: phase_ranges)
++  {
++    if (range.phase == phase)
++    {
++      g_call->phase_begin = range.begin;
++      g_call->phase_end = range.end;
++    }
++  }
++  g_call->units = units;
++  g_call->units_done = 0;
++  g_call->unit_part = 0.;
++  checkpoint();
++}
++
++void unit_done()
++{
++  if (!g_call)
++    return;
++  ++g_call->units_done;
++  if (t_caller)
++    g_call->unit_part = 0.;
++}
++
++void checkpoint(double part)
++{
++  if (!g_call)
++    return;
++  if (g_call->stop.load(std::memory_order_relaxed))
++    throw Stopped();
++  if (!t_caller)
++    return;
++  if (part >= 0.)
++    g_call->unit_part = std::min(part, 1.);
++  report(*g_call);
++}
++
++void rethrow_interrupt()
++{
++  std::exception_ptr error;
++  std::swap(error, t_interrupt);
++  if (error)
++    std::rethrow_exception(error);
++  throw Stopped();
++}
++
+ CallScope::CallScope(const Request& request)
+ {
+   if (g_call)
+     throw std::logic_error("Another library call runs; the calls must run one at a time");
+   g_call = new CallState(request);
++  t_caller = true;
++  t_interrupt = nullptr;
++  corax_set_interrupt_callback(&interrupt_callback);
+ }
+ 
+ CallScope::~CallScope()
+ {
++  corax_set_interrupt_callback(nullptr);
++  t_caller = false;
++  t_interrupt = nullptr;
+   delete g_call;
+   g_call = nullptr;
+ }
+diff --git a/src/library.hpp b/src/library.hpp
+index 98a797a..e429d61 100644
+--- a/src/library.hpp
++++ b/src/library.hpp
+@@ -39,8 +39,11 @@ struct Request
+   /* Receives every line that RAxML-NG writes during the call */
+   std::ostream* log = nullptr;
+   /* Called on the thread of the call with the stage and the fraction of the
+-   * call done, from 0 to 1, at each stage change and between the steps of the
+-   * search. May be empty */
++   * call done, from 0 to 1, at each stage change and at each interruption
++   * point of the search that this thread passes: every start tree, added
++   * sequence of a parsimony tree, model optimization round, optimized branch,
++   * and pruned subtree of an SPR round. An exception that it throws ends the
++   * call with that exception. May be empty */
+   std::function<void(Stage, double)> progress;
+ };
+ 
+@@ -98,6 +101,34 @@ public:
+ /* Report a stage change of the running call to its progress handler. */
+ void stage(Stage stage);
+ 
++/* The parts of the work of a call, each with its range of the progress
++ * fraction. */
++enum class Phase
++{
++  difficulty_prediction,
++  start_trees,
++  model_selection,
++  search
++};
++
++/* Start a part of the work, which consists of the given number of units of
++ * about equal work (trees, model evaluations, tree searches). Called on the
++ * thread of the call while no other thread of the call runs. */
++void begin_phase(Phase phase, size_t units);
++
++/* One unit of the current part of the work is done; on any thread. */
++void unit_done();
++
++/* An interruption point: throws Stopped when the call stops; on the thread of
++ * the call, it also reports the progress, and the progress handler may throw.
++ * part is the fraction of the current unit of work that the thread of the call
++ * has done, or a negative value to keep the last one. */
++void checkpoint(double part = -1.);
++
++/* Throw the exception that ended a coraxlib computation at an interruption
++ * point (CORAX_ERROR_INTERRUPTED) on this thread. */
++[[noreturn]] void rethrow_interrupt();
++
+ /* Set up and end the state of one call on the calling thread. */
+ class CallScope
+ {
+diff --git a/src/main.cpp b/src/main.cpp
+index 06886c9..17bc3c1 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -1886,7 +1886,11 @@ void thread_start_trees(const RaxmlInstance& instance, TreeList& tree_list, Star
+   for (size_t i = 0; i < seeds.size(); ++i)
+   {
+     if (i % ParallelContext::num_threads() == ParallelContext::thread_id())
++    {
++      raxml_library::checkpoint();
+       tree_list[offset + i] = generate_tree(instance, st_tree_type, seeds[i], bootstrap);
++      raxml_library::unit_done();
++    }
+   }
+ }
+ 
+@@ -1940,6 +1944,9 @@ void build_start_trees(RaxmlInstance& instance, unsigned int num_threads = 0)
+   if (instance.start_trees.size() >= instance.opts.num_searches)
+     return;
+ 
++  raxml_library::begin_phase(raxml_library::Phase::start_trees,
++                             instance.opts.num_searches - instance.start_trees.size());
++
+   instance.pars_spr_enabled = opts.use_pars_spr;
+   for (auto& st_tree: opts.start_trees)
+   {
+@@ -1999,7 +2006,9 @@ void build_start_trees(RaxmlInstance& instance, unsigned int num_threads = 0)
+ 
+       for (size_t i = 0; i < st_tree_count; ++i)
+       {
++        raxml_library::checkpoint();
+         auto tree = generate_tree(instance, st_tree_type, seeds[i]);
++        raxml_library::unit_done();
+ 
+         // TODO use universal starting tree generator
+         if (st_tree_type == StartingTree::user)
+@@ -2041,6 +2050,7 @@ void predict_msa_difficulty(RaxmlInstance& instance)
+     LOG_INFO_TS << "Adaptive mode: Predicting difficulty of the MSA ..." << endl;
+ 
+     build_parsimony_msa(instance);
++    raxml_library::begin_phase(raxml_library::Phase::difficulty_prediction, opts.diff_pred_pars_trees);
+     build_trees_parallel(instance, instance.pars_trees, StartingTree::parsimony,
+                          opts.diff_pred_pars_trees, instance.num_threads_parsimony);
+ 
+@@ -2454,6 +2464,8 @@ void autoselect_models(RaxmlInstance& instance, CheckpointManager &cm)
+ #endif
+            << instance.num_threads_modeltest << " threads" << endl << endl;
+ 
++  raxml_library::begin_phase(raxml_library::Phase::model_selection, instance.model_test->evaluation_count());
++
+   auto modeltest_thread_main = std::bind(thread_infer_model, std::ref(instance), std::ref(cm));
+   ParallelContext::init_pthreads_custom(instance.opts, modeltest_thread_main,
+                                         instance.num_threads_modeltest, instance.num_threads_modeltest);
+@@ -3607,6 +3619,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
+   ParallelContext::thread_barrier();
+   for (auto start_tree_num: worker.start_trees)
+   {
++    /* every tree search is an interruption point */
++    raxml_library::checkpoint(0.);
++
+     const auto& tree = instance.start_trees.at(start_tree_num-1);
+     assert(!tree.empty());
+ 
+@@ -3687,6 +3702,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
+     cm.save_ml_tree();
+     cm.reset_search_state();
+ 
++    if (ParallelContext::group_master_thread())
++      raxml_library::unit_done();
++
+     // coarse: collect ML trees from MPI workers
+     if (start_tree_num > batch_id * opts.bootstop_interval)
+       gather_ml_trees(batch_id);
+@@ -4129,6 +4147,8 @@ void master_main(RaxmlInstance& instance, CheckpointManager& cm)
+   LOG_INFO << "Parallelization scheme: " << opts.num_workers << " worker(s) x "
+            << threads_per_worker << " thread(s)" << endl << endl;
+ 
++  raxml_library::begin_phase(raxml_library::Phase::search, opts.num_searches);
++
+   ParallelContext::init_pthreads(opts, std::bind(thread_main,
+                                                 std::ref(instance),
+                                                 std::ref(cm)));
+diff --git a/src/modeltest/ModelScheduler.hpp b/src/modeltest/ModelScheduler.hpp
+index ce04570..8182679 100644
+--- a/src/modeltest/ModelScheduler.hpp
++++ b/src/modeltest/ModelScheduler.hpp
+@@ -28,6 +28,7 @@ class ModelScheduler final {
+                        ResourceEstimatorFunction resource_estimator);
+ 
+         unsigned int recommended_thread_count() const;
++        size_t evaluation_count() const { return evaluators.size(); }
+         void finalize();
+         ~ModelScheduler() = default; 
+ 
+diff --git a/src/modeltest/ModelTest.cpp b/src/modeltest/ModelTest.cpp
+index 8eaa3be..c719d03 100644
+--- a/src/modeltest/ModelTest.cpp
++++ b/src/modeltest/ModelTest.cpp
+@@ -8,6 +8,7 @@
+ #include "ModelDefinitions.hpp"
+ #include "ModelEvaluator.hpp"
+ #include "ModelScheduler.hpp"
++#include "../library.hpp"
+ #include "corax/tree/treeinfo.h"
+ 
+ using namespace std;
+@@ -131,6 +132,9 @@ const vector<Model>& ModelTest::optimize_model()
+   cout << std::setprecision(19);
+ 
+   while (true) {
++    /* every model evaluation is an interruption point */
++    raxml_library::checkpoint();
++
+     ModelEvaluator *evaluator;
+     const auto t_start = global_timer().elapsed_seconds();
+     evaluator = model_scheduler.get_next_model();
+@@ -148,7 +152,11 @@ const vector<Model>& ModelTest::optimize_model()
+ 
+     /* If a heuristic applies by now, just continue with the next candidate */
+     if (evaluator->get_status() == EvaluationStatus::SKIPPED)
++    {
++      if (evaluator->thread_id() == 0)
++        raxml_library::unit_done();
+       continue;
++    }
+ 
+     LOG_THREAD_TS << " begins work after waiting for " << 1e3 * scheduling_overhead << " milliseconds." << endl;
+ 
+@@ -224,6 +232,7 @@ const vector<Model>& ModelTest::optimize_model()
+       const auto t0 = global_timer().elapsed_seconds();
+       model_scheduler.update_result(*evaluator, ModelEvaluation{std::move(optimized_model), loglh, ic_score});
+       const auto t1 = global_timer().elapsed_seconds();
++      raxml_library::unit_done();
+ 
+       LOG_THREAD_TS << " evaluation of " << evaluator->candidate_model().descriptor()
+                     << " finished, IC = " << evaluator->get_result().ic_score
+@@ -295,6 +304,8 @@ void ModelTest::sort_by_score(PartitionModelResults &results)
+ 
+ unsigned int ModelTest::recommended_thread_count() const { return model_scheduler.recommended_thread_count(); }
+ 
++size_t ModelTest::evaluation_count() const { return model_scheduler.evaluation_count(); }
++
+ void ModelTest::print_results_to_file() const
+ {
+   auto xml_fname = options.modeltest_xml_file();
+diff --git a/src/modeltest/ModelTest.hpp b/src/modeltest/ModelTest.hpp
+index 4650dd7..ab4d9c0 100644
+--- a/src/modeltest/ModelTest.hpp
++++ b/src/modeltest/ModelTest.hpp
+@@ -17,6 +17,8 @@ public:
+   std::vector<std::vector<ModelEvaluation const *>> get_results() const;
+ 
+   unsigned int recommended_thread_count() const;
++  /* The number of model evaluations, one per candidate model and partition */
++  size_t evaluation_count() const;
+ 
+ private:
+   const Options options;
+diff --git a/src/util/sysutil.cpp b/src/util/sysutil.cpp
+index 7222e0e..cbb244a 100644
+--- a/src/util/sysutil.cpp
++++ b/src/util/sysutil.cpp
+@@ -20,6 +20,7 @@
+ #include <thread>
+ 
+ #include "../common.h"
++#include "../library.hpp"
+ 
+ using namespace std;
+ 
+@@ -50,7 +51,12 @@ void sysutil_fatal_coraxlib()
+ 
+ void coraxlib_check_error(const std::string& errmsg, bool force)
+ {
+-  if (corax_errno == CORAX_ERROR_MEM_ALLOC)
++  if (corax_errno == CORAX_ERROR_INTERRUPTED)
++  {
++    coraxlib_reset_error();
++    raxml_library::rethrow_interrupt();
++  }
++  else if (corax_errno == CORAX_ERROR_MEM_ALLOC)
+     throw std::bad_alloc();
+   else if (corax_errno)
+     throw runtime_error(errmsg +  " (CORAX-" + to_string(corax_errno) + "): " + string(corax_errmsg));

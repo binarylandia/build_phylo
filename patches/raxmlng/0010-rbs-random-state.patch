@@ -1,0 +1,31 @@
+An ML search with --opt-topology rbs creates its random state.
+
+optimize_topology_rbs() draws the SPR radius from the random state of the
+Optimizer, which only the rapid bootstrap search creates. In an ML search with
+--opt-topology rbs, corax_random_getint() gets NULL, and its loop never ends.
+The Optimizer now creates the random state for this topology method too, with
+the seed of the rapid bootstrap search: the random seed plus the worker id.
+
+Upstream: not submitted.
+On a version bump: check whether Optimizer::Optimizer() creates _rstate for
+TopologyOptMethod::rapidBS.
+
+diff --git a/src/Optimizer.cpp b/src/Optimizer.cpp
+index 980322c..a7d8522 100644
+--- a/src/Optimizer.cpp
++++ b/src/Optimizer.cpp
+@@ -14,10 +14,12 @@ Optimizer::Optimizer (const Options &opts, bool rapid_bs /* = false */) :
+ {
+   _spr_ntopol_keep = rapid_bs ? 5 : 20;
+   if (rapid_bs)
+-  {
+     _spr_cutoff = 0.5;
++
++  /* the rapid bootstrap search draws its SPR radius at random, also in an ML
++   * search with --opt-topology rbs */
++  if (rapid_bs || _topology_opt_method == TopologyOptMethod::rapidBS)
+     _rstate = corax_random_create(opts.random_seed + ParallelContext::group_id());
+-  }
+ }
+ 
+ Optimizer::~Optimizer ()
