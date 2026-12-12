@@ -496,7 +496,8 @@ BASELINE_CHECK_TIMEOUT=2700s
 # Run the consumer check program with a command in an empty working folder and
 # fail unless it exits with 0 within the time limit, writes nothing to stdout
 # and stderr, and leaves the folder empty: the library must send all its output
-# to the log callback and write no file.
+# to the log callback and write no file. Print the seconds of the run with the
+# load average of the machine, which the time of a check depends on.
 #   run_consumer_check <label> <time limit> <command>...
 function run_consumer_check() {
   local label="${1}"
@@ -509,7 +510,12 @@ function run_consumer_check() {
   err_file="$(mktemp)"
   work_dir="$(mktemp -d)"
   local status=0
+  local start="${EPOCHREALTIME}"
   timeout --kill-after=10s "${limit}" env -C "${work_dir}" "$@" >"${out_file}" 2>"${err_file}" || status=$?
+  local seconds
+  seconds="$(awk -v start="${start}" -v end="${EPOCHREALTIME}" 'BEGIN { printf "%.0f", end - start }')"
+  local load
+  load="$(cut -d' ' -f1-3 /proc/loadavg)"
   local out
   local err
   local files
@@ -519,15 +525,15 @@ function run_consumer_check() {
   rm -f -- "${out_file}" "${err_file}"
   rm -rf -- "${work_dir}"
   if ((status != 0)) || [[ -n "${out}" || -n "${err}" ]]; then
-    printf 'ERROR: the consumer check (%s) exited with %s and wrote to stdout:\n%s\nand to stderr:\n%s\n' \
-      "${label}" "${status}" "${out}" "${err}" >&2
+    printf 'ERROR: the consumer check (%s) exited with %s after %s s (load average %s) and wrote to stdout:\n%s\nand to stderr:\n%s\n' \
+      "${label}" "${status}" "${seconds}" "${load}" "${out}" "${err}" >&2
     return 1
   fi
   if [[ -n "${files}" ]]; then
     printf 'ERROR: the consumer check (%s) wrote files into its working folder:\n%s\n' "${label}" "${files}" >&2
     return 1
   fi
-  printf 'Consumer check passed (%s): stdout and stderr empty, no file written\n' "${label}"
+  printf 'Consumer check passed (%s) in %s s (load average %s): stdout and stderr empty, no file written\n' "${label}" "${seconds}" "${load}"
 }
 
 # Link the consumer check program against installed library archives and the
