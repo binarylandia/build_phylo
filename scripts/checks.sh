@@ -487,9 +487,10 @@ function check_archive_exports() {
   fi
 }
 
-# The time limits of one consumer check run, natively or in the runner of the
-# target, and in the emulator of the baseline CPU, which runs the OpenMP checks
-# of IQ-TREE in 6 to more than 15 minutes on a loaded build machine.
+# The time limits of one consumer check run: natively, and in an emulator (the
+# runner of the target, such as qemu or Wine, and the emulator of the baseline
+# CPU), which runs the OpenMP checks of IQ-TREE in 6 to more than 15 minutes on
+# a loaded build machine.
 CONSUMER_CHECK_TIMEOUT=900s
 BASELINE_CHECK_TIMEOUT=2700s
 
@@ -652,7 +653,9 @@ function run_native_consumer_check() {
   fi
   local runner=()
   read -ra runner <<<"${TARGET_RUNNER?TARGET_RUNNER names the runner of the target, empty when programs run directly}"
-  run_consumer_check "${CROSS_TARGET}, ${label}" "${CONSUMER_CHECK_TIMEOUT}" ${runner[@]+"${runner[@]}"} "${program}" || return
+  local limit="${CONSUMER_CHECK_TIMEOUT}"
+  ((${#runner[@]} == 0)) || limit="${BASELINE_CHECK_TIMEOUT}"
+  run_consumer_check "${CROSS_TARGET}, ${label}" "${limit}" ${runner[@]+"${runner[@]}"} "${program}" || return
   if [[ -n "${TARGET_BASELINE_RUNNER:-}" ]]; then
     local baseline=()
     read -ra baseline <<<"${TARGET_BASELINE_RUNNER}"
