@@ -111,20 +111,20 @@ OPENMP_CHECK_THREADS=4
 
 # The libraries, in build order: the consumer checks of IQ-TREE and FastTree
 # also link the CMAPLE archive of their variant, when the build has one.
-ALL_LIBRARIES="cmaple iqtree fasttree"
+ALL_LIBRARIES="cmaple iqtree fasttree veryfasttree"
 
 # The name of each library in descriptions and messages.
-declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree")
+declare -A LIBRARY_TITLES=([cmaple]="CMAPLE" [iqtree]="IQ-TREE" [fasttree]="FastTree" [veryfasttree]="VeryFastTree")
 
 # The source pins of each library beyond its own: header libraries that it
 # compiles, whose licenses and pins the archive carries.
-declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="")
+declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="" [veryfasttree]="")
 
 # The bundled code of each library whose license file its source lacks: the
 # archive carries share/<name>/ of this repository as share/doc/<library>/<name>/.
 # CMAPLE compiles the SIMDe headers of libraries/SIMDe (MIT, the COPYING file of
 # the SIMDe repository).
-declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="")
+declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="")
 
 # The kernel files of each library that compile with CPU flags beyond the
 # target baseline (AVX, FMA), as an extended regular expression of
@@ -134,11 +134,13 @@ declare -A LIBRARY_KERNEL_FILES=(
   [cmaple]=""
   [iqtree]='/(tree/(phylotreeavx|phylokernelfma)\.cpp|pll/avxLikelihood\.c)$'
   [fasttree]=""
+  [veryfasttree]=""
 )
 declare -A LIBRARY_KERNEL_LIBS=(
   [cmaple]=""
   [iqtree]="iqtree/libkernelavx.a iqtree/libkernelfma.a iqtree/pll/libpllavx.a"
   [fasttree]=""
+  [veryfasttree]=""
 )
 
 # The consumer check macros of each library beyond the defaults of
@@ -163,6 +165,16 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_REJECTED_MESSAGE="no IUPAC nucleotide code"
 -DTT_CHECK_VERSION_PREFIX="FastTree "
 -DTT_CHECK_OPTIONS={"-nt",3},{"-nosupport",10}
+-DTT_CHECK_REJECTED_OPTION="-out"'
+  [veryfasttree]='-includett_veryfasttree.h
+-DTT_CHECK_BUILD=tt_veryfasttree_build
+-DTT_CHECK_FREE=tt_veryfasttree_free_result
+-DTT_CHECK_MODEL=""
+-DTT_CHECK_BAD_MODEL="GTR"
+-DTT_CHECK_REJECTED_LETTER='"'"'J'"'"'
+-DTT_CHECK_REJECTED_MESSAGE="no IUPAC nucleotide code"
+-DTT_CHECK_VERSION_PREFIX="VeryFastTree "
+-DTT_CHECK_OPTIONS={"-nt",3},{"-nosupport",10},{"-double-precision",17}
 -DTT_CHECK_REJECTED_OPTION="-out"'
 )
 
@@ -579,13 +591,84 @@ function build_fasttree() {
     "${libs[@]/#/${cmake_dir}/}"
 }
 
-# Install the header, the licenses, the pins, and the patches of a library and
-# of the sources that it compiles into its installed archive.
+# Build libtt_veryfasttree<suffix>.a: VeryFastTree as a library
+# (VERYFASTTREE_LIBRARY, patch 0001) with OpenMP for an OpenMP variant and the
+# CPU flags of the target, plus the shim, merged into one archive. VeryFastTree
+# selects its vector code (-ext AUTO) at compile time: SSE on x86_64, plain C++
+# elsewhere, so the archive has no run-time dispatch.
+function build_veryfasttree() {
+  local variant="${1}"
+  local build_dir="${2}"
+  local install_dir="${4}"
+  local src_dir="${build_dir}/veryfasttree-src"
+  local cmake_dir="${build_dir}/veryfasttree-build"
+  local log_file="${build_dir}/veryfasttree-build.log"
+  fetch_pinned_source veryfasttree "${src_dir}"
+  rm -rf "${cmake_dir}" "${install_dir}"
+
+  local cxxflags
+  cxxflags="$(variant_cxxflags veryfasttree "${variant}")"
+  CMAKE_C_PREFIX_FILE="${build_dir}/cc-args"
+  CMAKE_CXX_PREFIX_FILE="${build_dir}/cxx-args"
+  : >"${CMAKE_C_PREFIX_FILE}"
+  : >"${CMAKE_CXX_PREFIX_FILE}"
+  local target_args=()
+  mapfile -t target_args < <(cmake_target_args)
+  cxxflags="$(<"${CMAKE_CXX_PREFIX_FILE}") ${cxxflags}"
+
+  local commit
+  commit="$(pin veryfasttree upstream.commit)"
+  local openmp="OFF"
+  variant_openmp "${variant}" && openmp="ON"
+  local version_line
+  version_line="-- VeryFastTree $(pin veryfasttree version), OpenMP: ${openmp}"
+  ${NICE} cmake -S "${ROOT_DIR}/shim/veryfasttree" -B "${cmake_dir}" \
+    "${target_args[@]}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+    -DCMAKE_CXX_FLAGS="${cxxflags}" \
+    -DVERYFASTTREE_SOURCE_DIR="${src_dir}" \
+    -DTT_LIBRARY_COMMIT="${commit:0:7}" \
+    -DVERYFASTTREE_OPENMP="${openmp}" \
+    >"${log_file}" 2>&1 || {
+    tail -40 "${log_file}" >&2
+    return 1
+  }
+  if ! grep -qxF -- "${version_line}" "${log_file}"; then
+    printf 'ERROR: the VeryFastTree source is not version %s of pins/veryfasttree.yaml, or CMake does not print "%s"; see %s\n' \
+      "$(pin veryfasttree version)" "${version_line}" "${log_file}" >&2
+    return 1
+  fi
+  ${NICE} cmake --build "${cmake_dir}" --parallel "$(nproc)" --target veryfasttree tt_veryfasttree_shim >>"${log_file}" 2>&1 || {
+    grep -E -m 20 'error|Error' "${log_file}" >&2
+    return 1
+  }
+  check_compile_commands "${cmake_dir}" "$(lto_enabled veryfasttree && printf true || printf false)"
+
+  local libs=()
+  mapfile -t libs < <(find "${cmake_dir}" -name '*.a' -printf '%P\n' | LC_ALL=C sort)
+  local expected=(libtt_veryfasttree_shim.a libveryfasttree.a)
+  if [[ "${libs[*]}" != "${expected[*]}" ]]; then
+    printf 'ERROR: the CMake build of VeryFastTree made the libraries\n  %s\nexpected\n  %s\n' "${libs[*]}" "${expected[*]}" >&2
+    return 1
+  fi
+  mkdir -p "${install_dir}/lib"
+  link_library_archive "${cmake_dir}" "${install_dir}/lib/libtt_veryfasttree$(library_suffix "${variant}").a" veryfasttree \
+    "${libs[@]/#/${cmake_dir}/}"
+}
+
+# Install the headers (tt_build.h, and include/tt_<library>.h where the library
+# has one), the licenses, the pins, and the patches of a library and of the
+# sources that it compiles into its installed archive.
 function install_library_docs() {
   local library="${1}"
   local build_dir="${2}"
   local install_dir="${3}"
   install -D -m 0644 "${ROOT_DIR}/include/tt_build.h" "${install_dir}/include/tt_build.h"
+  if [[ -f "${ROOT_DIR}/include/tt_${library}.h" ]]; then
+    install -D -m 0644 "${ROOT_DIR}/include/tt_${library}.h" "${install_dir}/include/tt_${library}.h"
+  fi
   local name
   local license
   local src_dir

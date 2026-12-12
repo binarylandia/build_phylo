@@ -1,0 +1,38 @@
+VeryFastTree turns off nested parallelism with omp_set_max_active_levels(1).
+
+VeryFastTree calls omp_set_nested(0), which OpenMP 5.0 deprecates; the LLVM
+OpenMP runtime (libomp, and the libopenmp of Emscripten) writes "OMP: Info
+#276: omp_set_nested routine deprecated" to stderr on every call, which the
+log capture of the library cannot catch. omp_set_max_active_levels(1) sets
+the same nesting limit without a message.
+
+Upstream: not submitted.
+On a version bump: grep for "omp_set_nested" and other deprecated OpenMP
+routines.
+
+diff --git a/src/Utils.h b/src/Utils.h
+index 1de64d6..87b8239 100644
+--- a/src/Utils.h
++++ b/src/Utils.h
+@@ -45,7 +45,7 @@ inline int omp_get_num_threads() { return 1; }
+ inline int omp_get_thread_num() { return 0; }
+ inline int omp_in_parallel() { return 0; }
+ inline void omp_set_num_threads(int) {}
+-inline void omp_set_nested(int) {}
++inline void omp_set_max_active_levels(int) {}
+ #endif
+ #include <algorithm>
+ #include <memory>
+diff --git a/src/VeryFastTree.cpp b/src/VeryFastTree.cpp
+index 5395eae..8ae286e 100644
+--- a/src/VeryFastTree.cpp
++++ b/src/VeryFastTree.cpp
+@@ -262,7 +262,7 @@ void VeryFastTree::settings(std::ostream &log) {
+ 
+ void VeryFastTree::configOpenMP() {
+     omp_set_num_threads(options.threads);
+-    omp_set_nested(0);
++    omp_set_max_active_levels(1);
+ }
+ 
+ void VeryFastTree::run(std::istream &in, std::ostream &out, std::ostream &log) {

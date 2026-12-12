@@ -1,0 +1,59 @@
+psort() sorts with std::stable_sort on the calling thread.
+
+psort() sorted with boost::sort::parallel_stable_sort, which starts its own
+threads with std::async when psort() runs inside an OpenMP parallel region
+with force_parallel (the top hits of the seeds and the unique best hits),
+beside the OpenMP threads of the run: a WebAssembly module would need a thread
+of its pool for each, and the threads of a call would exceed its thread count.
+A stable sort has one result for a strict weak ordering, so std::stable_sort
+gives the order of the parallel sort.
+
+Upstream: not submitted.
+On a version bump: grep for "psort" and "boost::sort" and check that no other
+parallel sort remains.
+
+diff --git a/src/Utils.h b/src/Utils.h
+index 9a6570a..dcd05cc 100644
+--- a/src/Utils.h
++++ b/src/Utils.h
+@@ -47,7 +47,8 @@ inline int omp_in_parallel() { return 0; }
+ inline void omp_set_num_threads(int) {}
+ inline void omp_set_nested(int) {}
+ #endif
+-#include <boost/sort/parallel_stable_sort/parallel_stable_sort.hpp>
++#include <algorithm>
++#include <memory>
+ #include <cmath>
+ #include <random>
+ #include <cinttypes>
+@@ -132,26 +133,12 @@ namespace veryfasttree {
+         return res;
+     }
+ 
++    /* Sort stably on the calling thread: a stable sort has one result for a comparison, so it equals the parallel
++     * sort, and it starts no thread outside the OpenMP team of the caller. */
+     template<typename Iter, typename Compare>
+     inline void psort(Iter first, Iter last, const Compare &comp, bool force_parallel = false) {
+-        uint32_t threads = 1;
+-        if (!omp_in_parallel() || force_parallel) {
+-            threads = omp_get_num_threads();
+-        }
+-        #ifndef NDEBUG
+-        static thread_local const Compare *_pcomp = nullptr;
+-        _pcomp = &comp;
+-        auto cmp = [](const void *a, const void *b) {
+-            if ((*_pcomp)(*(typename Iter::pointer) a, *(typename Iter::pointer) b)) {
+-                return -1;
+-            } else {
+-                return 1;
+-            }
+-        };
+-        qsort(&(*first), std::distance(first, last), sizeof(*first), cmp);
+-        return;
+-        #endif
+-        boost::sort::parallel_stable_sort(first, last, comp, threads);
++        (void) force_parallel;
++        std::stable_sort(first, last, comp);
+     }
+ 
+     template<typename ... Args>

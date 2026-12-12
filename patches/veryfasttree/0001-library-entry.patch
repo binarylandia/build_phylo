@@ -1,0 +1,39 @@
+The library build leaves out main() and keeps the option parser cli().
+
+VeryFastTree is a program: main() parses the command line with cli(), reads
+the alignment from a file or stdin through bxzstr, and writes the tree to a
+file or stdout. With VERYFASTTREE_LIBRARY, main.cpp compiles without main()
+and without bxzstr, so a library calls cli() to read option tokens and
+VeryFastTree::run() with its own streams, and links no zlib or bzip2.
+
+Upstream: not submitted.
+On a version bump: check that main() still only parses, opens files, and calls
+VeryFastTree::run().
+
+diff --git a/main.cpp b/main.cpp
+index 1ee0c88..f8e89ee 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -4,7 +4,9 @@
+ #include "src/VeryFastTree.h"
+ #include "src/Utils.h"
+ #include <cmath>
++#ifndef VERYFASTTREE_LIBRARY
+ #include <bxzstr.hpp>
++#endif
+ 
+ std::string isNotEmpty(const std::string &input) {
+     if (input.size() == 0) {
+@@ -599,6 +601,7 @@ void basicCli(CLI::App &app, std::string &name, std::string &version, std::strin
+ }
+ 
+ 
++#ifndef VERYFASTTREE_LIBRARY
+ int main(int argc, char *argv[]) {
+     veryfasttree::Options options;
+     std::string name = veryfasttree::Constants::name;
+@@ -679,3 +682,4 @@ int main(int argc, char *argv[]) {
+ 
+     return EXIT_SUCCESS;
+ }
++#endif

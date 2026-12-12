@@ -1,0 +1,39 @@
+# The VeryFastTree source of every target: the v4.0.5 release. scripts/main
+# downloads the GitHub archive of the commit, checks its sha256, unpacks the
+# program, its sources, and the header libraries that it compiles (the archive
+# also holds bxzstr, bzip2, zlib, and mman-win32, which only the program uses),
+# and applies patches/veryfasttree/ in file name order. VeryFastTree is
+# GPL-3.0 by its LICENSE file, which names no later version, and compiles the
+# headers of CLI11 1.7.1 (BSD-3-Clause), Boost.Align and Boost.Core (BSL-1.0),
+# robin-map (MIT), and xxHash (BSD-2-Clause), whose license files the archive
+# carries.
+name: "veryfasttree"
+version: "4.0.5"
+license: "GPL-3.0-only AND BSD-3-Clause AND BSL-1.0 AND MIT AND BSD-2-Clause"
+license_files:
+  - "LICENSE"
+  - "libs/CLI11/LICENSE"
+  - "libs/boost-align/LICENSE_1_0.txt"
+  - "libs/boost-core/LICENSE_1_0.txt"
+  - "libs/robin-map/LICENSE"
+  - "libs/xxhash/LICENSE"
+upstream:
+  repository: "https://github.com/citiususc/veryfasttree"
+  commit: "518a3b57f46f84671a515587434d88011512e4a3"
+source:
+  url: "https://github.com/citiususc/veryfasttree/archive/518a3b57f46f84671a515587434d88011512e4a3.tar.gz"
+  sha256: "32c994c79aaf6545eff69f6de44b31dcffc2f23bc33f030eaca79c5fefa38088"
+  # The parts of the archive that the build unpacks, relative to its top
+  # folder.
+  paths:
+    - "LICENSE"
+    - "main.cpp"
+    - "src"
+    - "libs/CLI11"
+    - "libs/boost-align"
+    - "libs/boost-core"
+    - "libs/robin-map"
+    - "libs/xxhash"
+# Each submodule as path, repository, commit, url, and sha256 of its archive,
+# unpacked into path of the source. VeryFastTree has none.
+submodules: []

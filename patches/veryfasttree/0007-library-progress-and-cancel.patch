@@ -1,0 +1,357 @@
+A run reports its progress to a checkpoint function that can stop it.
+
+VeryFastTree has no progress or cancel interface. setCheckpoint() of
+Checkpoint.h sets a function that receives the fraction of the run done and
+the stage of the run (the alignment, or the tree), and stops the run with
+Stopped when it returns nonzero. VeyFastTreeImpl::run() divides the run into
+shares: reading the alignment up to 0.01, the neighbor joining up to 0.1, the
+minimum-evolution NNI and SPR rounds up to 0.3, the ME branch lengths up to
+0.31, the maximum-likelihood rounds of lengths and NNIs up to 0.95, the split
+tests up to 0.99, the output of the tree up to 1. VeryFastTree asks per join,
+per seed of the top hits and node of their check, and per node of each NNI,
+SPR, branch length, likelihood, and split test traversal. Only the thread that
+set the function asks it; in a parallel region the asking runs inside
+guarded() of patch 0006, and after a stop every thread throws at its next
+checkpoint, so the region ends within one node of each thread.
+
+Upstream: not submitted.
+On a version bump: check that each loop above still asks, and measure the
+longest time between two questions on a large alignment.
+
+diff --git a/src/Checkpoint.cpp b/src/Checkpoint.cpp
+new file mode 100644
+index 0000000..400f888
+--- /dev/null
++++ b/src/Checkpoint.cpp
+@@ -0,0 +1,42 @@
++
++#include "Checkpoint.h"
++#include "Failure.h"
++
++#include <algorithm>
++#include <thread>
++
++using namespace veryfasttree;
++
++namespace {
++    CheckpointFunction checkpointFunction = nullptr;
++    void *checkpointContext = nullptr;
++    std::thread::id checkpointThread;
++    RunStage stage = RunStage::Alignment;
++    double stageStart = 0.0;
++    double stageEnd = 0.0;
++}
++
++void veryfasttree::setCheckpoint(CheckpointFunction function, void *ctx) {
++    checkpointFunction = function;
++    checkpointContext = ctx;
++    checkpointThread = std::this_thread::get_id();
++    stage = RunStage::Alignment;
++    stageStart = 0.0;
++    stageEnd = 0.0;
++}
++
++void veryfasttree::checkpointStage(RunStage newStage, double start, double end) {
++    stage = newStage;
++    stageStart = start;
++    stageEnd = end;
++}
++
++void veryfasttree::checkpoint(double fraction) {
++    if (checkpointFunction != nullptr && !failed() && std::this_thread::get_id() == checkpointThread) {
++        double done = fraction < 0 ? -1.0 : stageStart + (stageEnd - stageStart) * std::min(fraction, 1.0);
++        if (checkpointFunction(checkpointContext, stage, done) != 0) {
++            recordFailure(std::make_exception_ptr(Stopped()));
++        }
++    }
++    rethrowFailure();
++}
+diff --git a/src/Checkpoint.h b/src/Checkpoint.h
+new file mode 100644
+index 0000000..2109585
+--- /dev/null
++++ b/src/Checkpoint.h
+@@ -0,0 +1,29 @@
++
++#ifndef VERYFASTTREE_CHECKPOINT_H
++#define VERYFASTTREE_CHECKPOINT_H
++
++namespace veryfasttree {
++
++    /* The part of a run whose errors a caller tells apart: reading the alignment, or building the tree. */
++    enum class RunStage {
++        Alignment = 0,
++        Tree = 1
++    };
++
++    /* Receive the fraction of the run done, from 0 to 1, or a negative value when there is no new fraction, and
++     * the stage of the run, on the thread that set it; return nonzero to stop the run. */
++    typedef int (*CheckpointFunction)(void *ctx, RunStage stage, double fraction);
++
++    /* Set the checkpoint function of the runs that this thread starts, or none with nullptr. */
++    void setCheckpoint(CheckpointFunction function, void *ctx);
++
++    /* Map the fractions of the next checkpoints to the share [start, end] of the run, in the given stage. */
++    void checkpointStage(RunStage stage, double start, double end);
++
++    /* Report the fraction of the current share done (negative: no new fraction) and ask whether to stop. Only
++     * the thread of the checkpoint function asks it; after a stop or a failure, every thread throws
++     * (rethrowFailure()). Call it outside of OpenMP constructs or inside guarded(). */
++    void checkpoint(double fraction = -1.0);
++}
++
++#endif
+diff --git a/src/NeighbourJoining.h b/src/NeighbourJoining.h
+index 7c379ff..20ea229 100644
+--- a/src/NeighbourJoining.h
++++ b/src/NeighbourJoining.h
+@@ -13,6 +13,7 @@
+ #include <mutex>
+ #include "Knuth.h"
+ #include "Failure.h"
++#include "Checkpoint.h"
+ 
+ 
+ namespace veryfasttree {
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index 167f04b..0fad301 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -2874,6 +2874,7 @@ AbsNeighbourJoining(void)::fastNJ() {
+     int64_t nActiveOutProfileReset = nSeqs;
+     for (int64_t nActive = nSeqs; nActive > 3; nActive--) {
+         int64_t nJoinsDone = nSeqs - nActive;
++        checkpoint((double) nJoinsDone / (double) (nSeqs - 3));
+         if (nJoinsDone > 0 && (nJoinsDone % 100) == 0) {
+             progressReport.print("Joined %6" PRId64 " of %6" PRId64, nJoinsDone, (int64_t) (nSeqs - 3));
+         }
+@@ -3832,6 +3833,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                 #pragma omp master
+                 {
+                     guarded([&] {
++                    checkpoint();
+                     if (showlog) {
+                         showlog = false;
+                         progressReport.print("Top hits for %6" PRId64 " of %6" PRId64 " seqs (at seed %6" PRId64 ")",
+@@ -3929,6 +3931,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+             #pragma omp for schedule(static, (nSeqs / options.threads) + 1)
+             for (int64_t iSeed = 0; iSeed < (int64_t) nSeqs; iSeed++) {
+                 guarded([&] {
++                checkpoint();
+                 int64_t seed = seeds[iSeed];
+                 if (options.threads == 1) {
+                     if (iSeed > 0 && (iSeed % 100) == 0) {
+@@ -4095,6 +4098,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+     int64_t lReplace = 0;
+     int64_t nCheck = tophits.q > 0 ? tophits.q : (int64_t) (0.5 + 2.0 * sqrt(tophits.m));
+     for (int64_t iNode = 0; iNode < (int64_t) nSeqs; iNode++) {
++        checkpoint();
+         if ((iNode % 100) == 0) {
+             progressReport.print("Checking top hits for %6" PRId64 " of %6" PRId64 " seqs", iNode + 1, (int64_t) nSeqs);
+         }
+@@ -5071,6 +5075,7 @@ AbsNeighbourJoining(inline void)::traverseOptimizeAllBranchLengths(int64_t &iDon
+                                                                    std::vector<ibool> &traversal) {
+     int64_t branchRoot = node;
+     while ((node = traversePostorder(node, traversal, /*pUp*/nullptr, branchRoot)) >= 0) {
++        checkpoint();
+         int64_t nChild = child[node].nChild;
+         if (nChild > 0) {
+             if (iDoneT > 0 && (iDoneT % 100) == 0) {
+@@ -5180,6 +5185,7 @@ AbsNeighbourJoining(void)::optimizeAllBranchLengths() {
+ 
+ AbsNeighbourJoining(inline double)::traverseTreeLogLk(int64_t node, std::vector<double> &site_likelihood,
+                                                       double site_loglk[]) {
++    checkpoint();
+     double loglk = 0;
+     int64_t nChild = child[node].nChild;
+     if (nChild == 0) {
+@@ -5878,6 +5884,7 @@ AbsNeighbourJoining(inline void)::traverseNNI(int64_t &iDone, int64_t iRound, in
+     int64_t branchRoot = node;
+     bool bUp;
+     while ((node = traversePostorder(node, traversal, &bUp, branchRoot)) >= 0) {//level-2
++        checkpoint();
+         if (node < (int64_t) nSeqs || node == root) {
+             continue; /* nothing to do for leaves or root */
+         }
+@@ -6276,6 +6283,7 @@ AbsNeighbourJoining(inline void)::traverseSPR(int64_t &iDone, int64_t iRound, in
+     std::vector<SprStep> steps(options.maxSPRLength); /* current chain of SPRs */
+ 
+     for (int64_t i = 0; i < nodeListLen; i++) {
++        checkpoint();
+         node = nodeList[i];
+         if (rootParent != -1) {
+             int64_t limit = parent[node];
+@@ -6598,6 +6606,7 @@ AbsNeighbourJoining(inline void)::traverseUpdateBranchLengths(int64_t node, std:
+                                                               std::vector<ibool> &traversal) {
+     int64_t branchRoot = node;
+     while ((node = traversePostorder(node, traversal, /*pUp*/nullptr, branchRoot)) >= 0) {
++        checkpoint();
+         /* reset branch length of node (distance to its parent) */
+         if (node == root) {
+             return; /* no branch length to set */
+@@ -6729,6 +6738,7 @@ AbsNeighbourJoining(inline void)::traverseTestSplitsMinEvo(int64_t node, SplitCo
+                                                            std::vector<ibool> &traversal) {
+     int64_t branchRoot = node;
+     while ((node = traversePostorder(node, traversal, /*pUp*/nullptr, branchRoot)) >= 0) {
++        checkpoint();
+         const double tolerance = 1e-6;
+ 
+         if (node < (int64_t) nSeqs || node == root) {
+@@ -6955,6 +6965,7 @@ AbsNeighbourJoining(inline void)::traverseTestSplitsML(int64_t &iDone, int64_t &
+                                                        std::vector<ibool> &traversal) {
+     int64_t branchRoot = node;
+     while ((node = traversePostorder(node, traversal, /*pUp*/nullptr, branchRoot)) >= 0) {
++        checkpoint();
+         const double tolerance = 1e-6;
+         std::vector<double> site_likelihoods(3 * nPos);
+ 
+diff --git a/src/VeryFastTreeImpl.tcc b/src/VeryFastTreeImpl.tcc
+index 827c642..a09da1d 100644
+--- a/src/VeryFastTreeImpl.tcc
++++ b/src/VeryFastTreeImpl.tcc
+@@ -44,6 +44,8 @@ AbsFastTreeImpl()::VeyFastTreeImpl(Options &options, std::istream &input, std::o
+ }
+ 
+ AbsFastTreeImpl(void)::run() {
++    checkpointStage(RunStage::Alignment, 0.0, 0.01);
++    checkpoint(0);
+     Alignment aln(options, input, log);
+     for (int64_t iAln = 0; iAln < options.nAlign; iAln++) {
+         aln.readAlignment();
+@@ -92,6 +94,8 @@ AbsFastTreeImpl(void)::run() {
+                     progressReport.print("Read the constraints");
+                 }
+             }    /* end load constraints */
++            checkpointStage(RunStage::Tree, 0.01, 0.1);
++            checkpoint(0);
+ 
+             if (options.nCodes == 20) {
+                 if (!options.transitionFile.empty()) {
+@@ -158,12 +162,23 @@ AbsFastTreeImpl(void)::run() {
+                 }
+             }
+ 
++            /* Each round of ME NNIs and of SPRs has the same share of the progress */
++            int64_t meDone = 0;
++            const int64_t meTotal = std::max<int64_t>(1, std::max<int64_t>(nniToDo, 0) +
++                                                         std::max<int64_t>(options.spr, 0));
++            auto meStage = [&]() {
++                checkpointStage(RunStage::Tree, 0.1 + 0.2 * (double) std::min(meDone, meTotal) / (double) meTotal,
++                                0.1 + 0.2 * (double) std::min(meDone + 1, meTotal) / (double) meTotal);
++                checkpoint(0);
++                meDone++;
++            };
+             if (nniToDo > 0) {
+                 bool bConverged = false;
+                 std::vector<typename decltype(nj)::NNIStats> nni_stats;
+                 nj.initNNIStats(nni_stats);
+ 
+                 for (int64_t i = 0; i < nniToDo; i++) {
++                    meStage();
+                     double maxDelta;
+                     if (!bConverged) {
+                         int64_t nChange = nj.DoNNI(i, nniToDo,/*use ml*/false, nni_stats, maxDelta);
+@@ -188,6 +203,7 @@ AbsFastTreeImpl(void)::run() {
+                     if (sprRemaining > 0 &&
+                         (nniToDo / (options.spr + 1) > 0 &&
+                          ((i + 1) % (nniToDo / (options.spr + 1))) == 0)) {
++                        meStage();
+                         nj.SPR(options.spr - sprRemaining, options.spr);
+                         nj.logTree("ME_SPR%" PRId64, options.spr - sprRemaining + 1, aln.names, unique);
+                         sprRemaining--;
+@@ -198,6 +214,7 @@ AbsFastTreeImpl(void)::run() {
+                 }
+             }
+             while (sprRemaining > 0) {    /* do any remaining SPR rounds */
++                meStage();
+                 nj.SPR(options.spr - sprRemaining, options.spr);
+                 nj.logTree("ME_SPR%" PRId64, options.spr - sprRemaining + 1, aln.names, unique);
+                 sprRemaining--;
+@@ -209,6 +226,8 @@ AbsFastTreeImpl(void)::run() {
+            If doing maximum-likelihood NNIs, then we'll also use these
+            to get estimates of starting distances for quartets, etc.
+           */
++            checkpointStage(RunStage::Tree, 0.3, 0.31);
++            checkpoint(0);
+             nj.updateBranchLengths();
+             nj.logTree("ME_Lengths", 0, aln.names, unique);
+ 
+@@ -249,6 +268,19 @@ AbsFastTreeImpl(void)::run() {
+ 
+                 }
+ 
++                /* Each round of ML lengths and of ML NNIs, and each optimization of all lengths, has the same share
++                   of the progress */
++                int64_t mlDone = 0;
++                const int64_t mlTotal = std::max<int64_t>(1, (options.MLlen ?
++                                                              (int64_t) (0.5 + std::log(unSeq) / std::log(2)) : 0) +
++                                                             (MLnniToDo > 0 ? MLnniToDo + 2 : 0));
++                auto mlStage = [&]() {
++                    checkpointStage(RunStage::Tree,
++                                    0.31 + 0.64 * (double) std::min(mlDone, mlTotal) / (double) mlTotal,
++                                    0.31 + 0.64 * (double) std::min(mlDone + 1, mlTotal) / (double) mlTotal);
++                    checkpoint(0);
++                    mlDone++;
++                };
+                 /* Do maximum-likelihood computations */
+                 DistanceMatrix <Precision, op_t::ALIGNMENT> tmatAsDist = {};
+                 /* Convert profiles to use the transition matrix */
+@@ -264,6 +296,7 @@ AbsFastTreeImpl(void)::run() {
+                     int64_t maxRound = (int64_t) (0.5 + std::log(unSeq) / std::log(2));
+                     double dLastLogLk = -1e20;
+                     for (int64_t iRound = 1; iRound <= maxRound; iRound++) {
++                        mlStage();
+                         auto &branchlength = nj.getBranchlength();
+                         std::vector<numeric_t, typename op_t::Allocator> oldlength(branchlength.begin(),
+                                                                                    branchlength.begin() +
+@@ -311,6 +344,7 @@ AbsFastTreeImpl(void)::run() {
+ 
+                 if (MLnniToDo > 0) {
+                     /* This may help us converge faster, and is fast */
++                    mlStage();
+                     nj.optimizeAllBranchLengths();
+                     nj.logTree("ML_Lengths%" PRId64, 1, aln.names, unique);
+                 }
+@@ -318,6 +352,7 @@ AbsFastTreeImpl(void)::run() {
+                 double maxDelta;
+                 bool bConverged = false;
+                 for (int64_t iMLnni = 0; iMLnni < MLnniToDo; iMLnni++) {
++                    mlStage();
+                     int64_t changes = nj.DoNNI(iMLnni, MLnniToDo, /*use ml*/true, nni_stats, maxDelta);
+                     nj.logTree("ML_NNI%" PRId64, iMLnni + 1, aln.names, unique);
+                     double loglk = nj.treeLogLk(/*site_likelihoods*/nullptr);
+@@ -367,6 +402,7 @@ AbsFastTreeImpl(void)::run() {
+ 
+                 /* This does not take long and improves the results */
+                 if (MLnniToDo > 0) {
++                    mlStage();
+                     nj.optimizeAllBranchLengths();
+                     nj.logTree("ML_Lengths%" PRId64, 2, aln.names, unique);
+                     if (options.verbose || !options.logFileName.empty()) {
+@@ -383,6 +419,8 @@ AbsFastTreeImpl(void)::run() {
+                     }
+                 }
+ 
++                checkpointStage(RunStage::Tree, 0.95, 0.99);
++                checkpoint(0);
+                 /* Count bad splits and compute SH-like supports if desired */
+                 if ((MLnniToDo > 0 && !options.fastest) || options.nBootstrap > 0) {
+                     nj.testSplitsML(splitcount);
+@@ -393,6 +431,8 @@ AbsFastTreeImpl(void)::run() {
+                     nj.branchlengthScale();
+                 }
+             } else {
++                checkpointStage(RunStage::Tree, 0.95, 0.99);
++                checkpoint(0);
+                 /* Minimum evolution supports */
+                 nj.testSplitsMinEvo(splitcount);
+                 if (options.nBootstrap > 0) {
+@@ -465,6 +505,8 @@ AbsFastTreeImpl(void)::run() {
+             }
+ 
+ 
++            checkpointStage(RunStage::Tree, 0.99, 1.0);
++            checkpoint(0);
+             nj.printNJ(output, aln.names, unique, /*support*/options.nBootstrap > 0);
+             log << "TreeCompleted" << std::endl;
+         }/* end build tree */

@@ -1,0 +1,956 @@
+Keep every exception inside the OpenMP constructs that throw it.
+
+OpenMP forbids an exception to leave a parallel region or another construct,
+and the code that clang generates calls std::terminate for it, so a failed
+allocation in a parallel loop would end the program that calls VeryFastTree as
+a library. The new guarded() of Failure.h runs the body of a construct, keeps
+the first exception of the run, and stops the run; every later body skips its
+work, and the thread that started the run throws the exception again after the
+construct (rethrowFailure()), while the other threads throw Stopped. Each
+parallel region that a run of the shim reaches wraps its loop bodies, single,
+master, section, and allocating critical bodies, and its allocations at region
+level; the functions with orphaned constructs (setCodeDist(), setBestHit(),
+getBestFromTopHits()) wrap their loop bodies, and the region that calls them
+throws after its end. ProgressReport::print() drops a line that it cannot
+write, because the threads call it inside critical constructs. readTree()
+(-intree) and reliabilityNJ() (support values of -noml) keep their regions as
+they are, because the shim reaches neither.
+
+Upstream: not submitted.
+On a version bump: grep for "pragma omp" in src/ and check that the body of
+every construct that the shim reaches runs in guarded() and that a
+rethrowFailure() follows every parallel region.
+
+diff --git a/src/Failure.cpp b/src/Failure.cpp
+new file mode 100644
+index 0000000..e9fbd44
+--- /dev/null
++++ b/src/Failure.cpp
+@@ -0,0 +1,51 @@
++
++#include "Failure.h"
++
++#include <atomic>
++#include <mutex>
++#include <thread>
++
++using namespace veryfasttree;
++
++namespace {
++    std::atomic<bool> runFailed(false);
++    std::mutex failureMutex;
++    std::exception_ptr firstFailure;
++    std::thread::id runThread;
++}
++
++void veryfasttree::resetFailure() {
++    std::lock_guard<std::mutex> lock(failureMutex);
++    firstFailure = nullptr;
++    runThread = std::this_thread::get_id();
++    runFailed.store(false);
++}
++
++void veryfasttree::recordFailure(std::exception_ptr failure) noexcept {
++    std::lock_guard<std::mutex> lock(failureMutex);
++    if (!firstFailure) {
++        firstFailure = failure;
++    }
++    runFailed.store(true);
++}
++
++bool veryfasttree::failed() noexcept {
++    return runFailed.load(std::memory_order_relaxed);
++}
++
++void veryfasttree::rethrowFailure() {
++    if (!runFailed.load()) {
++        return;
++    }
++    std::exception_ptr failure;
++    {
++        std::lock_guard<std::mutex> lock(failureMutex);
++        if (std::this_thread::get_id() == runThread) {
++            failure = firstFailure;
++        }
++    }
++    if (failure) {
++        std::rethrow_exception(failure);
++    }
++    throw Stopped();
++}
+diff --git a/src/Failure.h b/src/Failure.h
+new file mode 100644
+index 0000000..84f670b
+--- /dev/null
++++ b/src/Failure.h
+@@ -0,0 +1,46 @@
++
++#ifndef VERYFASTTREE_FAILURE_H
++#define VERYFASTTREE_FAILURE_H
++
++#include <exception>
++
++namespace veryfasttree {
++
++    /* Thrown on the threads of a run after the run failed or stopped, in place of the first failure, which only
++     * the thread that started the run throws again. */
++    class Stopped : public std::exception {
++    public:
++        const char *what() const noexcept override {
++            return "The VeryFastTree run stopped";
++        }
++    };
++
++    /* Forget the failure of an earlier run: the thread that calls it starts a new run. */
++    void resetFailure();
++
++    /* Keep the first failure of the run and stop the run. Every later call keeps the first failure. */
++    void recordFailure(std::exception_ptr failure) noexcept;
++
++    /* Whether the run failed or stopped. */
++    bool failed() noexcept;
++
++    /* After a failure of the run: throw it again on the thread that started the run, and Stopped on every other
++     * thread. */
++    void rethrowFailure();
++
++    /* Run the body of an OpenMP construct, unless the run failed, and keep its exception, because no exception may
++     * leave an OpenMP construct. After the construct, the thread that started the run calls rethrowFailure(). */
++    template<typename Body>
++    inline void guarded(Body &&body) noexcept {
++        if (failed()) {
++            return;
++        }
++        try {
++            body();
++        } catch (...) {
++            recordFailure(std::current_exception());
++        }
++    }
++}
++
++#endif
+diff --git a/src/NeighbourJoining.h b/src/NeighbourJoining.h
+index 514d44a..7c379ff 100644
+--- a/src/NeighbourJoining.h
++++ b/src/NeighbourJoining.h
+@@ -12,6 +12,7 @@
+ #include <iostream>
+ #include <mutex>
+ #include "Knuth.h"
++#include "Failure.h"
+ 
+ 
+ namespace veryfasttree {
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index da58a79..167f04b 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -256,8 +256,9 @@ NeighbourJoining(Options &options, std::ostream &log, ProgressReport &progressRe
+     // parent.empty()        /* so SetOutDistance ignores it */
+     #pragma omp parallel for schedule(dynamic)
+     for (int64_t i = 0; i < (int64_t) nSeqs; i++) {
+-        setOutDistance(i, nSeqs);
++        guarded([&] { setOutDistance(i, nSeqs); });
+     }
++    rethrowFailure();
+ 
+     if (options.verbose > 2) {
+         for (int64_t i = 0; i < 4 && i < (int64_t) nSeqs; i++) {
+@@ -433,6 +434,7 @@ AbsNeighbourJoining(void)::seqsToProfiles(std::vector<std::string> &seqs, std::v
+         size_t disk_tmp;
+         #pragma omp for schedule(static)
+         for (int64_t i = 0; i < (int64_t) nSeqs; i++) {
++            guarded([&] {
+             if (options.diskComputing) {
+                 seq_disk->load(seqs[i], disk_tmp);
+             }
+@@ -481,6 +483,7 @@ AbsNeighbourJoining(void)::seqsToProfiles(std::vector<std::string> &seqs, std::v
+                     }
+                 }
+             }
++            });
+         }
+         if (options.threads > 1) {
+             #pragma omp for schedule(static)
+@@ -491,6 +494,7 @@ AbsNeighbourJoining(void)::seqsToProfiles(std::vector<std::string> &seqs, std::v
+             }
+         }
+     }
++    rethrowFailure();
+     if (options.diskComputing) {
+         seq_disk.reset();
+         cons_disk.reset();
+@@ -736,6 +740,7 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+         /* First, set weights -- code is always NOCODE, prevent weight=0 */
+         #pragma omp for schedule(dynamic)
+         for (int64_t i = 0; i < nPos; i++) {
++            guarded([&] {
+             out.weights[i] = 0;
+             for (int64_t in = 0; in < nProfiles; in++) {
+                 out.weights[i] += asRef(_profiles[in]).weights[i] * inweight;
+@@ -744,10 +749,12 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+                 out.weights[i] = (numeric_t) 1e-20;
+             } /* always store a vector */
+             out.codes[i] = NOCODE;        /* outprofile is normally complicated */
++            });
+         }
+ 
+         #pragma omp single
+         {
++            guarded([&] {
+             out.nVectors = nPos;
+             /* Initialize the frequencies to 0 */
+             out.setVectorSize(out.nVectors * nCodeSize, 0);
+@@ -757,12 +764,15 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+                     out.setCodeDistSize(nPos * options.nCodes);
+                 }
+             }
++            });
+         }
+         #pragma omp barrier
+ 
+-        std::vector<numeric_t, typename op_t::Allocator> tmp(out.nVectors * nCodeSize, 0);
++        std::vector<numeric_t, typename op_t::Allocator> tmp;
++        guarded([&] { tmp.assign(out.nVectors * nCodeSize, 0); });
+         #pragma omp for schedule(dynamic)
+         for (int64_t in = 0; in < nProfiles; in++) {
++            guarded([&] {
+             int64_t iFreqOut = 0;
+             int64_t iFreqIn = 0;
+             for (int64_t i = 0; i < nPos; i++) {
+@@ -775,11 +785,12 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+             }
+             assert(iFreqOut == out.nVectors);
+             assert(iFreqIn == asRef(_profiles[in]).nVectors);
++            });
+         }
+ 
+         #pragma omp critical
+         {
+-            operations.vector_add(&out.vectors[0], &tmp[0], (int64_t) out.vectorsSize);
++            guarded([&] { operations.vector_add(&out.vectors[0], &tmp[0], (int64_t) out.vectorsSize); });
+         }
+         #pragma omp barrier
+ 
+@@ -787,10 +798,12 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+         int64_t iFreqOut = 0;
+         #pragma omp for schedule(dynamic)
+         for (int64_t i = 0; i < nPos; i++) {
++            guarded([&] {
+             iFreqOut = i;// code is always NOCODE and weight>0
+             numeric_t *fOut = getFreq(out, i, iFreqOut);
+             assert(fOut != nullptr);
+             normalizeFreq(fOut, distanceMatrix);
++            });
+         }
+ 
+         assert(nPos == out.nVectors);
+@@ -805,12 +818,15 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+         /* Compute constraints */
+         #pragma omp for schedule(static)
+         for (int64_t i = 0; i < nCons; i++) {
++            guarded([&] {
+             for (int64_t in = 0; in < nProfiles; in++) {
+                 out.nOn[i] += asRef(_profiles[in]).nOn[i];
+                 out.nOff[i] += asRef(_profiles[in]).nOff[i];
+             }
++            });
+         }
+     }
++    rethrowFailure();
+ 
+ }
+ 
+@@ -875,11 +891,13 @@ AbsNeighbourJoining(void)::setCodeDist(Profile &profile, bool shared) {
+         int64_t iFreq = 0;
+         #pragma omp for schedule(dynamic)
+         for (int64_t i = 0; i < nPos; i++) {
++            guarded([&] {
+             numeric_t *f = getFreq(profile, i, iFreq);
+             assert(f != nullptr);
+             for (int k = 0; k < options.nCodes; k++) {
+                 profile.codeDist[i * options.nCodes + k] = profileDistPiece(profile.codes[i], k, f, nullptr, nullptr);
+             }
++            });
+         }
+     } else {
+         if (profile.codeDistSize == 0) {
+@@ -3489,11 +3507,11 @@ AbsNeighbourJoining(void)::recomputeProfiles(DistanceMatrix <Precision, op_t::AL
+                 #pragma omp for schedule(static, 1)
+                 for (int64_t i = 0; i < (int64_t) level.size(); i++) {
+                     int64_t node = level[i];
+-                    traverseRecomputeProfiles(node, dmat);
+-
++                    guarded([&] { traverseRecomputeProfiles(node, dmat); });
+                 }
+             }
+         }
++        rethrowFailure();
+     } else {
+         std::vector<ibool> traversal(maxnodes, false);
+         int64_t node = root;
+@@ -3523,11 +3541,11 @@ AbsNeighbourJoining(void)::recomputeMLProfiles() {
+                 #pragma omp for schedule(static, 1)
+                 for (int64_t i = 0; i < (int64_t) level.size(); i++) {
+                     int64_t node = level[i];
+-                    traverseRecomputeMLProfiles(node);
+-
++                    guarded([&] { traverseRecomputeMLProfiles(node); });
+                 }
+             }
+         }
++        rethrowFailure();
+     } else {
+         std::vector<ibool> traversal(maxnodes, false);
+         int64_t node = root;
+@@ -3580,6 +3598,7 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+         #pragma omp barrier
+         #pragma omp for schedule(dynamic)
+         for (int64_t j = 0; j < maxnode; j++) {
++            guarded([&] {
+             Besthit &sv = allhits[j];
+             sv.i = node;
+             sv.j = j;
+@@ -3587,13 +3606,14 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+                 sv.i = -1;        /* illegal/empty join */
+                 sv.weight = 0.0;
+                 sv.criterion = sv.dist = (numeric_t) 1e20;
+-                continue;
++                return;
+             }
+             /* Note that we compute self-distances (allow j==node) because the top-hit heuristic
+                expects self to be within its top hits, but we exclude those from the bestjoin
+                that we return...
+             */
+             setDistCriterion(nActive, sv);
++            });
+         }
+     } else {
+         bestjoin.i = node;
+@@ -3607,6 +3627,7 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+             Besthit tmp;
+             #pragma omp for schedule(dynamic)
+             for (int64_t j = 0; j < maxnode; j++) {
++                guarded([&] {
+                 Besthit &sv = allhits != nullptr ? allhits[j] : tmp;
+                 sv.i = node;
+                 sv.j = j;
+@@ -3614,7 +3635,7 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+                     sv.i = -1;        /* illegal/empty join */
+                     sv.weight = 0.0;
+                     sv.criterion = sv.dist = (numeric_t) 1e20;
+-                    continue;
++                    return;
+                 }
+                 /* Note that we compute self-distances (allow j==node) because the top-hit heuristic
+                    expects self to be within its top hits, but we exclude those from the bestjoin
+@@ -3627,6 +3648,7 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+                 if (sv.criterion < bestjoin2.criterion && node != j) {
+                     bestjoin2 = sv;
+                 }
++                });
+             }
+ 
+             #pragma omp critical
+@@ -3636,6 +3658,7 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+                 }
+             }
+         }
++        rethrowFailure();
+     }
+ 
+     if (options.verbose > 5) {
+@@ -3657,6 +3680,7 @@ AbsNeighbourJoining(void)::exhaustiveNJSearch(int64_t nActive, Besthit &join) {
+         Besthit join2 = join;
+         #pragma omp  for schedule(dynamic)
+         for (int64_t i = 0; i < maxnode - 1; i++) {
++            guarded([&] {
+             if (parent[i] < 0) {
+                 for (int64_t j = i + 1; j < maxnode; j++) {
+                     if (parent[j] < 0) {
+@@ -3670,6 +3694,7 @@ AbsNeighbourJoining(void)::exhaustiveNJSearch(int64_t nActive, Besthit &join) {
+                     }
+                 }
+             }
++            });
+         }
+         #pragma omp critical
+         {
+@@ -3678,6 +3703,7 @@ AbsNeighbourJoining(void)::exhaustiveNJSearch(int64_t nActive, Besthit &join) {
+             }
+         };
+     };
++    rethrowFailure();
+ 
+     assert (join.i >= 0 && join.j >= 0);
+     #ifdef VERYFASTTREE_LIBRARY
+@@ -3805,6 +3831,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                 setBestHit(seed, nSeqs, bestjoin, besthitsSeed.data(), true);
+                 #pragma omp master
+                 {
++                    guarded([&] {
+                     if (showlog) {
+                         showlog = false;
+                         progressReport.print("Top hits for %6" PRId64 " of %6" PRId64 " seqs (at seed %6" PRId64 ")",
+@@ -3813,6 +3840,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                     nHasTopHits++;
+                     psort(besthitsSeed.begin(), besthitsSeed.end(), CompareHitsByCriterion(), true);
+                     sortSaveBestHits(seed, besthitsSeed, nSeqs, tophits_g.m, tophits_g, false);
++                    });
+                 };
+                 #pragma omp barrier
+                 visited[seed] = true;
+@@ -3841,10 +3869,11 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+ 
+                 #pragma omp  for schedule(dynamic)
+                 for (int64_t iClose = 0; iClose < tophits.m; iClose++) {
++                    guarded([&] {
+                     Besthit &closehit = besthitsSeed[iClose];
+                     auto closeNode = closehit.j;
+                     if (visited[closeNode]) {
+-                        continue;
++                        return;
+                     }
+ 
+                     /* If within close-distance, or identical, use as close neighbor */
+@@ -3881,9 +3910,11 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                         visited[closeNode] = true;
+                         sortSaveBestHits(closeNode, besthitsNeighbor, 2 * tophits.m, tophits.m, tophits);
+                     }
++                    });
+                 } /* end loop over close candidates */
+             } /* end loop over seeds */
+         }
++        rethrowFailure();
+     } else {
+         std::vector<TopHits> threadTophits(0);
+         {
+@@ -3897,6 +3928,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+         {
+             #pragma omp for schedule(static, (nSeqs / options.threads) + 1)
+             for (int64_t iSeed = 0; iSeed < (int64_t) nSeqs; iSeed++) {
++                guarded([&] {
+                 int64_t seed = seeds[iSeed];
+                 if (options.threads == 1) {
+                     if (iSeed > 0 && (iSeed % 100) == 0) {
+@@ -3916,7 +3948,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                     if (options.verbose > 2) {
+                         log << strformat("Skipping seed %" PRId64, seed) << std::endl;
+                     }
+-                    continue;
++                    return;
+                 }
+                 visited[seed] = true;
+                 TopHits &tophits = omp_get_thread_num() > 0 ? threadTophits[omp_get_thread_num() - 1] : tophits_g;
+@@ -4016,12 +4048,14 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                         }
+                     }
+                 } /* end loop over close candidates */
++                });
+             } /* end loop over seeds */
+ 
+             // merge parallel tophits
+             if (options.threads > 1) {
+                 #pragma omp  for schedule(dynamic)
+                 for (int64_t iSeed = 0; iSeed < (int64_t) nSeqs; iSeed++) {
++                    guarded([&] {
+                     for (int i = 0; i < options.threads - 1; i++) {
+                         if (!tophits_g.topHitsLists[iSeed].hits.empty()) {
+                             break;
+@@ -4031,9 +4065,11 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                             break;
+                         }
+                     }
++                    });
+                 }
+             }
+         }
++        rethrowFailure();
+     }
+ 
+     TopHits &tophits = tophits_g;
+@@ -4265,6 +4301,7 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
+         join = join2;
+         #pragma omp barrier
+     } while (changed);
++    rethrowFailure();
+ }
+ 
+ /* Updates out-distances but does not reset or update visible set */
+@@ -4277,7 +4314,7 @@ AbsNeighbourJoining(void)::getBestFromTopHits(int64_t iNode, int64_t nActive, To
+     if (!options.fastest) {
+         #pragma omp master
+         {
+-            setOutDistance(iNode, nActive); /* ensure out-distances are not stale */
++            guarded([&] { setOutDistance(iNode, nActive); }); /* ensure out-distances are not stale */
+         }
+         #pragma omp barrier
+     }
+@@ -4289,6 +4326,7 @@ AbsNeighbourJoining(void)::getBestFromTopHits(int64_t iNode, int64_t nActive, To
+ 
+     #pragma omp for schedule(static)
+     for (int iBest = 0; iBest < (int64_t) l.hits.size(); iBest++) {
++        guarded([&] {
+         Besthit bh;
+         hitToBestHit(iNode, l.hits[iBest], bh);
+         if (updateBestHit(nActive, bh, true)) {
+@@ -4296,6 +4334,7 @@ AbsNeighbourJoining(void)::getBestFromTopHits(int64_t iNode, int64_t nActive, To
+             if (bh.criterion < bestjoin.criterion)
+                 bestjoin = bh;
+         }
++        });
+     }
+     assert(bestjoin.j >= 0 || (omp_in_parallel() && omp_get_thread_num() > 0));    /* a hit was found */
+     assert(bestjoin.i == iNode || (omp_in_parallel() && omp_get_thread_num() > 0));
+@@ -4454,6 +4493,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+         */
+         #pragma omp parallel for schedule(dynamic)
+         for (int64_t iNode = 0; iNode < maxnode; iNode++) {
++            guarded([&] {
+             if (parent[iNode] < 0) {
+                 if (options.fastest) {
+                     Besthit bh;
+@@ -4465,7 +4505,9 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+                     setOutDistance(iNode, nActive);
+                 }
+             }
++            });
+         }
++        rethrowFailure();
+ 
+         /* exhaustively get the best 2*m hits for newnode, set visible, and save the top m */
+         std::vector<Besthit> allhits(maxnode);
+@@ -4480,13 +4522,14 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+         /* And use the top 2*m entries to expand other best-hit lists, but only for top m */
+         #pragma omp parallel for schedule(dynamic)
+         for (int64_t iHit = 0; iHit < tophits.m; iHit++) {
++            guarded([&] {
+             if (allhits[iHit].i < 0) {
+-                continue;
++                return;
+             }
+             int64_t iNode = allhits[iHit].j;
+             assert(iNode >= 0);
+             if (parent[iNode] >= 0) {
+-                continue;
++                return;
+             }
+             TopHitsList &l = tophits.topHitsLists[iNode];
+             int64_t nHitsOld = l.hits.size();
+@@ -4516,7 +4559,9 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+             sortSaveBestHits(iNode, uniqueList2, uniqueList2.size(), nNewHits, tophits);
+             /* will update topvisible below */
+             tophits.visible[iNode] = tophits.topHitsLists[iNode].hits[0];
++            });
+         }
++        rethrowFailure();
+ 
+         resetTopVisible(nActive, tophits); /* outside of the parallel phase */
+     }
+@@ -4792,12 +4837,15 @@ AbsNeighbourJoining(void)::uniqueBestHits(int64_t nActive, std::vector<Besthit>
+     {
+         #pragma omp for schedule(dynamic)
+         for (int64_t iHit = 0; iHit < (int64_t) combined.size(); iHit++) {
++            guarded([&] {
+             Besthit &hit = combined[iHit];
+             updateBestHit(nActive, hit, false);
++            });
+         }
+ 
+         #pragma omp master
+         {
++            guarded([&] {
+             psort(combined.begin(), combined.end(), CompareHitsByIJ(), true);
+ 
+             out.reserve(combined.size());
+@@ -4820,20 +4868,24 @@ AbsNeighbourJoining(void)::uniqueBestHits(int64_t nActive, std::vector<Besthit>
+                 out.push_back(hit);
+                 iSavedLast = iHit;
+             }
++            });
+         }
+         #pragma omp barrier
+ 
+         /* Then do any updates to the criterion or the distances in parallel */
+         #pragma omp for schedule(dynamic)
+         for (int64_t iHit = 0; iHit < (int64_t) out.size(); iHit++) {
++            guarded([&] {
+             Besthit &hit = out[iHit];
+             if (hit.dist < 0.0) {
+                 setDistCriterion(nActive, hit);
+             } else {
+                 setCriterion(nActive, hit);
+             }
++            });
+         }
+     }
++    rethrowFailure();
+ }
+ 
+ 
+@@ -4933,29 +4985,36 @@ MLQuartetNNI(Profile *profiles4[4], double criteria[3], numeric_t len[5], bool b
+             {
+                 #pragma omp section
+                 {
++                    guarded([&] {
+                     criteria[ABvsCD] = MLQuartetOptimize(*profiles4[0], *profiles4[1], *profiles4[2], *profiles4[3],
+                                                          lenABvsCD, nullptr,  /*site_likelihoods*/nullptr)
+                                        - penalty[ABvsCD];    /* subtract penalty b/c we are trying to maximize log lk */
++                    });
+                 }
+ 
+                 #pragma omp section
+                 {
++                    guarded([&] {
+                     if (bConsiderAC) {
+                         criteria[ACvsBD] = MLQuartetOptimize(*profiles4[0], *profiles4[2], *profiles4[1], *profiles4[3],
+                                                              lenACvsBD, nullptr, /*site_likelihoods*/nullptr)
+                                            - penalty[ACvsBD];
+                     }
++                    });
+                 }
+ 
+                 #pragma omp section
+                 {
++                    guarded([&] {
+                     if (bConsiderAD) {
+                         criteria[ADvsBC] = MLQuartetOptimize(*profiles4[0], *profiles4[3], *profiles4[2], *profiles4[1],
+                                                              lenADvsBC, nullptr, /*site_likelihoods*/nullptr)
+                                            - penalty[ADvsBC];
+                     }
++                    });
+                 }
+             }
++            rethrowFailure();
+         }/* end parallel sections */
+ 
+         if (options.mlAccuracy < 2) {
+@@ -5089,12 +5148,14 @@ AbsNeighbourJoining(void)::optimizeAllBranchLengths() {
+ 
+         #pragma omp parallel
+         {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2(maxnodes);
++            std::vector<std::unique_ptr<Profile>> upProfiles2;
++            guarded([&] { upProfiles2.resize(maxnodes); });
+             int64_t iDoneT = 0;
+             #pragma omp for schedule(static, 1)
+             for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
++                guarded([&] {
+                 if (subtrees[s] == -1) {
+-                    continue;
++                    return;
+                 }
+                 copyUpProfile(upProfiles.data(), upProfiles2.data(), subtrees[s]);
+                 for (int i = 0; i < child[subtrees[s]].nChild; i++) {
+@@ -5105,9 +5166,11 @@ AbsNeighbourJoining(void)::optimizeAllBranchLengths() {
+                 {
+                     moveUpProfile(upProfiles2.data(), upProfiles.data(), subtrees[s]);
+                 }
++                });
+             }
+ 
+         }
++        rethrowFailure();
+     }
+ 
+     int64_t iDoneT = 0;
+@@ -5183,18 +5246,24 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
+         #pragma omp parallel
+         {
+             double loglk2 = 0.0;
+-            std::vector<double> site_likelihood2 = site_likelihood;
+-            std::vector<double> site_loglk2(site_loglk != nullptr ? nPos : 0, 0.0);
++            std::vector<double> site_likelihood2;
++            std::vector<double> site_loglk2;
++            guarded([&] {
++                site_likelihood2 = site_likelihood;
++                site_loglk2.assign(site_loglk != nullptr ? nPos : 0, 0.0);
++            });
+             for (auto &level: traverse) {
+                 #pragma omp for schedule(static, 1)
+                 for (int64_t i = 0; i < (int64_t) level.size(); i++) {
++                    guarded([&] {
+                     int64_t node = level[i];
+                     loglk2 += traverseTreeLogLk(node, site_likelihood2, site_loglk2.data());
+-
++                    });
+                 }
+             }
+             #pragma omp critical
+             {
++                guarded([&] {
+                 loglk += loglk2;
+                 if (!site_likelihood.empty()) {
+                     for (int64_t i = 0; i < nPos; i++) {
+@@ -5202,8 +5271,10 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
+                         site_loglk[i] += site_loglk2[i];
+                     }
+                 }
++                });
+             }
+         }
++        rethrowFailure();
+     } else {
+         std::vector<ibool> traversal(maxnodes, false);
+         int64_t node = root;
+@@ -6085,7 +6156,7 @@ AbsNeighbourJoining(int64_t)::DoNNI(int64_t iRound, int64_t nRounds, bool useML,
+ 
+     auto showlog = [&](int64_t &iDone2, int64_t &nNNIThisRound2, double &dMaxDelta2) {
+         #pragma omp critical
+-        {
++        guarded([&] {
+             iDone += iDone2;
+             iDone2 = 0;
+             if (dMaxDelta2 > dMaxDelta) {
+@@ -6105,7 +6176,7 @@ AbsNeighbourJoining(int64_t)::DoNNI(int64_t iRound, int64_t nRounds, bool useML,
+                 buf += strformat(" (max delta %.3f)", dMaxDelta);
+             }
+             progressReport.print(buf, iRound + 1, nRounds, iDone + 1, (int64_t) (maxnode - nSeqs));
+-        }
++        });
+     };
+ 
+     std::vector<std::unique_ptr<Profile>> upProfiles(maxnodes);
+@@ -6121,16 +6192,18 @@ AbsNeighbourJoining(int64_t)::DoNNI(int64_t iRound, int64_t nRounds, bool useML,
+ 
+         #pragma omp parallel
+         {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2(maxnodes);
++            std::vector<std::unique_ptr<Profile>> upProfiles2;
++            guarded([&] { upProfiles2.resize(maxnodes); });
+             int64_t iDone2 = 0;
+             double dMaxDelta2 = 0.0;
+             int64_t nNNIThisRound2 = 0;
+ 
+             #pragma omp for schedule(static, 1)
+             for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
++                guarded([&] {
+                 int64_t subtreeRoot = subtrees[s];
+                 if (subtreeRoot == -1) {
+-                    continue;
++                    return;
+                 }
+                 std::vector<int64_t> branchRoots;
+                 copyUpProfile(upProfiles.data(), upProfiles2.data(), subtreeRoot);
+@@ -6155,6 +6228,7 @@ AbsNeighbourJoining(int64_t)::DoNNI(int64_t iRound, int64_t nRounds, bool useML,
+                         moveUpProfile(upProfiles2.data(), upProfiles.data(), children);
+                     }
+                 }
++                });
+             }
+ 
+             #pragma omp critical
+@@ -6166,6 +6240,7 @@ AbsNeighbourJoining(int64_t)::DoNNI(int64_t iRound, int64_t nRounds, bool useML,
+             }
+         }
+         lockedNodes.resize(0);
++        rethrowFailure();
+     }
+ 
+     int64_t iDone2 = 0;
+@@ -6358,18 +6433,22 @@ AbsNeighbourJoining(void)::SPR(int64_t iRound, int64_t nRounds) {
+ 
+         #pragma omp parallel
+         {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2(maxnodes);
++            std::vector<std::unique_ptr<Profile>> upProfiles2;
++            guarded([&] { upProfiles2.resize(maxnodes); });
+ 
+             #pragma omp for schedule(static, 1)
+             for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
++                guarded([&] {
+                 if (subtrees[s] == -1) {
+-                    continue;
++                    return;
+                 }
+                 for (int i = 0; i < child[s].nChild; i++) {
+                     traverseSPR(iDone, iRound, nRounds, upProfiles2.data(), traversal, child[s].child[i], last_tot_len);
+                 }
++                });
+             }
+         }
++        rethrowFailure();
+ 
+         for (int64_t node: subtrees) {
+             if (node == -1) {
+@@ -6582,11 +6661,13 @@ AbsNeighbourJoining(void)::updateBranchLengths() {
+ 
+         #pragma omp parallel
+         {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2(maxnodes);
++            std::vector<std::unique_ptr<Profile>> upProfiles2;
++            guarded([&] { upProfiles2.resize(maxnodes); });
+             #pragma omp for schedule(static, 1)
+             for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
++                guarded([&] {
+                 if (subtrees[s] == -1) {
+-                    continue;
++                    return;
+                 }
+                 copyUpProfile(upProfiles.data(), upProfiles2.data(), subtrees[s]);
+                 traverseUpdateBranchLengths(subtrees[s], upProfiles2.data(), traversal);
+@@ -6594,8 +6675,10 @@ AbsNeighbourJoining(void)::updateBranchLengths() {
+                 {
+                     moveUpProfile(upProfiles2.data(), upProfiles.data(), subtrees[s]);
+                 }
++                });
+             }
+         }
++        rethrowFailure();
+     }
+ 
+     traverseUpdateBranchLengths(root, upProfiles.data(), traversal);
+@@ -6619,10 +6702,11 @@ AbsNeighbourJoining(double)::treeLength(bool recomputeProfiles) {
+                     #pragma omp for schedule(static, 1)
+                     for (int64_t i = 0; i < (int64_t) level.size(); i++) {
+                         int64_t node = level[i];
+-                        traverseTreeLength(node);
++                        guarded([&] { traverseTreeLength(node); });
+                     }
+                 }
+             }
++            rethrowFailure();
+         } else {
+             std::vector<ibool> traversal(maxnodes, false);
+             int64_t node = root;
+@@ -6769,12 +6853,14 @@ AbsNeighbourJoining(void)::testSplitsMinEvo(SplitCount &splitcount) {
+ 
+         #pragma omp parallel
+         {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2(maxnodes);
++            std::vector<std::unique_ptr<Profile>> upProfiles2;
++            guarded([&] { upProfiles2.resize(maxnodes); });
+             SplitCount splitcount2 = splitcount;
+             #pragma omp for schedule(static, 1)
+             for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
++                guarded([&] {
+                 if (subtrees[s] == -1) {
+-                    continue;
++                    return;
+                 }
+                 copyUpProfile(upProfiles.data(), upProfiles2.data(), subtrees[s]);
+                 traverseTestSplitsMinEvo(subtrees[s], splitcount2, upProfiles2.data(), traversal);
+@@ -6782,6 +6868,7 @@ AbsNeighbourJoining(void)::testSplitsMinEvo(SplitCount &splitcount) {
+                 {
+                     moveUpProfile(upProfiles2.data(), upProfiles.data(), subtrees[s]);
+                 }
++                });
+             }
+ 
+             #pragma omp critical
+@@ -6796,6 +6883,7 @@ AbsNeighbourJoining(void)::testSplitsMinEvo(SplitCount &splitcount) {
+                                                                splitcount.dWorstDeltaUnconstrained);
+             }
+         }
++    rethrowFailure();
+     }
+ 
+     traverseTestSplitsMinEvo(root, splitcount, upProfiles.data(), traversal);
+@@ -6822,13 +6910,15 @@ AbsNeighbourJoining(void)::testSplitsML(SplitCount &splitcount) {
+ 
+         #pragma omp parallel
+         {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2(maxnodes);
++            std::vector<std::unique_ptr<Profile>> upProfiles2;
++            guarded([&] { upProfiles2.resize(maxnodes); });
+             SplitCount splitcount2 = splitcount;
+             int64_t iDoneT = 0;
+             #pragma omp for schedule(static, 1)
+             for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
++                guarded([&] {
+                 if (subtrees[s] == -1) {
+-                    continue;
++                    return;
+                 }
+                 copyUpProfile(upProfiles.data(), upProfiles2.data(), subtrees[s]);
+                 traverseTestSplitsML(iDone, iDoneT, subtrees[s], splitcount2, col, upProfiles2.data(), traversal);
+@@ -6836,6 +6926,7 @@ AbsNeighbourJoining(void)::testSplitsML(SplitCount &splitcount) {
+                 {
+                     moveUpProfile(upProfiles2.data(), upProfiles.data(), subtrees[s]);
+                 }
++                });
+             }
+ 
+             #pragma omp critical
+@@ -6850,6 +6941,7 @@ AbsNeighbourJoining(void)::testSplitsML(SplitCount &splitcount) {
+                                                                splitcount.dWorstDeltaUnconstrained);
+             }
+         }
++    rethrowFailure();
+     }
+ 
+     int64_t iDoneT = 0;
+@@ -6903,22 +6995,29 @@ AbsNeighbourJoining(inline void)::traverseTestSplitsML(int64_t &iDone, int64_t &
+                 #pragma omp section
+                 {
+                     /* Lengths are already optimized for ABvsCD */
++                    guarded([&] {
+                     loglk[ABvsCD] = MLQuartetLogLk(*profiles4[0], *profiles4[1], *profiles4[2], *profiles4[3],
+                                                    lenABvsCD, &site_likelihoods[ABvsCD * nPos]);
++                    });
+                 }
+                 #pragma omp section
+                 {
++                    guarded([&] {
+                     loglk[ACvsBD] = MLQuartetOptimize(*profiles4[0], *profiles4[2], *profiles4[1], *profiles4[3],
+                                                       lenACvsBD, /*pStarTest*/nullptr,
+                                                       &site_likelihoods[ACvsBD * nPos]);
++                    });
+                 }
+                 #pragma omp section
+                 {
++                    guarded([&] {
+                     loglk[ADvsBC] = MLQuartetOptimize(*profiles4[0], *profiles4[3], *profiles4[2], *profiles4[1],
+                                                       lenADvsBC, /*pStarTest*/nullptr,
+                                                       &site_likelihoods[ADvsBC * nPos]);
++                    });
+                 }
+             }
++            rethrowFailure();
+         } else {
+             /* Lengths are already optimized for ABvsCD */
+             loglk[ABvsCD] = MLQuartetLogLk(*profiles4[0], *profiles4[1], *profiles4[2], *profiles4[3],
+diff --git a/src/Utils.h b/src/Utils.h
+index 3f3fd99..1de64d6 100644
+--- a/src/Utils.h
++++ b/src/Utils.h
+@@ -206,6 +206,9 @@ namespace veryfasttree {
+                             std::chrono::duration_cast<std::chrono::milliseconds>(timeNow - clockStart).count());
+ 
+             if (step > 100 || verbose > 1) {
++                /* A line that fails to print is dropped: the threads print inside OpenMP critical constructs, which
++                 * no exception may leave. */
++                try {
+                 #ifdef VERYFASTTREE_LIBRARY
+                 /* The library writes whole lines to std::clog: the stderr of the program that calls it is no
+                  * progress display. */
+@@ -222,6 +225,8 @@ namespace veryfasttree {
+                 } else {
+                     out << "   \r" << std::flush;
+                 }
++                } catch (...) {
++                }
+                 timeLast = timeNow;
+             }
+         }
+diff --git a/src/VeryFastTree.cpp b/src/VeryFastTree.cpp
+index 87a664c..501289d 100644
+--- a/src/VeryFastTree.cpp
++++ b/src/VeryFastTree.cpp
+@@ -2,6 +2,7 @@
+ #include "VeryFastTree.h"
+ #include "Utils.h"
+ #include "Debug.h"
++#include "Failure.h"
+ #include "operations/BasicOperations.h"
+ 
+ extern template class veryfasttree::VeyFastTreeImpl<float, veryfasttree::BasicOperations>;
+@@ -264,6 +265,7 @@ void VeryFastTree::configOpenMP() {
+ }
+ 
+ void VeryFastTree::run(std::istream &in, std::ostream &out, std::ostream &log) {
++    resetFailure();
+     settings(log);
+     configOpenMP();
+ 

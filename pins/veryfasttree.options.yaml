@@ -1,0 +1,1174 @@
+# The options of VeryFastTree at the commit of pins/veryfasttree.yaml: the reference for exposing an
+# option through tt_veryfasttree.h. Each option names its upstream flag, type, range, default, and
+# whether the shim passes it (in_process: shim) or rejects it (rejected), with the range that the shim
+# and the parser of the program (cli() of main.cpp, CLI11 1.7.1) check. The parser runs the option
+# callbacks in the order of their definition in cli(), not in the order of the command line.
+tool: "veryfasttree"
+upstream:
+  repository: "https://github.com/citiususc/veryfasttree"
+  commit: "518a3b57f46f84671a515587434d88011512e4a3"
+  version: "4.0.5"
+sources:
+  - "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L42-536  (cli(): options, checks, defaults)"
+  - "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/src/Options.h  (option fields and their defaults)"
+  - "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/src/VeryFastTree.cpp#L44-L132  (settings(): options that change other options)"
+options:
+  - name: "alignment"
+    upstream: "[protein_alignment] (positional)"
+    category: "input"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: "Standard input."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim passes the alignment as FASTA text in memory; a positional token is rejected."
+    deprecated: false
+    description: "Alignment in NEXUS, FASTA, FASTQ, or interleaved PHYLIP format, also compressed with zlib or bzip2."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L78-L80"
+  - name: "output_tree"
+    upstream: "-out"
+    category: "output"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: "Standard output."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: the archive returns the tree and sends the log to the log callback."
+    deprecated: false
+    description: "Write the tree to this file."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L85-L87"
+  - name: "n_alignments"
+    upstream: "-n"
+    category: "input"
+    relevance: "unrelated"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 1
+    maximum: null
+    default: 1
+    default_note: null
+    applies_when: "Interleaved PHYLIP only."
+    in_process: "rejected"
+    in_process_note: "One tree per call."
+    deprecated: false
+    description: "Read several alignments and write one tree per line."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L89-L92"
+  - name: "nucleotide"
+    upstream: "-nt"
+    category: "data_type"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: "Protein without the flag."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Required by the shim."
+    deprecated: false
+    description: "Read the alignment as nucleotides."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L94-L97"
+  - name: "start_tree"
+    upstream: "-intree"
+    category: "start_tree"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Read the start tree from a Newick file (or * or *name for a NEXUS trees block)."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L99-L103"
+  - name: "start_tree_for_all"
+    upstream: "-intree1"
+    category: "start_tree"
+    relevance: "unrelated"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Read the same start tree for each alignment."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L105-L109"
+  - name: "verbose"
+    upstream: "-verbose"
+    category: "logging"
+    relevance: "environment"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: 1
+    default_note: "Set to 1 with more than 1 thread."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim keeps verbosity 1."
+    deprecated: false
+    description: "Level of detail of the log."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L111-L112"
+  - name: "quiet"
+    upstream: "-quiet"
+    category: "logging"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The log goes to the log callback."
+    deprecated: false
+    description: "Write no progress and no settings."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L114-L119"
+  - name: "progress"
+    upstream: "-nopr"
+    category: "logging"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: true
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The log goes to the log callback."
+    deprecated: false
+    description: "Write no progress lines."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L121-L123"
+  - name: "log_file"
+    upstream: "-log"
+    category: "logging"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Save intermediate trees and per-site rates to a file."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L125-L128"
+  - name: "quote_names"
+    upstream: "-quote"
+    category: "input"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: "FASTA input only."
+    in_process: "rejected"
+    in_process_note: "The shim checks the names and writes them unquoted."
+    deprecated: false
+    description: "Allow spaces and other characters in names and quote them in the tree."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L130-L134"
+  - name: "make_matrix"
+    upstream: "-makematrix"
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The archive builds trees."
+    deprecated: false
+    description: "Print a distance matrix in place of a tree."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L151-L152"
+  - name: "raw_distances"
+    upstream: "-rawdist"
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: "Minimum-evolution phase only."
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "Uncorrected distances (%different for nucleotides) in place of Jukes-Cantor."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L154-L155"
+  - name: "distance_matrix"
+    upstream: "-matrix"
+    category: "model"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Read a distance matrix from files with this prefix."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L157-L158"
+  - name: "nomatrix"
+    upstream: "-nomatrix"
+    category: "model"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: "Always without a matrix for nucleotides."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "No effect for nucleotides."
+    deprecated: false
+    description: "Use %different as the uncorrected distance."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L160-L162"
+  - name: "pseudocount_weight"
+    upstream: "-pseudo"
+    category: "model"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    minimum: 0.0
+    maximum: null
+    default: 0.0
+    default_note: "0 is off; the parser reads the value only when the token -pseudo is present."
+    applies_when: "Minimum-evolution distances."
+    in_process: "shim"
+    in_process_note: "Finite decimal number; the parser checks >= 0."
+    deprecated: false
+    description: "Pseudocount weight for sequences with little overlap."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L165-L176"
+  - name: "nni_rounds"
+    upstream: "-nni"
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: "-1: 4*log2(N) rounds (N unique sequences); other values below 1: none, and 0 also sets -spr 0."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Any int; the parser checks nothing."
+    deprecated: false
+    description: "Rounds of minimum-evolution NNIs."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L189"
+  - name: "spr_rounds"
+    upstream: "-spr"
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: 2
+    default_note: "Values below 1: none."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Any int; the parser checks nothing."
+    deprecated: false
+    description: "Rounds of minimum-evolution SPRs."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L190"
+  - name: "noml"
+    upstream: "-noml"
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; -mlnni and -mllen, defined later, win."
+    deprecated: false
+    description: "No maximum-likelihood NNIs (the help text of the program describes -nome)."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L192-L196"
+  - name: "spr_length"
+    upstream: "-sprlength"
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: 1000
+    default: 10
+    default_note: "Values below 1 skip the SPR moves."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "The shim stops at 1000: VeryFastTree allocates steps per thread in proportion and computes the value + 1 as int."
+    deprecated: false
+    description: "Longest SPR move."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L198-L199"
+  - name: "ml_nni_rounds"
+    upstream: "-mlnni"
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: "-1: 2*log2(N) rounds; other values below 1: none."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Any int; the parser checks nothing."
+    deprecated: false
+    description: "Rounds of maximum-likelihood NNIs."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L201-L202"
+  - name: "ml_accuracy"
+    upstream: "-mlacc"
+    category: "search"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 1
+    maximum: null
+    default: 1
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Whole number; the parser checks >= 1."
+    deprecated: false
+    description: "Optimization rounds of the 5 branches per NNI."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L204-L206"
+  - name: "ml_lengths"
+    upstream: "-mllen"
+    category: "branch_lengths"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; sets -mlnni 0."
+    deprecated: false
+    description: "ML branch lengths without ML NNIs."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L208-L213"
+  - name: "approximate_posteriors"
+    upstream: "-approxml"
+    category: "speed"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: "Protein only."
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: the archive builds nucleotide trees (-nt is required)."
+    deprecated: false
+    description: "Approximate posteriors for amino acids (alias -mlapprox)."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L215-L218"
+  - name: "slow_nni"
+    upstream: "-slownni"
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "No skipping of unchanged subtrees in NNIs."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L220-L223"
+  - name: "lg"
+    upstream: "-lg"
+    category: "model"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: "Protein only."
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: the archive builds nucleotide trees (-nt is required)."
+    deprecated: false
+    description: "LG model for amino acids."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L228-L230"
+  - name: "wag"
+    upstream: "-wag"
+    category: "model"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: "Protein only."
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: the archive builds nucleotide trees (-nt is required)."
+    deprecated: false
+    description: "WAG model for amino acids."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L232-L234"
+  - name: "gtr"
+    upstream: "-gtr"
+    category: "model"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: "Jukes-Cantor without it."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "GTR model."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L236-L238"
+  - name: "gtr_rates"
+    upstream: "-gtrrates"
+    category: "model"
+    relevance: "build"
+    type: "list"
+    items: "number"
+    values: null
+    minimum: 1e-05
+    maximum: null
+    default: null
+    default_note: "Rates start at 1 in the shim (uninitialized in the program) and are optimized with -gtr; with the option they stay fixed."
+    applies_when: "6 values: ac ag at cg ct gt."
+    in_process: "shim"
+    in_process_note: "Finite decimal numbers; the parser checks each >= 1e-5. Implies -gtr."
+    deprecated: false
+    description: "Fixed GTR rates."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L240-L249"
+  - name: "gtr_frequencies"
+    upstream: "-gtrfreq"
+    category: "frequencies"
+    relevance: "build"
+    type: "list"
+    items: "number"
+    values: null
+    minimum: 1e-05
+    maximum: null
+    default: null
+    default_note: "Frequencies are 0.25 in the shim (uninitialized in the program)."
+    applies_when: "4 values: A C G T."
+    in_process: "shim"
+    in_process_note: "Finite decimal numbers; the parser checks each >= 1e-5, then sums the first 4 GTR rates in place of the frequencies, fails unless that sum is within 0.01 of 1, and divides the frequencies by it. Implies -gtr."
+    deprecated: false
+    description: "Fixed GTR frequencies."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L251-L268"
+  - name: "rate_categories"
+    upstream: "-cat"
+    category: "rates"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 1
+    maximum: 1000
+    default: 20
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "The shim stops at 1000: VeryFastTree allocates per site and category."
+    deprecated: false
+    description: "Rate categories of the CAT model."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L270-L271"
+  - name: "nocat"
+    upstream: "-nocat"
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; wins over -cat."
+    deprecated: false
+    description: "1 rate category."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L273-L275"
+  - name: "transition_matrix"
+    upstream: "-trans"
+    category: "model"
+    relevance: "unrelated"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: "Protein only."
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Read an amino acid transition matrix."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L277-L283"
+  - name: "gamma"
+    upstream: "-gamma"
+    category: "rates"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: "More than 1 category and an ML phase."
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "Report the discrete gamma likelihood and rescale the lengths."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L285-L293"
+  - name: "nome"
+    upstream: "-nome"
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; sets -nni 0 and -spr 0."
+    deprecated: false
+    description: "No minimum-evolution NNIs and SPRs."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L306-L310"
+  - name: "nosupport"
+    upstream: "-nosupport"
+    category: "support"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Required by the shim."
+    deprecated: false
+    description: "No support values."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L312-L314"
+  - name: "support_resamples"
+    upstream: "-boot"
+    category: "support"
+    relevance: "report"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: 1000
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: the archive computes no support values (-nosupport is required)."
+    deprecated: false
+    description: "Resamples of the support values."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L316"
+  - name: "noboot"
+    upstream: "-noboot"
+    category: "support"
+    relevance: "report"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Same as -nosupport, which the shim requires."
+    deprecated: false
+    description: "No support values."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L318-L321"
+  - name: "seed"
+    upstream: "-seed"
+    category: "random"
+    relevance: "unrelated"
+    type: "integer"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: "The time; the option has no effect: VeryFastTree 4.0.5 never seeds its generator, which starts at 314159."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Without support values VeryFastTree draws no random numbers; the request seed is not used."
+    deprecated: false
+    description: "Seed of the random number generator."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L323"
+  - name: "slow"
+    upstream: "-slow"
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; excludes -fastest; writes each join to the log."
+    deprecated: false
+    description: "Exhaustive neighbor joining."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L333-L337"
+  - name: "fastest"
+    upstream: "-fastest"
+    category: "search"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; sets -refresh 0.5 and -2nd."
+    deprecated: false
+    description: "Search only the visible set."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L339-L348"
+  - name: "top"
+    upstream: "-top"
+    category: "speed"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: true
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Default; resets -topm below 0.01 to 1."
+    deprecated: false
+    description: "Use the top-hits heuristic."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L356-L361"
+  - name: "notop"
+    upstream: "-notop"
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "No top-hits heuristic."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L363-L367"
+  - name: "top_hits_multiplier"
+    upstream: "-topm"
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: 1.0
+    default_note: "Values <= 0 turn the heuristic off."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Finite decimal number; the parser checks nothing."
+    deprecated: false
+    description: "Top-hit list size factor of sqrt(N)."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L369-L374"
+  - name: "top_hits_close"
+    upstream: "-close"
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    minimum: 0.0
+    maximum: 1.0
+    default: null
+    default_note: "log2(N)/(log2(N)+2)."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Always rejected by the parser: its check reads the old value -1 before the parser stores the new one."
+    deprecated: false
+    description: "Close neighbor heuristic."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L376-L385"
+  - name: "top_hits_refresh"
+    upstream: "-refresh"
+    category: "speed"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: 0.8
+    default_note: "0.5 with -fastest."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Finite decimal number; the parser checks the old value, so it takes any value unless the top-hits heuristic is off."
+    deprecated: false
+    description: "Refresh the top hits below this fraction."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L387-L399"
+  - name: "second_level_top_hits"
+    upstream: "-2nd | -no2nd"
+    category: "speed"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: "On with -fastest; off with more than 1 thread."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "2nd-level top hits."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L402-L408"
+  - name: "join_weighting"
+    upstream: "-nj | -bionj"
+    category: "start_tree"
+    relevance: "build"
+    type: "enum"
+    items: null
+    values:
+      - value: "nj"
+        description: "unweighted joins (default)"
+      - value: "bionj"
+        description: "weighted joins"
+    minimum: null
+    maximum: null
+    default: "nj"
+    default_note: null
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given."
+    deprecated: false
+    description: "Join weighting."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L413-L419"
+  - name: "constraints"
+    upstream: "-constraints"
+    category: "constraints"
+    relevance: "build"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Read topology constraints from an alignment."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L424-L427"
+  - name: "constraint_weight"
+    upstream: "-constraintWeight"
+    category: "constraints"
+    relevance: "build"
+    type: "number"
+    items: null
+    values: null
+    minimum: 0.0
+    maximum: null
+    default: 100.0
+    default_note: null
+    applies_when: "With -constraints."
+    in_process: "rejected"
+    in_process_note: "Needs -constraints."
+    deprecated: false
+    description: "Weight of the constraints."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L429-L432"
+  - name: "threads"
+    upstream: "-threads"
+    category: "threads"
+    relevance: "environment"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 1
+    maximum: null
+    default: 1
+    default_note: "OMP_NUM_THREADS when set."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The request sets the thread count; the shim ignores OMP_NUM_THREADS."
+    deprecated: false
+    description: "Thread count."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L436-L441"
+  - name: "threads_level"
+    upstream: "-threads-level"
+    category: "threads"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 0
+    maximum: 4
+    default: 3
+    default_note: null
+    applies_when: "More than 1 thread."
+    in_process: "shim"
+    in_process_note: "Whole number; the parser checks 0 to 4."
+    deprecated: false
+    description: "Degree of parallelization."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L443-L453"
+  - name: "threads_mode"
+    upstream: "-threads-mode"
+    category: "threads"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 0
+    maximum: 1
+    default: 1
+    default_note: "1: deterministic."
+    applies_when: "More than 1 thread."
+    in_process: "shim"
+    in_process_note: "Whole number; the parser checks 0 or 1. 0 can change the tree on each call."
+    deprecated: false
+    description: "Deterministic or faster non-deterministic parallelization."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L455-L460"
+  - name: "partitioning_window"
+    upstream: "-threads-ptw"
+    category: "threads"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 10
+    maximum: null
+    default: 50
+    default_note: null
+    applies_when: "Tree partitioning (levels 2 to 4)."
+    in_process: "shim"
+    in_process_note: "Whole number; the parser checks >= 10."
+    deprecated: false
+    description: "Partitioning tendency window."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L462-L468"
+  - name: "threads_verbose"
+    upstream: "-threads-verbose"
+    category: "logging"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Logging only."
+    deprecated: false
+    description: "Log the subtrees of the threads."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L470-L472"
+  - name: "double_precision"
+    upstream: "-double-precision"
+    category: "other"
+    relevance: "build"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: "Single precision: minimum branch length 5e-4."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Passed as given; both precisions are in the archive."
+    deprecated: false
+    description: "Double precision arithmetic."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L475-L478"
+  - name: "extension"
+    upstream: "-ext"
+    category: "speed"
+    relevance: "environment"
+    type: "enum"
+    items: null
+    values:
+      - value: "AUTO"
+        description: "SSE3 on x86_64, NONE elsewhere"
+      - value: "NONE"
+        description: ""
+      - value: "SSE"
+        description: ""
+      - value: "SSE3"
+        description: ""
+      - value: "AVX"
+        description: ""
+      - value: "AVX2"
+        description: ""
+      - value: "AVX512"
+        description: ""
+      - value: "CUDA"
+        description: ""
+    minimum: null
+    maximum: null
+    default: "AUTO"
+    default_note: "AVX code is not compiled at the x86-64-v2 baseline."
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The archive keeps AUTO."
+    deprecated: false
+    description: "Vector extension."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L480-L483"
+  - name: "fast_exp"
+    upstream: "-fastexp"
+    category: "speed"
+    relevance: "build"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 0
+    maximum: 3
+    default: 0
+    default_note: "2 and 3 have no range clamping."
+    applies_when: null
+    in_process: "shim"
+    in_process_note: "Whole number; the parser checks 0 to 3."
+    deprecated: false
+    description: "Implementation of exp()."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L485-L492"
+  - name: "disk_computing"
+    upstream: "-disk-computing"
+    category: "other"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Store data in memory-mapped files."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L494-L498"
+  - name: "disk_computing_path"
+    upstream: "-disk-computing-path"
+    category: "other"
+    relevance: "environment"
+    type: "path"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Folder of the memory-mapped files."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L500-L502"
+  - name: "disk_dynamic_computing"
+    upstream: "-disk-dynamic-computing"
+    category: "other"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Store dynamic data in files too."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L504-L509"
+  - name: "disk_dynamic_limit"
+    upstream: "-disk-dynamic-limit"
+    category: "other"
+    relevance: "environment"
+    type: "integer"
+    items: null
+    values: null
+    minimum: 1
+    maximum: null
+    default: null
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "The shim rejects the option: it reads or writes a file."
+    deprecated: false
+    description: "Limit of mapped files."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L511-L516"
+  - name: "relative_progress"
+    upstream: "-relative-progress"
+    category: "logging"
+    relevance: "environment"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Logging only."
+    deprecated: false
+    description: "Relative times in progress lines."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L518-L520"
+  - name: "logdist"
+    upstream: "-logdist"
+    category: "model"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: true
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "No effect; its check captures a dangling reference."
+    deprecated: true
+    description: "Obsolete."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L524-L525"
+  - name: "exact_posteriors"
+    upstream: "-exactml"
+    category: "speed"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: true
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "No effect (alias -mlexact)."
+    deprecated: true
+    description: "Obsolete."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L527-L531"
+  - name: "expert"
+    upstream: "-expert"
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Prints the help."
+    deprecated: false
+    description: "Show all options."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L535"
+  - name: "help"
+    upstream: "-h"
+    category: "other"
+    relevance: "unrelated"
+    type: "boolean"
+    items: null
+    values: null
+    minimum: null
+    maximum: null
+    default: false
+    default_note: null
+    applies_when: null
+    in_process: "rejected"
+    in_process_note: "Prints the help."
+    deprecated: false
+    description: "Show the common options (also -help, --help)."
+    source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L77"

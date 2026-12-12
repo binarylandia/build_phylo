@@ -1,0 +1,60 @@
+Each run starts the random number generator from its initial state.
+
+The random number generator of Knuth.cpp keeps its state in globals and
+seeds itself with 314159 at its first use, because VeryFastTree 4.0.5 never
+calls ran_start() (its -seed option has no effect). The second run in a
+process would continue the stream of the first. VeryFastTree::run() resets the
+generator, so each run draws the numbers of a new program.
+
+Upstream: not submitted.
+On a version bump: check whether -seed reaches ran_start(), and whether
+Knuth.cpp has more state than ran_arr_ptr.
+
+diff --git a/src/Knuth.cpp b/src/Knuth.cpp
+index 3b4bd70..659e3eb 100644
+--- a/src/Knuth.cpp
++++ b/src/Knuth.cpp
+@@ -106,6 +106,10 @@ long ran_arr_cycle()
+ 
+ /* end of code from Knuth */
+ 
++void veryfasttree::knuth_reset() {
++    ran_arr_ptr = &ran_arr_dummy;
++}
++
+ double veryfasttree::knuth_rand() {
+     return(9.31322574615479e-10 * ran_arr_next()); /* multiply by 2**-30 */
+ }
+diff --git a/src/Knuth.h b/src/Knuth.h
+index dbdf475..66ab5b3 100644
+--- a/src/Knuth.h
++++ b/src/Knuth.h
+@@ -6,5 +6,8 @@ namespace veryfasttree {
+ 
+     double knuth_rand();
+ 
++    /* Start the random number generator again from its initial state, which it has at the start of the program. */
++    void knuth_reset();
++
+ }
+ #endif
+diff --git a/src/VeryFastTree.cpp b/src/VeryFastTree.cpp
+index 501289d..5395eae 100644
+--- a/src/VeryFastTree.cpp
++++ b/src/VeryFastTree.cpp
+@@ -3,6 +3,7 @@
+ #include "Utils.h"
+ #include "Debug.h"
+ #include "Failure.h"
++#include "Knuth.h"
+ #include "operations/BasicOperations.h"
+ 
+ extern template class veryfasttree::VeyFastTreeImpl<float, veryfasttree::BasicOperations>;
+@@ -266,6 +267,7 @@ void VeryFastTree::configOpenMP() {
+ 
+ void VeryFastTree::run(std::istream &in, std::ostream &out, std::ostream &log) {
+     resetFailure();
++    knuth_reset();
+     settings(log);
+     configOpenMP();
+ 

@@ -1,0 +1,103 @@
+The library keeps every buffer in memory and maps no files.
+
+DiskMemory stores sequences and profiles in memory-mapped files next to a
+path of the options (-disk-computing, -disk-computing-path), with mmap() of
+<sys/mman.h>, which the Windows targets lack (the program links mman-win32 for
+MSVC). With VERYFASTTREE_LIBRARY, DiskMemory includes no file mapping, and its
+constructor throws, which a library call reaches only with the disk computing
+options, which the shim rejects.
+
+Upstream: not submitted.
+On a version bump: check that DiskMemory is still the only code that opens,
+maps, or removes files.
+
+diff --git a/src/Alignment.cpp b/src/Alignment.cpp
+index f3a5333..6b7f739 100644
+--- a/src/Alignment.cpp
++++ b/src/Alignment.cpp
+@@ -5,6 +5,9 @@
+ #include <sstream>
+ #include <unordered_map>
+ #include "HashTable.h"
++#ifndef VERYFASTTREE_LIBRARY
++#include <fcntl.h>
++#endif
+ 
+ using namespace veryfasttree;
+ 
+@@ -27,6 +30,7 @@ void Alignment::readAlignment() {
+             if (!dumpSec) {
+                 dumpSz = seqs.capacity() * (seqs[0].capacity() + 2);
+             }
++            #ifndef VERYFASTTREE_LIBRARY
+             if (!options.inFileName.empty()) {
+                 int f = open(options.inFileName.c_str(), O_RDONLY);
+                 if (f != -1) {
+@@ -34,6 +38,7 @@ void Alignment::readAlignment() {
+                     close(f);
+                 }
+             }
++            #endif
+             if (dumpSz < 1024) {
+                 dumpSz = 1024 * 1024 * 1024 * (size_t) 10;
+             }
+diff --git a/src/DiskMemory.cpp b/src/DiskMemory.cpp
+index 01b5c3f..3aa6f6b 100644
+--- a/src/DiskMemory.cpp
++++ b/src/DiskMemory.cpp
+@@ -3,12 +3,20 @@
+ 
+ #include "Utils.h"
+ #include <cstring>
++#ifndef VERYFASTTREE_LIBRARY
+ #include <fcntl.h>
+ #include <sys/mman.h>
++#endif
+ #include <cerrno>
+ 
+ using namespace veryfasttree;
+ 
++#ifdef VERYFASTTREE_LIBRARY
++/* The library writes no files: it keeps every buffer in memory. */
++DiskMemory::DiskMemory(const std::string &path, const std::string &name, size_t size) : size(size), map(0) {
++    throw std::runtime_error("disk computing is not available in the VeryFastTree library");
++}
++#else
+ DiskMemory::DiskMemory(const std::string &path, const std::string &name, size_t size) : size(size), map(0) {
+     file = path + "-" + name + ".mem";
+     int fd = open(file.c_str(), O_RDWR | O_CREAT, S_IRUSR | S_IWUSR);
+@@ -26,6 +34,7 @@ DiskMemory::DiskMemory(const std::string &path, const std::string &name, size_t
+     close(fd);
+     map = (uintptr_t) mem;
+ }
++#endif
+ 
+ uintptr_t DiskMemory::ptr() {
+     return map;
+@@ -36,10 +45,12 @@ size_t DiskMemory::getSize() {
+ }
+ 
+ DiskMemory::~DiskMemory() {
++#ifndef VERYFASTTREE_LIBRARY
+     if (map != 0) {
+         munmap((void *) map, size);
+     }
+     remove(file.c_str());
++#endif
+ }
+ 
+ size_t DiskMemory::store(size_t offset, std::string &s) {
+diff --git a/src/DiskMemory.h b/src/DiskMemory.h
+index 355010f..6567cf5 100644
+--- a/src/DiskMemory.h
++++ b/src/DiskMemory.h
+@@ -4,9 +4,7 @@
+ #define VERYFASTTREE_DISKMEMORY_H
+ 
+ #include <cstdint>
+-#include <fcntl.h>
+ #include <memory>
+-#include <sys/mman.h>
+ #include <string>
+ 
+ namespace veryfasttree {

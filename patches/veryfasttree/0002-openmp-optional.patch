@@ -1,0 +1,46 @@
+VeryFastTree compiles without OpenMP and runs on the thread of its caller.
+
+VeryFastTree includes <omp.h> and calls the OpenMP functions
+omp_get_num_threads(), omp_get_thread_num(), omp_in_parallel(),
+omp_set_num_threads(), and omp_set_nested() without checking _OPENMP, so it
+compiles only with OpenMP. Without _OPENMP, Utils.h defines these functions for
+a team of one thread, the compiler ignores the OpenMP pragmas, and the code runs
+serially, as the program does with -threads 1.
+
+Upstream: not submitted.
+On a version bump: grep for "omp_" and check that Utils.h defines every OpenMP
+function that the sources call.
+
+diff --git a/src/Utils.h b/src/Utils.h
+index d01e416..9a6570a 100644
+--- a/src/Utils.h
++++ b/src/Utils.h
+@@ -37,7 +37,16 @@ namespace veryfasttree {
+ 
+ #include <chrono>
+ #include "cassert"
++#ifdef _OPENMP
+ #include <omp.h>
++#else
++/* Without OpenMP, the code runs on the thread of the caller as a team of one thread. */
++inline int omp_get_num_threads() { return 1; }
++inline int omp_get_thread_num() { return 0; }
++inline int omp_in_parallel() { return 0; }
++inline void omp_set_num_threads(int) {}
++inline void omp_set_nested(int) {}
++#endif
+ #include <boost/sort/parallel_stable_sort/parallel_stable_sort.hpp>
+ #include <cmath>
+ #include <random>
+diff --git a/src/VeryFastTree.cpp b/src/VeryFastTree.cpp
+index 87600eb..87a664c 100644
+--- a/src/VeryFastTree.cpp
++++ b/src/VeryFastTree.cpp
+@@ -2,7 +2,6 @@
+ #include "VeryFastTree.h"
+ #include "Utils.h"
+ #include "Debug.h"
+-#include <omp.h>
+ #include "operations/BasicOperations.h"
+ 
+ extern template class veryfasttree::VeyFastTreeImpl<float, veryfasttree::BasicOperations>;

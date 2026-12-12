@@ -1,0 +1,60 @@
+The library writes its progress lines and the joins of -slow to std::clog.
+
+ProgressReport writes to std::cerr, and ends a line with a carriage return
+when stderr is a terminal, so a progress display overwrites it;
+exhaustiveNJSearch() (-slow) writes each join to std::cerr. In the library, the
+stderr of the calling program is no progress display: with
+VERYFASTTREE_LIBRARY, both write whole lines to std::clog, the stream of the
+log of the run.
+
+Upstream: not submitted.
+On a version bump: grep for "std::cerr" and "std::cout" in src/ and check that
+the library writes to neither.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index a53af1d..da58a79 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -3680,7 +3680,11 @@ AbsNeighbourJoining(void)::exhaustiveNJSearch(int64_t nActive, Besthit &join) {
+     };
+ 
+     assert (join.i >= 0 && join.j >= 0);
++    #ifdef VERYFASTTREE_LIBRARY
++    std::clog << join.i << " " << join.j << std::endl;
++    #else
+     std::cerr << join.i << " " << join.j << std::endl;
++    #endif
+ }
+ 
+ AbsNeighbourJoining(void)::fastNJSearch(int64_t nActive, std::vector<Besthit> &besthits, Besthit &join) {
+diff --git a/src/Utils.h b/src/Utils.h
+index dcd05cc..3f3fd99 100644
+--- a/src/Utils.h
++++ b/src/Utils.h
+@@ -206,12 +206,21 @@ namespace veryfasttree {
+                             std::chrono::duration_cast<std::chrono::milliseconds>(timeNow - clockStart).count());
+ 
+             if (step > 100 || verbose > 1) {
+-                std::cerr << strformat("%7d.%2.2d seconds: ", (int) (mili / 1000), (int) ((mili % 1000) / 10));
+-                std::cerr << strformat(format, args...);
+-                if (verbose > 1 || !isattyErr()) {
+-                    std::cerr << std::endl;
++                #ifdef VERYFASTTREE_LIBRARY
++                /* The library writes whole lines to std::clog: the stderr of the program that calls it is no
++                 * progress display. */
++                std::ostream &out = std::clog;
++                const bool lineEnd = true;
++                #else
++                std::ostream &out = std::cerr;
++                const bool lineEnd = verbose > 1 || !isattyErr();
++                #endif
++                out << strformat("%7d.%2.2d seconds: ", (int) (mili / 1000), (int) ((mili % 1000) / 10));
++                out << strformat(format, args...);
++                if (lineEnd) {
++                    out << std::endl;
+                 } else {
+-                    std::cerr << "   \r" << std::flush;
++                    out << "   \r" << std::flush;
+                 }
+                 timeLast = timeNow;
+             }
