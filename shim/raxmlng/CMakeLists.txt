@@ -35,16 +35,22 @@ set(RAXMLNG_VERSION "${CMAKE_MATCH_1}")
 
 # The vector kernels of the target and their defines (cmake/simd.cmake of
 # coraxlib): SSE3 on x86_64, SSE3 through sse2neon.h on aarch64, and AVX and
-# AVX2 kernels on x86_64; WebAssembly has the generic kernels only.
+# AVX2 kernels on x86_64; WebAssembly has the generic kernels only. The
+# processor comes from the predefined macros of the compiler, because the
+# cross builds name only the compilers, so CMAKE_SYSTEM_PROCESSOR is the
+# processor of the build machine.
 set(TT_X86_64 OFF)
 set(TT_AARCH64 OFF)
 if(NOT EMSCRIPTEN)
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  include(CheckSymbolExists)
+  check_symbol_exists(__x86_64__ "" TT_COMPILER_X86_64)
+  check_symbol_exists(__aarch64__ "" TT_COMPILER_AARCH64)
+  if(TT_COMPILER_X86_64)
     set(TT_X86_64 ON)
-  elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  elseif(TT_COMPILER_AARCH64)
     set(TT_AARCH64 ON)
   else()
-    message(FATAL_ERROR "No vector kernels for the processor ${CMAKE_SYSTEM_PROCESSOR}")
+    message(FATAL_ERROR "No vector kernels for the target of ${CMAKE_C_COMPILER}")
   endif()
 endif()
 set(simd_definitions "")
@@ -53,6 +59,10 @@ if(TT_X86_64)
 elseif(TT_AARCH64)
   set(simd_definitions HAVE_SSE3 HAVE_SSE2NEON SSE2NEON_SUPPRESS_WARNINGS)
 endif()
+
+# coraxlib compiles into static libraries: no dllexport on Windows
+# (patches/raxmlng/0011).
+add_compile_definitions(CORAX_STATIC)
 
 # Build the RAxML-NG, coraxlib, CPythia, and EBG libraries of one source tree
 # with the given prefix: <prefix>corax (with corax_avx and corax_avx2 on
@@ -116,7 +126,9 @@ function(raxmlng_libraries source_dir prefix)
   add_library(${prefix}raxmlng STATIC ${raxml_sources})
   target_include_directories(${prefix}raxmlng PRIVATE ${corax_includes} "${cpythia_dir}" "${cpythia_dir}/corax"
                              "${ebg_dir}")
-  target_compile_definitions(${prefix}raxmlng PRIVATE ${simd_definitions})
+  # _GNU_SOURCE, which the C++ compilers of Linux define, gives RAxML-NG
+  # asprintf() and M_PI also with the MinGW headers.
+  target_compile_definitions(${prefix}raxmlng PRIVATE _GNU_SOURCE ${simd_definitions})
   set_target_properties(${prefix}raxmlng PROPERTIES CXX_STANDARD 11 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 
   foreach(target corax cpythia ebg raxmlng)

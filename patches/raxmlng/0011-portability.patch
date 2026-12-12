@@ -1,0 +1,346 @@
+RAxML-NG and coraxlib compile for every release target: Linux musl, macOS
+with the libc++ of the 11.1 SDK, Windows with MinGW, aarch64, and WebAssembly.
+
+- CPUID: only x86 includes <cpuid.h> and asks the CPU; elsewhere get_cpuid()
+  reports no features, so ht_enabled() is false instead of reading
+  uninitialized values (aarch64), and WebAssembly compiles.
+- Windows: no getrusage(), posix_memalign(), realpath(), sysconf(), and
+  sysinfo(): the process times and peak memory come from GetProcessTimes() and
+  K32GetProcessMemoryInfo(), the RAM from GlobalMemoryStatusEx(), the online
+  CPUs from std::thread::hardware_concurrency(), and the full path from
+  _fullpath(); xmemalign(), which nothing calls, is left out. The memory sizes
+  are size_t, because unsigned long has 32 bits there.
+- Windows: CORAX_EXPORT is empty when CORAX_STATIC is defined, because a
+  static library exports nothing and dllexport cannot apply to the
+  thread-local corax_errno, corax_errmsg, and corax_hardware.
+- Windows: only Linux pins threads, because std::thread::native_handle() of
+  the libc++ of MinGW is no pthread_t.
+- Windows: create_shuffled() of the stepwise parsimony scaled the draws of
+  corax_random_r(), which reach 2^31 - 1, by RAND_MAX, which is 32767 there,
+  and swapped far outside the array; it scales by 2^31 - 1, the RAND_MAX of
+  glibc, so the order stays the same elsewhere. The largest draw gave an index
+  one past the array on every target; it now gives the last index.
+- std::max() of an unsigned long and a size_t, which differ on Windows.
+- std::hash of the enumerations RateHeterogeneityType and HeuristicType,
+  which C++11 lacks (the libc++ of older macOS SDKs).
+- <ctime> for the time_t of EnergyMonitor.hpp (musl).
+
+The shim CMake defines CORAX_STATIC, and _GNU_SOURCE for RAxML-NG, which
+gives asprintf() and M_PI with the MinGW headers.
+
+Upstream: not submitted.
+On a version bump: build every target; grep src/util/sysutil.cpp for new
+POSIX calls and src/ for std::unordered_* keyed by an enumeration.
+
+diff --git a/libs/coraxlib/src/corax/core/common.h b/libs/coraxlib/src/corax/core/common.h
+index ef8ddf2..c9ee645 100644
+--- a/libs/coraxlib/src/corax/core/common.h
++++ b/libs/coraxlib/src/corax/core/common.h
+@@ -44,7 +44,9 @@
+ #include <sys/sysinfo.h>
+ #endif
+ 
+-#if (defined(__WIN32__) || defined(__WIN64__))
++/* A static library exports nothing; dllexport also cannot apply to the
++ * thread-local variables. */
++#if (defined(__WIN32__) || defined(__WIN64__)) && !defined(CORAX_STATIC)
+ #define CORAX_EXPORT __declspec(dllexport)
+ #else
+ #define CORAX_EXPORT
+diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
+index b61036b..c5ac48e 100644
+--- a/libs/coraxlib/src/corax/util/stepwise.c
++++ b/libs/coraxlib/src/corax/util/stepwise.c
+@@ -85,8 +85,12 @@ static unsigned int *create_shuffled(unsigned int n, unsigned int seed)
+     {
+       int rint;
+       corax_random_r(buf, &rint);
+-      double r = ((double)rint / RAND_MAX);
++      /* corax_random_r() draws from 0 to 2^31 - 1, the RAND_MAX of glibc;
++       * the RAND_MAX of Windows is 32767 */
++      double r = ((double)rint / 2147483647.0);
+       j        = (unsigned int)(r * (i + 1));
++      /* the largest draw gives i + 1, outside the array */
++      if (j > i) j = i;
+ 
+       CORAX_SWAP(x[i], x[j]);
+ 
+diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
+index a2d8fc2..5d9844e 100644
+--- a/src/ParallelContext.cpp
++++ b/src/ParallelContext.cpp
+@@ -123,10 +123,11 @@ void ParallelContext::start_thread(size_t thread_id, size_t local_thread_id,
+   }
+ }
+ 
+-#ifdef _RAXML_PTHREADS
++/* Only Linux pins threads: elsewhere, std::thread::native_handle() need not
++ * be a pthread_t (the Windows threads of libc++). */
++#if defined(_RAXML_PTHREADS) && defined(__linux__)
+ static void pin_thread(size_t core_id, pthread_t thread)
+ {
+-#ifdef __linux__
+   // Create a cpu_set_t object representing a set of CPUs. Clear it and mark
+   // only CPU i as set.
+   cpu_set_t cpuset;
+@@ -135,11 +136,6 @@ static void pin_thread(size_t core_id, pthread_t thread)
+   int rc = pthread_setaffinity_np(thread, sizeof(cpu_set_t), &cpuset);
+   if (rc != 0)
+     std::cerr << "Error calling pthread_setaffinity_np: " << rc << "\n";
+-#else
+-  RAXML_UNUSED(core_id);
+-  RAXML_UNUSED(thread);
+-  LOG_WARN << "WARNING: Thread pinning is not supported on non-Linux systems!" << std::endl;
+-#endif
+ }
+ #endif
+ 
+@@ -201,8 +197,12 @@ void ParallelContext::init_pthreads_custom(const Options& opts, const std::funct
+ 
+     if (opts.thread_pinning && _num_threads > 1)
+     {
++#ifdef __linux__
+       auto handle = i > 0 ? _threads.back().native_handle() : pthread_self();
+       pin_thread(i, handle);
++#else
++      LOG_WARN << "WARNING: Thread pinning is not supported on non-Linux systems!" << std::endl;
++#endif
+     }
+   }
+ #else
+diff --git a/src/common.h b/src/common.h
+index bcabc75..2bc0326 100644
+--- a/src/common.h
++++ b/src/common.h
+@@ -26,8 +26,8 @@ void coraxlib_reset_error();
+ 
+ double sysutil_gettime();
+ void sysutil_show_rusage();
+-unsigned long sysutil_get_memused();
+-unsigned long sysutil_get_memtotal(bool ignore_errors = true);
++size_t sysutil_get_memused();
++size_t sysutil_get_memtotal(bool ignore_errors = true);
+ 
+ std::string sysutil_get_cpu_model();
+ unsigned int sysutil_get_cpu_cores();
+diff --git a/src/main.cpp b/src/main.cpp
+index 7bb0b65..a37de04 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -3538,7 +3538,7 @@ void init_parallel_buffers(const RaxmlInstance& instance)
+ 
+   // we need at least 2 doubles for each partition AND threads to perform parallel reduction,
+   // and even more with FreeRates in EM mode ->  so resize the buffer accordingly
+-  auto doubles_per_thread_part = std::max(2UL, total_freerate_category_count);
++  auto doubles_per_thread_part = std::max<size_t>(2, total_freerate_category_count);
+   const size_t reduce_buffer_size = std::max<size_t>(1024u, doubles_per_thread_part * sizeof(double) *
+                                      parted_msa.part_count() * ParallelContext::num_threads());
+ 
+diff --git a/src/modeltest/ModelDefinitions.hpp b/src/modeltest/ModelDefinitions.hpp
+index aa136f5..3e39f7b 100644
+--- a/src/modeltest/ModelDefinitions.hpp
++++ b/src/modeltest/ModelDefinitions.hpp
+@@ -67,6 +67,13 @@ enum class RateHeterogeneityType
+   INVARIANT_GAMMA
+ };
+ 
++/* std::hash of an enumeration is C++14; the libc++ of older macOS SDKs has
++ * none in C++11. The hash is the value, as the standard libraries compute it. */
++template <> struct std::hash<RateHeterogeneityType>
++{
++  std::size_t operator()(RateHeterogeneityType t) const noexcept { return static_cast<std::size_t>(t); }
++};
++
+ const std::array<std::string, 6> rate_heterogeneity_label{
+     "R", "I+R", "", "I", "G", "I+G",
+ };
+@@ -229,6 +236,11 @@ enum class HeuristicType
+   RHAS = 2,
+ };
+ 
++template <> struct std::hash<HeuristicType>
++{
++  std::size_t operator()(HeuristicType t) const noexcept { return static_cast<std::size_t>(t); }
++};
++
+ using HeuristicSelection = std::unordered_set<HeuristicType>;
+ 
+ // Names of DNA models.
+diff --git a/src/util/EnergyMonitor.hpp b/src/util/EnergyMonitor.hpp
+index aee011e..d999521 100644
+--- a/src/util/EnergyMonitor.hpp
++++ b/src/util/EnergyMonitor.hpp
+@@ -1,6 +1,7 @@
+ #ifndef RAXML_ENERGYMONITOR_HPP_
+ #define RAXML_ENERGYMONITOR_HPP_
+ 
++#include <ctime>
+ #include <string>
+ #include <vector>
+ 
+diff --git a/src/util/sysutil.cpp b/src/util/sysutil.cpp
+index cbb244a..e6f8620 100644
+--- a/src/util/sysutil.cpp
++++ b/src/util/sysutil.cpp
+@@ -1,8 +1,21 @@
+-#if (!defined(_WIN32) && !defined(__aarch64__)) 
++/* CPUID exists only on x86; Windows has no getrusage(), posix_memalign(),
++ * realpath(), sysconf(), and sysinfo(), and gets its own implementations. */
++#if defined(__x86_64__) || defined(__i386__)
+ #include <cpuid.h>
+ #endif
+ #include <sys/time.h>
++#ifdef _WIN32
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <psapi.h>
++#else
+ #include <sys/resource.h>
++#endif
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #if defined __APPLE__
+@@ -70,6 +83,7 @@ void coraxlib_reset_error()
+   strcpy(corax_errmsg, "");
+ }
+ 
++#ifndef _WIN32
+ void * xmemalign(size_t size, size_t alignment)
+ {
+   void * t = nullptr;
+@@ -80,6 +94,7 @@ void * xmemalign(size_t size, size_t alignment)
+ 
+   return t;
+ }
++#endif
+ 
+ double sysutil_gettime()
+ {
+@@ -100,6 +115,29 @@ double sysutil_gettime()
+ #endif
+ }
+ 
++#ifdef _WIN32
++static double filetime_seconds(const FILETIME& t)
++{
++  return (((ULONGLONG) t.dwHighDateTime << 32) | t.dwLowDateTime) * 1.0e-7;
++}
++
++void sysutil_show_rusage()
++{
++  FILETIME creation, exit, kernel, user;
++  GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user);
++  fprintf(stderr, "Time: %.3fs (user)", filetime_seconds(user));
++  fprintf(stderr, " %.3fs (sys)", filetime_seconds(kernel));
++  fprintf(stderr, " Memory: %.0fMB\n", sysutil_get_memused() * 1.0e-6);
++}
++
++size_t sysutil_get_memused()
++{
++  PROCESS_MEMORY_COUNTERS counters;
++  if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
++    return 0;
++  return counters.PeakWorkingSetSize;
++}
++#else
+ void sysutil_show_rusage()
+ {
+   struct rusage r_usage;
+@@ -121,7 +159,7 @@ void sysutil_show_rusage()
+ #endif
+ }
+ 
+-unsigned long sysutil_get_memused()
++size_t sysutil_get_memused()
+ {
+   struct rusage r_usage;
+   getrusage(RUSAGE_SELF, & r_usage);
+@@ -134,8 +172,9 @@ unsigned long sysutil_get_memused()
+   return (unsigned long)r_usage.ru_maxrss * 1024;
+ #endif
+ }
++#endif
+ 
+-unsigned long sysutil_get_memtotal(bool ignore_errors)
++size_t sysutil_get_memtotal(bool ignore_errors)
+ {
+ #if defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
+ 
+@@ -174,6 +213,19 @@ unsigned long sysutil_get_memtotal(bool ignore_errors)
+   }
+   return ram;
+ 
++#elif defined(_WIN32)
++
++  MEMORYSTATUSEX status;
++  status.dwLength = sizeof(status);
++  if (!GlobalMemoryStatusEx(&status))
++  {
++    if (ignore_errors)
++      return 0;
++    else
++      throw runtime_error("Cannot determine amount of RAM");
++  }
++  return (size_t) status.ullTotalPhys;
++
+ #else
+ 
+   struct sysinfo si;
+@@ -191,14 +243,12 @@ unsigned long sysutil_get_memtotal(bool ignore_errors)
+ 
+ static void get_cpuid(int32_t out[4], int32_t x)
+ {
+-#ifdef __aarch64__
+-// not supported
+-  RAXML_UNUSED(out);
+-  RAXML_UNUSED(x);
+-#elif defined(_WIN32)
+-  __cpuid(out, x);
+-#else
++#if defined(__x86_64__) || defined(__i386__)
+   __cpuid_count(x, 0, out[0], out[1], out[2], out[3]);
++#else
++  /* no CPUID: no CPU features, no hyper-threading */
++  RAXML_UNUSED(x);
++  out[0] = out[1] = out[2] = out[3] = 0;
+ #endif
+ }
+ 
+@@ -312,7 +362,11 @@ unsigned int sysutil_task_cpu_cores(bool physical /* = false */)
+ 
+ long sysutil_online_cpu_cores()
+ {
++#ifdef _WIN32
++  return (long) std::thread::hardware_concurrency();
++#else
+   return sysconf(_SC_NPROCESSORS_ONLN);
++#endif
+ }
+ 
+ unsigned long sysutil_get_cpu_features()
+@@ -331,7 +385,7 @@ unsigned long sysutil_get_cpu_features()
+   int32_t nIds = info[0];
+ 
+   get_cpuid(info, 0x80000000);
+-  u_int32_t nExIds = info[0];
++  uint32_t nExIds = info[0];
+ 
+   //  Detect Features
+   if (nIds >= 0x00000001)
+@@ -480,7 +534,11 @@ double sysutil_get_energy()
+ 
+ std::string sysutil_realpath(const std::string& path)
+ {
++#ifdef _WIN32
++  char * real_path = _fullpath(nullptr, path.c_str(), 0);
++#else
+   char * real_path = realpath(path.c_str(), nullptr);
++#endif
+   if (real_path)
+   {
+     const string result(real_path);
