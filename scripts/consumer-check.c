@@ -48,6 +48,12 @@
 // count above the CPU cores. TT_CHECK_SAME_TREE=0 accepts a different valid
 // tree for the same request, for a library whose threads change its result.
 // With TT_CHECK_SECOND_THREAD, the checks run again on a second thread.
+// TT_CHECK_PRECISION_OPTIONS names the option tokens of a request in single
+// precision, for a library whose TT_CHECK_OPTIONS ask for double precision:
+// the checks then run a single, a double, and a single precision request in
+// one process, the two single precision requests must give the same tree and
+// the double precision request the first tree, and only the double precision
+// request may log a line that contains TT_CHECK_PRECISION_LINE.
 
 #include <tt_build.h>
 
@@ -137,6 +143,9 @@ typedef struct probe {
   long cancel_questions;
   // is_cancelled returns 1 from this question on (counted from 1); 0: never
   long cancel_at;
+  // the log lines that contain log_part, when it is not NULL
+  const char *log_part;
+  long log_part_lines;
 } probe;
 
 static uint32_t next_random(uint32_t *state) {
@@ -215,9 +224,23 @@ static alignment *copy_alignment(const alignment *src) {
   return dst;
 }
 
+// Succeed when the text holds the part, which is not empty.
+static bool contains(const char *text, size_t len, const char *part) {
+  const size_t n = strlen(part);
+  for (size_t i = 0; text != NULL && i + n <= len; i++) {
+    if (memcmp(text + i, part, n) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static void on_log(void *ctx, tt_log_level level, const char *msg, size_t len) {
   probe *p = ctx;
   p->log_lines++;
+  if (p->log_part != NULL && contains(msg, len, p->log_part)) {
+    p->log_part_lines++;
+  }
   if (level < TT_LOG_ERROR || level > TT_LOG_DEBUG || (msg == NULL && len != 0) || (len != 0 && memchr(msg, '\n', len) != NULL)) {
     p->bad_log_lines++;
   }
@@ -346,11 +369,12 @@ static void expect_status(const char *where, const tt_build_request *request, tt
 }
 
 // Build the tree of the alignment, with the options of every request or the
-// given ones, and check it against the first tree, when one is given. Returns
-// the number of is_cancelled questions.
-static long expect_tree_with(const char *where, const alignment *aln, const tt_str *options, size_t num_options,
-                             char **first, size_t *first_len) {
-  probe p = {0};
+// given ones, and check it against the first tree, when one is given. Count
+// the log lines that contain log_part into *log_part_lines, when log_part is
+// not NULL. Returns the number of is_cancelled questions.
+static long expect_tree_logging(const char *where, const alignment *aln, const tt_str *options, size_t num_options,
+                                char **first, size_t *first_len, const char *log_part, long *log_part_lines) {
+  probe p = {.log_part = log_part};
   tt_build_request request = make_request(aln, &p);
   if (options != NULL) {
     request.options = options;
@@ -360,6 +384,9 @@ static long expect_tree_with(const char *where, const alignment *aln, const tt_s
   size_t newick_len = 0;
   char message[2048];
   const tt_status status = run(where, &request, &p, &newick, &newick_len, message, sizeof(message));
+  if (log_part != NULL) {
+    *log_part_lines = p.log_part_lines;
+  }
   CHECK(where, status == TT_STATUS_OK, "status %d: %s", (int)status, message);
   if (status != TT_STATUS_OK) {
     return 0;
@@ -381,6 +408,11 @@ static long expect_tree_with(const char *where, const alignment *aln, const tt_s
     free(newick);
   }
   return p.cancel_questions;
+}
+
+static long expect_tree_with(const char *where, const alignment *aln, const tt_str *options, size_t num_options,
+                             char **first, size_t *first_len) {
+  return expect_tree_logging(where, aln, options, num_options, first, first_len, NULL, NULL);
 }
 
 static long expect_tree(const char *where, const alignment *aln, char **first, size_t *first_len) {
@@ -552,6 +584,28 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
 
   snprintf(label, sizeof(label), "%s, first request after the cancels", where);
   expect_tree(label, aln, first, first_len);
+
+#ifdef TT_CHECK_PRECISION_OPTIONS
+  {
+    static const tt_str single_options[] = {TT_CHECK_PRECISION_OPTIONS};
+    const size_t num_single_options = sizeof(single_options) / sizeof(single_options[0]);
+    char *single = NULL;
+    size_t single_len = 0;
+    long lines = 0;
+    snprintf(label, sizeof(label), "%s, single precision", where);
+    expect_tree_logging(label, aln, single_options, num_single_options, &single, &single_len, TT_CHECK_PRECISION_LINE,
+                        &lines);
+    CHECK(label, lines == 0, "%ld log lines contain \"%s\"", lines, TT_CHECK_PRECISION_LINE);
+    snprintf(label, sizeof(label), "%s, double precision after single precision", where);
+    expect_tree_logging(label, aln, NULL, 0, first, first_len, TT_CHECK_PRECISION_LINE, &lines);
+    CHECK(label, lines > 0, "no log line contains \"%s\"", TT_CHECK_PRECISION_LINE);
+    snprintf(label, sizeof(label), "%s, single precision after double precision", where);
+    expect_tree_logging(label, aln, single_options, num_single_options, &single, &single_len, TT_CHECK_PRECISION_LINE,
+                        &lines);
+    CHECK(label, lines == 0, "%ld log lines contain \"%s\"", lines, TT_CHECK_PRECISION_LINE);
+    free(single);
+  }
+#endif
   free_alignment(aln);
 }
 
