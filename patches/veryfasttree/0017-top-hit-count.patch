@@ -1,0 +1,33 @@
+VeryFastTree computes the size of the top-hit lists without overflow.
+
+fastNJ() sets the size m of the top-hit lists to -topm times the square root
+of the sequence count, rounded, and turns the lists off when m is below 4 or
+2 * m reaches the sequence count. It converted the product to int64_t before
+the checks, which is undefined for a product beyond the int64_t range (such
+as -topm 1e20, which the parser accepts), and 2 * m can overflow for a
+product near that range. The size is now rounded and checked in double
+precision, and converted to int64_t only when it passes the checks, below
+half the sequence count. Every other -topm value gives the size of upstream.
+
+Upstream: not submitted.
+On a version bump: grep for "tophitsMult" and check each conversion of a
+product to an integer.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index 4230173..728de3a 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -2854,9 +2854,10 @@ AbsNeighbourJoining(void)::fastNJ() {
+     std::unique_ptr<TopHits> tophits;
+     int64_t m = 0;            /* maximum length of a top-hits list */
+     if (options.tophitsMult > 0) {
+-        m = (int64_t) (0.5 + options.tophitsMult * sqrt(nSeqs));
+-        if (m < 4 || 2 * m >= (int64_t) nSeqs) {
+-            m = 0;
++        /* The size rounded in double precision: a large -topm gives a size beyond int64_t */
++        const double size = std::floor(0.5 + options.tophitsMult * sqrt(nSeqs));
++        m = size < 4 || 2 * size >= (double) nSeqs ? 0 : (int64_t) size;
++        if (m == 0) {
+             if (options.verbose > 1) {
+                 log << "Too few leaves, turning off top-hits" << std::endl;
+             }
