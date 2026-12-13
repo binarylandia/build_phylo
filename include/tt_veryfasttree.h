@@ -64,7 +64,7 @@
  *       -mlnni <int>           ML NNI rounds [any; -1 = 2*log2(N), other values < 1 = none]
  *       -mlacc <int>           optimization rounds per NNI [>= 1]
  *       -threads-mode <int>    1 deterministic, 0 faster and may change the tree [0 or 1]
- *       -threads-level <int>   degree of parallelization [0 to 4]
+ *       -threads-level <int>   degree of parallelization [0 to 4]; 4 runs SPR like 3
  *       -threads-ptw <int>     partitioning tendency window [>= 10]
  *       -fastexp <int>         0 libm double, 1 libm single, 2 fast double, 3 fast single [0 to 3]
  *     Of two flags that set the same setting, the one that the parser defines
@@ -77,7 +77,10 @@
  *   - The tree with the names of the request, without support values. The same
  *     request gives the same tree with 1 thread, and with more threads in the
  *     deterministic mode (-threads-mode 1, the default) for the same thread
- *     count, target, and CPU; -threads-mode 0 can give another tree on each call
+ *     count, target, and CPU; -threads-mode 0 can give another tree on each call.
+ *     With 1 thread the tree is that of the VeryFastTree program; with more
+ *     threads, sums that the archive adds in thread order can differ from the
+ *     program in the last bits, which can change the tree in rare cases
  *   - The status of an error of VeryFastTree: TT_STATUS_INVALID_PARAMETERS while
  *     it reads the options, TT_STATUS_INVALID_INPUT while it reads the
  *     alignment, TT_STATUS_INTERNAL while it builds the tree,

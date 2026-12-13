@@ -1,0 +1,49 @@
+VeryFastTree runs SPR at thread level 4 like at thread level 3.
+
+At thread level 4, SPR() partitions the tree and runs a parallel pass over
+the subtrees before its serial traversal. The pass checks the slot subtrees[s]
+but traverses the children of node s, the slot index. While there are fewer
+slots than sequences, node s is a leaf and the pass does no work, so the
+serial traversal runs the whole round, as at level 3. With more slots than
+sequences (padding of small trees), node s is an internal node, and the
+threads run SPR moves on overlapping subtrees at the same time. The archive
+leaves the parallel pass out and keeps the partition, the locks of -slow, and
+the profile updates around it, so every run whose pass did no work gives the
+tree of upstream. The intended pass (child[subtrees[s]]) has never run
+upstream.
+
+Upstream: not submitted.
+On a version bump: check whether upstream fixed the index of the parallel SPR
+pass; then decide whether to run that pass.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index 4f12a83..f48e1a8 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -6456,24 +6456,8 @@ AbsNeighbourJoining(void)::SPR(int64_t iRound, int64_t nRounds) {
+             }
+         }
+ 
+-        #pragma omp parallel
+-        {
+-            std::vector<std::unique_ptr<Profile>> upProfiles2;
+-            guarded([&] { upProfiles2.resize(maxnodes); });
+-
+-            #pragma omp for schedule(static, 1)
+-            for (int64_t s = 0; s < (int64_t) subtrees.size(); s++) {
+-                guarded([&] {
+-                if (subtrees[s] == -1) {
+-                    return;
+-                }
+-                for (int i = 0; i < child[s].nChild; i++) {
+-                    traverseSPR(iDone, iRound, nRounds, upProfiles2.data(), traversal, child[s].child[i], last_tot_len);
+-                }
+-                });
+-            }
+-        }
+-        rethrowFailure();
++        /* No parallel pass: the one of upstream traverses the children of node s, the slot of a subtree, in place
++           of the subtree root subtrees[s]. The serial traversal below runs the whole round, as at thread level 3. */
+ 
+         for (int64_t node: subtrees) {
+             if (node == -1) {
