@@ -162,6 +162,8 @@ declare -A LIBRARY_KERNEL_LIBS=(
   [raxmlng]="libcorax_avx.a libcorax_avx2.a"
   [raxml8]=""
 )
+# The instruction sets of these kernels, for the build record.
+declare -A LIBRARY_KERNEL_KINDS=([cmaple]="" [iqtree]="AVX and AVX+FMA" [fasttree]="" [veryfasttree]="" [raxmlng]="AVX and AVX2+FMA")
 
 # The consumer check macros of each library beyond the defaults of
 # scripts/consumer-check.c, which check CMAPLE: its functions, models, the
@@ -1254,7 +1256,9 @@ function library_metadata() {
   local library="${1}"
   local variant="${2}"
   local release="${3}"
-  local threads="1: built without OpenMP; the shim returns TT_STATUS_INVALID_PARAMETERS for another thread count"
+  local thread_kind="OpenMP"
+  [[ "${LIBRARY_THREADS[${library}]:-openmp}" == openmp ]] || thread_kind="threads"
+  local threads="1: built without ${thread_kind}; the shim returns TT_STATUS_INVALID_PARAMETERS for another thread count"
   local openmp="false"
   local openmp_runtime="null"
   local symbols
@@ -1277,7 +1281,7 @@ function library_metadata() {
   done
   local cpu_dispatch=""
   if [[ -n "${LIBRARY_KERNEL_FILES[${library}]}" ]] && ! is_wasm && [[ "${CROSS_TARGET}" == x86_64-* ]]; then
-    cpu_dispatch="AVX and AVX+FMA kernels in their own files, which the library selects by the CPU at run time"
+    cpu_dispatch="${LIBRARY_KERNEL_KINDS[${library}]} kernels in their own files, which the library selects by the CPU at run time"
   fi
   if variant_openmp "${variant}"; then
     threads="1 to the CPU cores that the OpenMP runtime detects"
