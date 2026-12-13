@@ -66,7 +66,7 @@ index b61036b..c5ac48e 100644
        CORAX_SWAP(x[i], x[j]);
  
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index 3f594a6..ac3fd41 100644
+index 8e266c9..4037447 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
 @@ -5,7 +5,7 @@
@@ -135,9 +135,9 @@ index 3f594a6..ac3fd41 100644
  #else
    __sync_fetch_and_add( &_barrier_counter, 1);
  #endif
-@@ -469,7 +469,7 @@ void ParallelContext::thread_barrier()
+@@ -469,7 +469,7 @@ bool ParallelContext::thread_barrier()
    if (g.num_threads == 1)
-     return;
+     return true;
  
 -  std::atomic_fetch_add(&g.barrier_counter, 1);
 +  std::atomic_fetch_add(&g.barrier_counter, 1u);
@@ -203,10 +203,10 @@ index aa136f5..3e39f7b 100644
  
  // Names of DNA models.
 diff --git a/src/modeltest/ModelEvaluator.cpp b/src/modeltest/ModelEvaluator.cpp
-index 0333e1e..8c94097 100644
+index 12f6dcb..5d68423 100644
 --- a/src/modeltest/ModelEvaluator.cpp
 +++ b/src/modeltest/ModelEvaluator.cpp
-@@ -175,7 +175,7 @@ void ModelEvaluator::barrier()
+@@ -175,7 +175,7 @@ bool ModelEvaluator::barrier()
    assert(status != EvaluationStatus::WAITING);
  
  #ifdef _RAXML_ATOMIC_BARRIER

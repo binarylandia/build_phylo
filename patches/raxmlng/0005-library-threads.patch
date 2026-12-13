@@ -9,7 +9,9 @@ of the thread barriers and of the model selection (ModelEvaluator) leaves when
 the flag is set, by the exception raxml_library::Stopped, and inside a
 reduction callback of coraxlib, which no exception may cross, by a return
 without the reduction, after which the thread runs to the next interruption
-point. finalize_threads() always joins. Each phase that starts threads (the
+point: the barrier reports the interrupted wait, and the reduction then leaves
+without a further access to the shared buffer, which threads that did not
+leave may still read. finalize_threads() always joins. Each phase that starts threads (the
 start trees and the parsimony trees of the difficulty prediction, the model
 selection) owns them through ParallelContext::PhaseThreads: they end before
 the data of the phase that they read, such as the seeds of the start trees,
@@ -25,7 +27,7 @@ On a version bump: grep src/ for spin loops (RAXML_WAIT, while on a shared
 flag) and check that each leaves on raxml_library::leave_wait().
 
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index 47e4ea6..3f594a6 100644
+index 47e4ea6..8e266c9 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
 @@ -3,6 +3,7 @@
@@ -117,7 +119,7 @@ index 47e4ea6..3f594a6 100644
    _thread_groups.clear();
    _threads.clear();
  
-@@ -395,13 +441,21 @@ void ParallelContext::global_thread_barrier()
+@@ -395,25 +441,33 @@ void ParallelContext::global_thread_barrier()
  
    if(_thread_id == 0)
    {
@@ -141,7 +143,29 @@ index 47e4ea6..3f594a6 100644
      _barrier_cycle = !_barrier_cycle;
    }
  }
-@@ -428,13 +482,21 @@ void ParallelContext::thread_barrier()
+ 
+-void ParallelContext::thread_barrier()
++bool ParallelContext::thread_barrier()
+ {
+ #ifdef _RAXML_ATOMIC_BARRIER
+   auto& g = *_thread_group;
+   static thread_local atomic_uint myCycle { g.proceed.load() };
+ 
+   if (g.num_threads == 1)
+-    return;
++    return true;
+ 
+   std::atomic_fetch_add(&g.barrier_counter, 1);
+ #else
+@@ -421,28 +475,39 @@ void ParallelContext::thread_barrier()
+   auto& g = *_thread_group;
+ 
+   if (g.num_threads == 1)
+-    return;
++    return true;
+ 
+   __sync_fetch_and_add(&g.barrier_counter, 1);
+ #endif
  
    if(_local_thread_id == 0)
    {
@@ -149,7 +173,7 @@ index 47e4ea6..3f594a6 100644
 +    while(g.barrier_counter != g.num_threads)
 +    {
 +      RAXML_WAIT;
-+      if (raxml_library::leave_wait()) return;
++      if (raxml_library::leave_wait()) return false;
 +    }
      g.barrier_counter = 0;
      g.proceed = !g.proceed;
@@ -160,12 +184,35 @@ index 47e4ea6..3f594a6 100644
 +    while(myCycle == g.proceed)
 +    {
 +      RAXML_WAIT;
-+      if (raxml_library::leave_wait()) return;
++      if (raxml_library::leave_wait()) return false;
 +    }
      myCycle = !myCycle;
    }
++  return true;
  }
-@@ -513,6 +575,13 @@ void ParallelContext::mpi_reduce(double * data, size_t size, int op)
+ 
+ void ParallelContext::thread_reduce(double * data, size_t size, int op)
+ {
+-  /* synchronize */
+-  thread_barrier();
++  /* synchronize; when the call stops, the shared buffer may still be in use
++   * by threads that did not leave, so this thread no longer touches it */
++  if (!thread_barrier())
++    return;
+ 
+   double *double_buf = (double*) _thread_group->reduction_buf.data();
+   size_t num_group_threads =  _thread_group->num_threads;
+@@ -453,7 +518,8 @@ void ParallelContext::thread_reduce(double * data, size_t size, int op)
+     double_buf[_local_thread_id * size + i] = data[i];
+ 
+   /* synchronize */
+-  thread_barrier();
++  if (!thread_barrier())
++    return;
+ 
+   /* reduce */
+   for (i = 0; i < size; ++i)
+@@ -513,6 +579,13 @@ void ParallelContext::mpi_reduce(double * data, size_t size, int op)
  void ParallelContext::parallel_reduce_cb(void * context, double * data, size_t size, int op)
  {
    RAXML_UNUSED(context);
@@ -180,7 +227,7 @@ index 47e4ea6..3f594a6 100644
      ParallelContext::parallel_reduce(data, size, op);
    if (node_master())
 diff --git a/src/ParallelContext.hpp b/src/ParallelContext.hpp
-index a2c12ec..8ea8150 100644
+index a2c12ec..0e2294c 100644
 --- a/src/ParallelContext.hpp
 +++ b/src/ParallelContext.hpp
 @@ -87,6 +87,25 @@ public:
@@ -209,6 +256,17 @@ index a2c12ec..8ea8150 100644
    /* Set the parallel state to the state of a new process, for the next call
     * of the library */
    static void reset();
+@@ -160,7 +179,9 @@ public:
+ 
+   static void barrier();
+   static void global_barrier();
+-  static void thread_barrier();
++  /* Wait for the other threads of the group: true when all arrived, false
++   * when the call stops inside a reduction of coraxlib (else it throws). */
++  static bool thread_barrier();
+   static void global_thread_barrier();
+   static void mpi_barrier();
+   static void global_mpi_barrier();
 diff --git a/src/library.cpp b/src/library.cpp
 index abdb933..fd06ced 100644
 --- a/src/library.cpp
@@ -428,7 +486,7 @@ index e82040a..29cb292 100644
    print_final_output(instance, cm.checkp_file());
  
 diff --git a/src/modeltest/ModelEvaluator.cpp b/src/modeltest/ModelEvaluator.cpp
-index 9936299..0333e1e 100644
+index 9936299..12f6dcb 100644
 --- a/src/modeltest/ModelEvaluator.cpp
 +++ b/src/modeltest/ModelEvaluator.cpp
 @@ -1,4 +1,5 @@
@@ -445,23 +503,35 @@ index 9936299..0333e1e 100644
      }
  }
  
+@@ -168,7 +170,7 @@ const ModelEvaluation &ModelEvaluator::get_result() const
+ }
+ 
+ /* cf. ParallelContext::thread_barrier */
+-void ModelEvaluator::barrier()
++bool ModelEvaluator::barrier()
+ {
+   assert(status != EvaluationStatus::WAITING);
+ 
 @@ -184,6 +186,7 @@ void ModelEvaluator::barrier()
          #ifdef HAVE_X86INTRIN_H
          _mm_pause();
          #endif
-+        if (raxml_library::leave_wait()) return;
++        if (raxml_library::leave_wait()) return false;
      }
      _barrier_counter = 0;
      _barrier_proceed = !_barrier_proceed;
-@@ -194,6 +197,7 @@ void ModelEvaluator::barrier()
+@@ -194,19 +197,26 @@ void ModelEvaluator::barrier()
          #ifdef HAVE_X86INTRIN_H
          _mm_pause();
          #endif
-+        if (raxml_library::leave_wait()) return;
++        if (raxml_library::leave_wait()) return false;
      }
      _barrier_mycycle = !_barrier_mycycle;
    }
-@@ -203,6 +207,10 @@ void ModelEvaluator::reduce(void *context, double *data, size_t size, int op)
++  return true;
+ }
+ 
+ void ModelEvaluator::reduce(void *context, double *data, size_t size, int op)
  {
    ModelEvaluator *c = static_cast<ModelEvaluator *>(context);
  
@@ -472,3 +542,34 @@ index 9936299..0333e1e 100644
    assert(c->_reduce_buffer.size() >= size * c->_assigned_threads);
  
    /* synchronize */
+-  c->barrier();
++  if (!c->barrier())
++    return;
+ 
+   double *double_buf = (double*) c->_reduce_buffer.data();
+ 
+@@ -216,7 +226,8 @@ void ModelEvaluator::reduce(void *context, double *data, size_t size, int op)
+     double_buf[c->_thread_id * size + i] = data[i];
+ 
+   /* synchronize */
+-  c->barrier();
++  if (!c->barrier())
++    return;
+ 
+   /* reduce */
+   for (i = 0; i < size; ++i)
+diff --git a/src/modeltest/ModelEvaluator.hpp b/src/modeltest/ModelEvaluator.hpp
+index 4f20187..75d9a6e 100644
+--- a/src/modeltest/ModelEvaluator.hpp
++++ b/src/modeltest/ModelEvaluator.hpp
+@@ -68,7 +68,9 @@ public:
+ 
+   EvaluationPriority priority() const;
+ 
+-  void barrier();
++  /* Wait for the team: true when all arrived, false when the call stops
++   * inside a reduction of coraxlib (else it throws). */
++  bool barrier();
+ 
+   /** Custom reduction callback for synchronization between threads belonging to a given Evaluator/team.
+    * @param context a pointer to the Evaluator

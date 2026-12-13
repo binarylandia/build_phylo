@@ -15,7 +15,7 @@ On a version bump: build without _RAXML_PTHREADS and with asserts, and run a
 default search.
 
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index ac3fd41..62a0b57 100644
+index 4037447..94a448e 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
 @@ -350,12 +350,8 @@ void ParallelContext::finalize_threads(bool force)
