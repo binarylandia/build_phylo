@@ -1,0 +1,396 @@
+VeryFastTree keeps its statistics counters per thread.
+
+Options::debug (Debug.h) holds plain int64_t counters that the distance,
+profile, top-hit, NNI, and SPR code increments, also on every thread of the
+parallel regions (setDistCriterion(), profileDist(), the close neighbors of
+setAllLeafTopHits(), and others): data races. No decision of the algorithm
+reads a counter. Only log lines read them, only with 1 thread, and only with
+-verbose above 1 or a log file, which the library never sets. The counters
+now live in a thread_local Debug that debugCounters() returns, so each thread
+counts into its own copy, and the counts of a run with 1 thread, whose work
+runs on the thread that starts the run, stay those of upstream.
+
+Upstream: not submitted.
+On a version bump: grep for "options.debug" and change new uses to
+debugCounters().
+
+diff --git a/src/Debug.h b/src/Debug.h
+index 8381c7a..731c721 100644
+--- a/src/Debug.h
++++ b/src/Debug.h
+@@ -40,6 +40,14 @@ namespace veryfasttree {
+         }
+     };
+ 
++    /* The counters of the calling thread. The threads of a parallel region count into their own copies, so no two
++       threads write one counter; the run reads the counters only with 1 thread, whose work runs on the thread that
++       starts the run. */
++    inline Debug &debugCounters() {
++        static thread_local Debug counters;
++        return counters;
++    }
++
+ }
+ 
+ #endif
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index 728de3a..3dcf4c6 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -673,7 +673,7 @@ splitSupport(Profile &pA, Profile &pB, Profile &pC, Profile &pD, const std::vect
+     double support2 = dists[qAD] + dists[qBC] - dists[qAB] - dists[qCD];
+ 
+     if (support1 < 0 || support2 < 0) {
+-        options.debug.nSuboptimalSplits++;    /* Another split seems superior */
++        debugCounters().nSuboptimalSplits++;    /* Another split seems superior */
+     }
+ 
+     assert(options.nBootstrap > 0);
+@@ -1047,7 +1047,7 @@ AbsNeighbourJoining(void)::setOutDistance(int64_t iNode, int64_t nActive) {
+     assert(iNode >= 0 && (parent.empty() || parent[iNode] < 0));
+     Besthit dist;
+     profileDist(profiles[iNode], outprofile, dist);
+-    options.debug.outprofileOps++;
++    debugCounters().outprofileOps++;
+ 
+     /* out(A) = sum(X!=A) d(A,X)
+        = sum(X!=A) (profiledist(A,X) - diam(A) - diam(X))
+@@ -1215,7 +1215,7 @@ AbsNeighbourJoining(void)::profileDist(Profile &profile1, Profile &profile2, Bes
+ 
+     hit.weight = denom > 0 ? denom : 0.01; /* 0.01 is an arbitrarily low value of weight (normally >>1) */
+     hit.dist = denom > 0 ? top / denom : 1;
+-    options.debug.profileOps++;
++    debugCounters().profileOps++;
+ }
+ 
+ AbsNeighbourJoining(double)::pairLogLk(Profile &p1, Profile &p2, double length, double site_likelihoods[]) {
+@@ -1471,7 +1471,7 @@ AbsNeighbourJoining(double)::pairLogLk(Profile &p1, Profile &p2, double length,
+     }
+ 
+     loglk += std::log(lk);
+-    options.debug.nLkCompute++;
++    debugCounters().nLkCompute++;
+     return (loglk);
+ }
+ 
+@@ -1649,7 +1649,7 @@ AbsNeighbourJoining(void)::seqDist(char codes1[], char codes2[], Besthit &hit) {
+     }
+     hit.weight = (double) nUse;
+     hit.dist = nUse > 0 ? top / (double) nUse : 1.0;
+-    options.debug.seqOps++;
++    debugCounters().seqOps++;
+ }
+ 
+ AbsNeighbourJoining(bool)::updateBestHit(int64_t nActive, Besthit &hit, bool bUpdateDist) {
+@@ -2121,8 +2121,8 @@ AbsNeighbourJoining(void)::averageProfile(Profile &out, Profile &profile1, Profi
+     /* Allocate and set the vectors */
+     out.setVectorSize(out.nVectors * nCodeSize, 0, true);
+ 
+-    options.debug.nProfileFreqAlloc += out.nVectors;
+-    options.debug.nProfileFreqAvoid += nPos - out.nVectors;
++    debugCounters().nProfileFreqAlloc += out.nVectors;
++    debugCounters().nProfileFreqAvoid += nPos - out.nVectors;
+     int64_t iFreqOut = 0;
+     int64_t iFreq1 = 0;
+     int64_t iFreq2 = 0;
+@@ -2160,7 +2160,7 @@ AbsNeighbourJoining(void)::averageProfile(Profile &out, Profile &profile1, Profi
+         out.nOn[i] = profile1.nOn[i] + profile2.nOn[i];
+         out.nOff[i] = profile1.nOff[i] + profile2.nOff[i];
+     }
+-    options.debug.profileAvgOps++;
++    debugCounters().profileAvgOps++;
+ }
+ 
+ AbsNeighbourJoining(void)::
+@@ -2443,14 +2443,14 @@ posteriorProfile(Profile &out, Profile &p1, Profile &p2, double len1, double len
+                 }
+             }
+             if (ch >= 0) {
+-                options.debug.nAAPosteriorRough++;
++                debugCounters().nAAPosteriorRough++;
+                 double wInvStat = w * transmat.statinv[ch];
+                 for (int j = 0; j < 20; j++) {
+                     fOut[j] = wInvStat * transmat.codeFreq[ch][j] + (1.0 - w) * transmat.nearFreq[ch][j];
+                 }
+             } else {
+                 /* and finally, divide by stat again & rotate to give the new frequencies */
+-                options.debug.nAAPosteriorExact++;
++                debugCounters().nAAPosteriorExact++;
+                 for (int j = 0; j < 20; j++) {
+                     fOut[j] = operations.vector_multiply_sum(fPost, &transmat.eigeninv[j][0], 20);
+                 }
+@@ -2464,15 +2464,15 @@ posteriorProfile(Profile &out, Profile &p1, Profile &p2, double len1, double len
+     out.nVectors = iFreqOut;
+     out.resizeVector(iFreqOut * nCodeSize); /* try to save space */
+ 
+-    options.debug.nProfileFreqAlloc += out.nVectors;
+-    options.debug.nProfileFreqAvoid += nPos - out.nVectors;
++    debugCounters().nProfileFreqAlloc += out.nVectors;
++    debugCounters().nProfileFreqAvoid += nPos - out.nVectors;
+ 
+     /* compute total constraints */
+     for (int64_t i = 0; i < nCons; i++) {
+         out.nOn[i] = p1.nOn[i] + p2.nOn[i];
+         out.nOff[i] = p1.nOff[i] + p2.nOff[i];
+     }
+-    options.debug.nPosteriorCompute++;
++    debugCounters().nPosteriorCompute++;
+ }
+ 
+ AbsNeighbourJoining(void)::readTree(Uniquify &unique, HashTable &hashnames, std::istream &fpInTree) {
+@@ -2975,7 +2975,7 @@ AbsNeighbourJoining(void)::fastNJ() {
+             Besthit outJ;
+             profileDist(profiles[join.i], outprofile, outI);
+             profileDist(profiles[join.j], outprofile, outJ);
+-            options.debug.outprofileOps += 2;
++            debugCounters().outprofileOps += 2;
+ 
+             double varIWeight = (nActive * outI.weight - selfweight[join.i] - join.weight);
+             double varJWeight = (nActive * outJ.weight - selfweight[join.j] - join.weight);
+@@ -3117,7 +3117,7 @@ AbsNeighbourJoining(void)::fastNJ() {
+                                     << std::endl;
+                             }
+                             if (parent[iOldVisible] < 0) {
+-                                options.debug.nVisibleUpdate++;
++                                debugCounters().nVisibleUpdate++;
+                             }
+                             visible[iNode].j = newnode;
+                             visible[iNode].dist = besthitNew[iNode].dist;
+@@ -3792,7 +3792,7 @@ AbsNeighbourJoining(void)::fastNJSearch(int64_t nActive, std::vector<Besthit> &b
+                 join.criterion = besthits[join.j].criterion;
+             }
+             if (changed) {
+-                options.debug.nHillBetter++;
++                debugCounters().nHillBetter++;
+             }
+         } while (changed);
+     }
+@@ -3911,7 +3911,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                                      && fabs(closehit.weight - (nPos - nGaps[closeNode])) < 1e-5;
+                     if (options.useTopHits2nd && iClose < tophits.q && (isClose || identical)) {
+                         nHasTopHits++;
+-                        options.debug.nClose2Used++;
++                        debugCounters().nClose2Used++;
+                         auto nUse = std::min(tophits.q * options.tophits2Safety, 2 * tophits.m);
+                         std::vector<Besthit> besthitsClose(nUse);
+                         transferBestHits(nSeqs, closeNode, besthitsSeed, nUse, besthitsClose.data(), true);
+@@ -3920,7 +3920,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                         tophits.topHitsLists[closeNode].hitSource = seed;
+                     } else if (isClose || identical || (options.fastest && iClose < (tophits.q + 1) / 2)) {
+                         nHasTopHits++;
+-                        options.debug.nCloseUsed++;
++                        debugCounters().nCloseUsed++;
+                         if (options.verbose > 2) {
+                             log << strformat("Near neighbor %" PRId64
+                                              " (rank %" PRId64 " weight %f ungapped %" PRId64 " %" PRId64 ")",
+@@ -4029,7 +4029,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                                      && fabs(closehit.weight - (nPos - nGaps[closeNode])) < 1e-5;
+                     if (options.useTopHits2nd && iClose < tophits.q && (isClose || identical)) {
+                         nHasTopHits++;
+-                        options.debug.nClose2Used++;
++                        debugCounters().nClose2Used++;
+                         auto nUse = std::min(tophits.q * options.tophits2Safety, 2 * tophits.m);
+                         std::vector<Besthit> besthitsClose(nUse);
+                         transferBestHits(nSeqs, closeNode, besthitsSeed, nUse, besthitsClose.data(), true);
+@@ -4038,7 +4038,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                         tophits.topHitsLists[closeNode].hitSource = seed;
+                     } else if (isClose || identical || (options.fastest && iClose < (tophits.q + 1) / 2)) {
+                         nHasTopHits++;
+-                        options.debug.nCloseUsed++;
++                        debugCounters().nCloseUsed++;
+                         if (options.verbose > 2) {
+                             log << strformat("Near neighbor %" PRId64
+                                              " (rank %" PRId64 " weight %f ungapped %" PRId64 " %" PRId64 ")",
+@@ -4062,7 +4062,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                             int64_t closeNode2 = besthitsNeighbor[iClose2].j;
+                             assert(closeNode2 >= 0);
+                             if (!visited[closeNode2]) {
+-                                options.debug.nClose2Used++;
++                                debugCounters().nClose2Used++;
+                                 nHasTopHits++;
+                                 auto nUse = std::min(tophits.q * options.tophits2Safety, 2 * tophits.m);
+                                 std::vector<Besthit> besthitsClose2(nUse);
+@@ -4112,8 +4112,8 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+ 
+     if (options.verbose >= 2 && options.threads == 1) {
+         log << strformat("#Close neighbors among leaves: 1st-level %" PRId64 " 2nd-level %" PRId64 " seeds %" PRId64,
+-                         options.debug.nCloseUsed, options.debug.nClose2Used,
+-                         nSeqs - options.debug.nCloseUsed - options.debug.nClose2Used) << std::endl;
++                         debugCounters().nCloseUsed, debugCounters().nClose2Used,
++                         nSeqs - debugCounters().nCloseUsed - debugCounters().nClose2Used) << std::endl;
+     }
+ 
+     /* Now add a "checking phase" where we ensure that the q or 2*sqrt(m) hits
+@@ -4326,7 +4326,7 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
+         #pragma omp master
+         {
+             if (changed) {
+-                options.debug.nHillBetter++;
++                debugCounters().nHillBetter++;
+             }
+             join = join2;
+         }
+@@ -4378,8 +4378,8 @@ AbsNeighbourJoining(void)::getBestFromTopHits(int64_t iNode, int64_t nActive, To
+   Also update visible set for other nodes if we stumble across a "better" hit
+ */
+ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits &tophits) {
+-    int64_t startProfileOps = options.debug.profileOps;
+-    int64_t startOutProfileOps = options.debug.outprofileOps;
++    int64_t startProfileOps = debugCounters().profileOps;
++    int64_t startOutProfileOps = debugCounters().outprofileOps;
+     assert(child[newnode].nChild == 2);
+     TopHitsList &lNew = tophits.topHitsLists[newnode];
+     assert(lNew.hits.empty());
+@@ -4500,7 +4500,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+         assert(nSave > 0);
+         if (options.verbose > 2 && options.threads == 1) {
+             log << strformat("Combined %" PRId64 " ops so far %" PRId64 "\n", nUnique,
+-                             options.debug.profileOps - startProfileOps)
++                             debugCounters().profileOps - startProfileOps)
+                 << std::endl;
+         }
+         sortSaveBestHits(newnode, uniqueList, nUnique, nSave, tophits);
+@@ -4516,7 +4516,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+                     "Top hits for %" PRId64 " by refresh (%" PRId64 " unique age %" PRId64 ") nActive=%" PRId64,
+                     newnode, nUnique, lNew.age, nActive) << std::endl;
+         }
+-        options.debug.nRefreshTopHits++;
++        debugCounters().nRefreshTopHits++;
+         lNew.age = 0;
+ 
+         /* ensure all out-distances are up to date ahead of time
+@@ -4600,8 +4600,8 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+         log << "New top-hit list for " << newnode;
+         if (options.threads == 1) {
+             log << strformat("profile-ops %" PRId64 " (out-ops %" PRId64 ")",
+-                             options.debug.profileOps - startProfileOps,
+-                             options.debug.outprofileOps - startOutProfileOps);
++                             debugCounters().profileOps - startProfileOps,
++                             debugCounters().outprofileOps - startOutProfileOps);
+         }
+         log << strformat(": source %" PRId64 " age %" PRId64 " members ",
+                          lNew.hitSource, lNew.age);
+@@ -4724,7 +4724,7 @@ AbsNeighbourJoining(void)::updateVisible(int64_t nActive, std::vector<Besthit> &
+         bool bSuccess = getVisible(nActive, tophits, hit.j, visible);
+         if (!bSuccess || hit.criterion < visible.criterion) {
+             if (bSuccess) {
+-                options.debug.nVisibleUpdate++;
++                debugCounters().nVisibleUpdate++;
+             }
+             Hit &v = tophits.visible[hit.j];
+             v.j = hit.i;
+@@ -4992,7 +4992,7 @@ MLQuartetNNI(Profile *profiles4[4], double criteria[3], numeric_t len[5], bool b
+                                                  lenABvsCD, &bStarTest,  /*site_likelihoods*/nullptr)
+                                - penalty[ABvsCD];    /* subtract penalty b/c we are trying to maximize log lk */
+             if (bStarTest) {
+-                options.debug.nStarTests++;
++                debugCounters().nStarTests++;
+                 criteria[ACvsBD] = -1e20;
+                 criteria[ADvsBC] = -1e20;
+                 len[LEN_I] = lenABvsCD[LEN_I];
+@@ -6042,9 +6042,9 @@ AbsNeighbourJoining(inline void)::traverseNNI(int64_t &iDone, int64_t iRound, in
+             stats[node].age++;
+         } else {
+             if (useML) {
+-                options.debug.nML_NNI++;
++                debugCounters().nML_NNI++;
+             } else {
+-                options.debug.nNNI++;
++                debugCounters().nNNI++;
+             }
+             nNNIThisRound++;
+             stats[node].age = 0;
+@@ -6405,7 +6405,7 @@ AbsNeighbourJoining(inline void)::traverseSPR(int64_t &iDone, int64_t iRound, in
+         } /* loop over which node to pivot around */
+ 
+         if (bChanged) {
+-            options.debug.nSPR++;        /* the SPR move is OK */
++            debugCounters().nSPR++;        /* the SPR move is OK */
+             /* make sure all the profiles are OK */
+             for (int64_t j = 0; j < maxnodes; j++) {
+                 upProfiles[j].reset();
+diff --git a/src/Options.h b/src/Options.h
+index 327b4d0..2500733 100644
+--- a/src/Options.h
++++ b/src/Options.h
+@@ -115,9 +115,6 @@ namespace veryfasttree {
+         double MLMinBranchLength;
+         double MLMinRelBranchLength;
+         double fPostTotalTolerance;
+-
+-        /*Debug*/
+-        Debug debug;
+     };
+ }
+ 
+diff --git a/src/VeryFastTreeImpl.tcc b/src/VeryFastTreeImpl.tcc
+index 1cd0fb5..ff57ddd 100644
+--- a/src/VeryFastTreeImpl.tcc
++++ b/src/VeryFastTreeImpl.tcc
+@@ -75,7 +75,7 @@ AbsFastTreeImpl(void)::run() {
+             nj.printDistances(aln.names, output);
+         } else {
+             /* reset counters*/
+-            options.debug.reset();
++            debugCounters().reset();
+ 
+             Uniquify unique = Uniquify(aln);
+             progressReport.print("Identified unique sequences");
+@@ -467,38 +467,38 @@ AbsFastTreeImpl(void)::run() {
+             } else if (options.verbose > 1 || !options.logFileName.empty()) {
+                 double dN2 = unSeq * (double) unSeq;
+                 log << strformat("Dist/N**2: by-profile %.3f (out %.3f) by-leaf %.3f avg-prof %.3f",
+-                                 options.debug.profileOps / dN2,
+-                                 options.debug.outprofileOps / dN2,
+-                                 options.debug.seqOps / dN2,
+-                                 options.debug.profileAvgOps / dN2) << std::endl;
++                                 debugCounters().profileOps / dN2,
++                                 debugCounters().outprofileOps / dN2,
++                                 debugCounters().seqOps / dN2,
++                                 debugCounters().profileAvgOps / dN2) << std::endl;
+ 
+-                if (options.debug.nCloseUsed > 0 || options.debug.nClose2Used > 0 ||
+-                    options.debug.nRefreshTopHits > 0) {
++                if (debugCounters().nCloseUsed > 0 || debugCounters().nClose2Used > 0 ||
++                    debugCounters().nRefreshTopHits > 0) {
+                     log << strformat("Top hits: close neighbors %" PRId64 "/%" PRId64 " 2nd-level %" PRId64
+                                      " refreshes %" PRId64,
+-                                     options.debug.nCloseUsed, unSeq, options.debug.nClose2Used,
+-                                     options.debug.nRefreshTopHits);
++                                     debugCounters().nCloseUsed, unSeq, debugCounters().nClose2Used,
++                                     debugCounters().nRefreshTopHits);
+                 }
+                 if (!options.slow) {
+-                    log << strformat(" Hill-climb: %" PRId64 " Update-best: %" PRId64, options.debug.nHillBetter,
+-                                     options.debug.nVisibleUpdate) << std::endl;
++                    log << strformat(" Hill-climb: %" PRId64 " Update-best: %" PRId64, debugCounters().nHillBetter,
++                                     debugCounters().nVisibleUpdate) << std::endl;
+                 }
+                 if (nniToDo > 0 || options.spr > 0 || MLnniToDo > 0) {
+-                    log << strformat("NNI: %" PRId64 " SPR: %" PRId64 " ML-NNI: %" PRId64, options.debug.nNNI,
+-                                     options.debug.nSPR,
+-                                     options.debug.nML_NNI) << std::endl;
++                    log << strformat("NNI: %" PRId64 " SPR: %" PRId64 " ML-NNI: %" PRId64, debugCounters().nNNI,
++                                     debugCounters().nSPR,
++                                     debugCounters().nML_NNI) << std::endl;
+                 }
+                 if (MLnniToDo > 0) {
+                     log << strformat("Max-lk operations: lk %" PRId64 " posterior %" PRId64,
+-                                     options.debug.nLkCompute,
+-                                     options.debug.nPosteriorCompute);
+-                    if (options.debug.nAAPosteriorExact > 0 || options.debug.nAAPosteriorRough > 0) {
++                                     debugCounters().nLkCompute,
++                                     debugCounters().nPosteriorCompute);
++                    if (debugCounters().nAAPosteriorExact > 0 || debugCounters().nAAPosteriorRough > 0) {
+                         log << strformat(" approximate-posteriors %.2f%%",
+-                                         (100.0 * options.debug.nAAPosteriorRough) /
+-                                         (double) (options.debug.nAAPosteriorExact + options.debug.nAAPosteriorRough));
++                                         (100.0 * debugCounters().nAAPosteriorRough) /
++                                         (double) (debugCounters().nAAPosteriorExact + debugCounters().nAAPosteriorRough));
+                     }
+                     if (options.mlAccuracy < 2) {
+-                        log << strformat(" star-only %" PRId64, options.debug.nStarTests);
++                        log << strformat(" star-only %" PRId64, debugCounters().nStarTests);
+                     }
+                     log << std::endl;
+                 }
