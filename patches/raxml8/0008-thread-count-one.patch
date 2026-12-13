@@ -9,7 +9,7 @@ On a version bump: check that -T 1 of the Pthreads archive gives the tree of
 the archive without threads.
 
 diff --git a/axml.c b/axml.c
-index f3b3eac..2f22752 100644
+index 512e9b6..882851e 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -6695,7 +6695,12 @@ static void get_args(int argc, char *argv[], analdef *adef, tree *tr)

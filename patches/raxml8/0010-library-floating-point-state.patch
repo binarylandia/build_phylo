@@ -13,7 +13,7 @@ On a version bump: check that main() changes no other floating point state
 (rg '_mm_setcsr|fesetround|fesetenv' --glob '*.c').
 
 diff --git a/axml.c b/axml.c
-index 1386f69..ed58289 100644
+index b6ffb37..37f0e76 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -66,7 +66,7 @@
@@ -38,7 +38,7 @@ index 1386f69..ed58289 100644
    if(setjmp(jump) == 0)
      {
        localTree = (tree *)rax_malloc(sizeof(tree));
-@@ -14015,7 +14021,7 @@ int main (int argc, char *argv[])
+@@ -14037,7 +14043,7 @@ int main (int argc, char *argv[])
      
      
      

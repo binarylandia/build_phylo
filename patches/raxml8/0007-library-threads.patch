@@ -8,16 +8,19 @@ after a failure or a cancel, after the job that a failure of the calling
 thread left running. A failure in a worker returns to the setjmp() of its
 job, which the worker still reports as done, so masterBarrier() ends, and the
 calling thread then ends the call with that failure. A failed
-pthread_create() ends the call with the workers that started. The job word
-and the done flags use acquire and release ordering, because volatile orders
-nothing on aarch64 and in WebAssembly; on x86 the code stays the same.
+pthread_mutex_init(), pthread_attr_init(), pthread_attr_setstacksize(), or
+pthread_create() ends the call with the workers that started; the thread
+attribute is set up after the allocations of startPthreads(), whose failure
+leaves it, so every exit destroys it. The job word and the done flags use
+acquire and release ordering, because volatile orders nothing on aarch64 and
+in WebAssembly; on x86 the code stays the same.
 
 Upstream: not submitted.
 On a version bump: check that only masterBarrier() and the workers use
 threadJob and barrierBuffer, and run a call that fails in a worker thread.
 
 diff --git a/axml.c b/axml.c
-index 42aebf6..f3b3eac 100644
+index 42aebf6..512e9b6 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -10150,6 +10150,10 @@ static void execFunction(tree *tr, tree *localTree, int tid, int n)
@@ -201,19 +204,25 @@ index 42aebf6..f3b3eac 100644
  #if (defined(_WAYNE_MPI) && defined(_USE_PTHREADS))
  
  static int setPthreadAffinity(void)
-@@ -10339,11 +10485,21 @@ static void startPthreads(tree *tr, analdef *adef)
+@@ -10338,12 +10484,27 @@ static void startPthreads(tree *tr, analdef *adef)
+ 
    printf("\nThis is the RAxML Master Pthread\n");
  
++#ifndef RAXML_LIBRARY
    pthread_attr_init(&attr);
-+#ifdef RAXML_LIBRARY
-+  pthread_attr_setstacksize(&attr, LIBRARY_WORKER_STACK_SIZE);
-+#else
    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 +#endif
  
-   pthread_mutex_init(&mutex , (pthread_mutexattr_t *)NULL);
 +#ifdef RAXML_LIBRARY
++  rc = pthread_mutex_init(&mutex , (pthread_mutexattr_t *)NULL);
++  if(rc != 0)
++    {
++      printf("ERROR: RAxML could not set up the mutex of its worker threads (error %d)\n", rc);
++      exit(-1);
++    }
 +  libraryMutexReady = TRUE;
++#else
+   pthread_mutex_init(&mutex , (pthread_mutexattr_t *)NULL);
 +#endif
  
    threads    = (pthread_t *)rax_malloc(NumberOfThreads * sizeof(pthread_t));
@@ -223,7 +232,31 @@ index 42aebf6..f3b3eac 100644
    tData      = (threadData *)rax_malloc(NumberOfThreads * sizeof(threadData));
    
    
-@@ -10385,10 +10541,21 @@ static void startPthreads(tree *tr, analdef *adef)
+@@ -10378,6 +10539,23 @@ static void startPthreads(tree *tr, analdef *adef)
+  
+   branchInfos              = (volatile branchInfo **)rax_malloc(sizeof(volatile branchInfo *) * NumberOfThreads);
+  
++#ifdef RAXML_LIBRARY
++  /* after the allocations, whose failure ends the call without a return
++     here, so that every exit destroys the attribute */
++  rc = pthread_attr_init(&attr);
++  if(rc == 0)
++    {
++      rc = pthread_attr_setstacksize(&attr, LIBRARY_WORKER_STACK_SIZE);
++      if(rc != 0)
++	pthread_attr_destroy(&attr);
++    }
++  if(rc != 0)
++    {
++      printf("ERROR: RAxML could not set up the attributes of its worker threads (error %d)\n", rc);
++      exit(-1);
++    }
++#endif
++
+   for(t = 1; t < NumberOfThreads; t++)
+     {
+       tData[t].tr  = tr;
+@@ -10385,10 +10563,21 @@ static void startPthreads(tree *tr, analdef *adef)
        rc = pthread_create(&threads[t], &attr, likelihoodThread, (void *)(&tData[t]));
        if(rc)
  	{
