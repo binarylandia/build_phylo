@@ -1,0 +1,42 @@
+coraxlib selects its AVX2 kernels only on a CPU with AVX2 and FMA.
+
+The AVX2 kernels of coraxlib compile with -mavx2 -mfma and use FMA
+instructions (for example _mm256_fmadd_pd in kernel/avx2/), but the CPU
+detection of util/hardware.c sets avx2_present from the AVX2 bit alone. A CPU
+or a virtual machine that reports AVX2 without FMA would run an instruction
+that it lacks and end the process with an illegal instruction. avx2_present
+now also needs the FMA bit, so such a CPU runs the AVX kernels.
+
+Upstream: not submitted.
+On a version bump: check that every kernel that util/hardware.c selects by
+avx2_present compiles only with the flags that the detection checks.
+
+diff --git a/libs/coraxlib/src/corax/util/hardware.c b/libs/coraxlib/src/corax/util/hardware.c
+index a2ec68f..7ee5141 100644
+--- a/libs/coraxlib/src/corax/util/hardware.c
++++ b/libs/coraxlib/src/corax/util/hardware.c
+@@ -94,11 +94,13 @@ static void cpu_features_detect()
+     corax_hardware.sse42_present  = (c >> 20) & 1;
+     corax_hardware.popcnt_present = (c >> 23) & 1;
+     corax_hardware.avx_present    = (c >> 28) & 1;
++    /* the AVX2 kernels also use FMA instructions */
++    const unsigned int fma_present = (c >> 12) & 1;
+ 
+     if (maxlevel >= 7)
+     {
+       cpuid(7, 0, a, b, c, d);
+-      corax_hardware.avx2_present = (b >> 5) & 1;
++      corax_hardware.avx2_present = ((b >> 5) & 1) && fma_present;
+     }
+   }
+ #endif
+@@ -123,7 +125,8 @@ static void cpu_features_detect()
+   corax_hardware.sse42_present  = __builtin_cpu_supports("sse4.2");
+   corax_hardware.popcnt_present = __builtin_cpu_supports("popcnt");
+   corax_hardware.avx_present    = __builtin_cpu_supports("avx");
+-  corax_hardware.avx2_present   = __builtin_cpu_supports("avx2");
++  /* the AVX2 kernels also use FMA instructions */
++  corax_hardware.avx2_present   = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+ #elif defined(__aarch64__)
+ #if defined(HAVE_SSE2NEON)
+   corax_hardware.sse_present     = 1;
