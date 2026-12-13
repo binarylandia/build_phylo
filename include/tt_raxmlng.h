@@ -118,6 +118,13 @@
  *     optimized branch, per node of an NNI round, and per pruned subtree of an
  *     SPR round. The other threads of the call stop at their next such point,
  *     and the call returns after it joined them
+ *   - The time from a cancel to the return of the call is the work of each
+ *     thread up to its next such point, such as one optimization of a model
+ *     parameter over the whole alignment, which grows with the sequence count
+ *     and the alignment length; it has no measured bound
+ *   - The points are coarser than the tt_build.h rule of one question per
+ *     node of each tree traversal: the likelihood traversals inside one
+ *     optimization of a model parameter ask no question
  */
 #ifndef TT_RAXMLNG_H
 #define TT_RAXMLNG_H
