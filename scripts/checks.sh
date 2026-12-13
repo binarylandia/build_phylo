@@ -520,14 +520,20 @@ function run_consumer_check() {
   local out
   local err
   local files
+  # The sizes, because the text loses its trailing line ends: output of only
+  # line ends is output too.
+  local out_bytes
+  local err_bytes
+  out_bytes="$(stat -c %s -- "${out_file}")"
+  err_bytes="$(stat -c %s -- "${err_file}")"
   out="$(<"${out_file}")"
   err="$(<"${err_file}")"
   files="$(find "${work_dir}" -mindepth 1 -printf '%P\n')"
   rm -f -- "${out_file}" "${err_file}"
   rm -rf -- "${work_dir}"
-  if ((status != 0)) || [[ -n "${out}" || -n "${err}" ]]; then
-    printf 'ERROR: the consumer check (%s) exited with %s after %s s (load average %s) and wrote to stdout:\n%s\nand to stderr:\n%s\n' \
-      "${label}" "${status}" "${seconds}" "${load}" "${out}" "${err}" >&2
+  if ((status != 0 || out_bytes != 0 || err_bytes != 0)); then
+    printf 'ERROR: the consumer check (%s) exited with %s after %s s (load average %s) and wrote %s bytes to stdout:\n%s\nand %s bytes to stderr:\n%s\n' \
+      "${label}" "${status}" "${seconds}" "${load}" "${out_bytes}" "${out}" "${err_bytes}" "${err}" >&2
     return 1
   fi
   if [[ -n "${files}" ]]; then
