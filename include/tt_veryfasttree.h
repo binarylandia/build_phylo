@@ -43,7 +43,9 @@
  *       -cat <int>             rate categories [1 to 1000]
  *       -nocat                 1 rate category; wins over -cat
  *       -gamma                 report the discrete gamma likelihood and rescale the lengths
- *       -double-precision      double precision; single precision clamps lengths at 5e-4
+ *       -double-precision      double precision; ML optimization uses a 5e-9 minimum branch
+ *                              length in place of 5e-4 (-noml keeps minimum-evolution lengths,
+ *                              and -gamma can rescale the final lengths)
  *       -slow                  exhaustive neighbor joining [not with -fastest]
  *       -fastest               visible-set search, -refresh 0.5 [not with -slow]
  *       -notop                 no top-hits heuristic
