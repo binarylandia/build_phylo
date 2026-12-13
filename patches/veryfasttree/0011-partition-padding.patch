@@ -1,0 +1,38 @@
+VeryFastTree skips the padding of a tree partition when it locks nodes.
+
+treePartitioning() pads its result with -1 where the chunks of the threads
+have different sizes. With -slow and more than 1 thread, DoNNI() (thread level
+2 and above) and SPR() (thread level 4) lock the subtree roots, or their
+parents, before their parallel loops skip the padding: lockedNodes[-1] writes
+a bit far outside the vector, and parent[-1] reads before the array, which
+can corrupt memory or end the program. Both loops now skip -1, as every other
+loop over a partition does.
+
+Upstream: not submitted.
+On a version bump: grep for "treePartitioning" and check that every loop over
+its result skips -1 before it uses an entry as a node.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index 0fad301..4970312 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -6193,7 +6193,9 @@ AbsNeighbourJoining(int64_t)::DoNNI(int64_t iRound, int64_t nRounds, bool useML,
+         if (options.slow) {
+             lockedNodes.resize(maxnodes, false);
+             for (int64_t subtreeRoot: subtrees) {
+-                lockedNodes[subtreeRoot] = true;
++                if (subtreeRoot != -1) {
++                    lockedNodes[subtreeRoot] = true;
++                }
+             }
+         }
+ 
+@@ -6433,7 +6435,7 @@ AbsNeighbourJoining(void)::SPR(int64_t iRound, int64_t nRounds) {
+         if (options.slow) {
+             lockedNodes.resize(maxnodes, false);
+             for (int64_t subtreeRoot: subtrees) {
+-                if (parent[subtreeRoot] != -1) {
++                if (subtreeRoot != -1 && parent[subtreeRoot] != -1) {
+                     lockedNodes[parent[subtreeRoot]] = true;
+                 }
+             }
