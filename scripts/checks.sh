@@ -550,8 +550,9 @@ function run_consumer_check() {
 # where the image names one. The macros select the library and the thread
 # count of each request (TT_CHECK_NUM_THREADS, see scripts/consumer-check.c).
 # A pthreads archive gets a second program without a thread of its own, linked
-# without -pthread, which proves that its pkg-config file names the thread
-# library.
+# without -pthread and with the pkg-config flags of the first module alone (no
+# joint CMAPLE link, whose OpenMP flags could add the thread library), which
+# proves that its pkg-config file names the thread library.
 #   check_consumer <pkg-config path> <modules> <work dir> <variant> [-D... macros]
 function check_consumer() {
   local pc_path="${1}"
@@ -567,6 +568,15 @@ function check_consumer() {
   flags="$(PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="${pc_path}" pkg-config --static --cflags --libs "${modules[@]}")" || return
   local words=()
   read -ra words <<<"${flags}"
+  local own_flags
+  own_flags="$(PKG_CONFIG_PATH="" PKG_CONFIG_LIBDIR="${pc_path}" pkg-config --static --cflags --libs "${modules[0]}")" || return
+  local own_words=()
+  read -ra own_words <<<"${own_flags}"
+  local own_macros=()
+  local macro
+  for macro in ${macros[@]+"${macros[@]}"}; do
+    [[ "${macro}" == -DTT_CHECK_JOINT_CMAPLE ]] || own_macros+=("${macro}")
+  done
 
   if is_wasm; then
     # The link of TreeTime's modules: rustc passes -fwasm-exceptions to emcc, and
@@ -594,7 +604,7 @@ function check_consumer() {
     if [[ "${variant}" == *-pthreads ]]; then
       link+=(-sPROXY_TO_PTHREAD)
       local main_program="${work_dir}/consumer-check-main.js"
-      emcc "${link[@]}" ${macros[@]+"${macros[@]}"} "${CONSUMER_CHECK_SOURCE}" "${words[@]}" -o "${main_program}" || return
+      emcc "${link[@]}" ${own_macros[@]+"${own_macros[@]}"} "${CONSUMER_CHECK_SOURCE}" "${own_words[@]}" -o "${main_program}" || return
       run_consumer_check "node, ${variant} module, pkg-config flags only" "${CONSUMER_CHECK_TIMEOUT}" node "${main_program}" || return
       second_thread+=(-DTT_CHECK_LARGE=0)
     fi
@@ -636,7 +646,7 @@ function check_consumer() {
   # with the thread library of the pkg-config file alone and runs every check;
   # the second-thread program then skips the large alignment.
   if [[ "${variant}" == pthreads ]]; then
-    "${consumer_cc[@]}" "${link[@]}" ${macros[@]+"${macros[@]}"} -o "${program}-main${exe}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
+    "${consumer_cc[@]}" "${link[@]}" ${own_macros[@]+"${own_macros[@]}"} -o "${program}-main${exe}" "${CONSUMER_CHECK_SOURCE}" "${own_words[@]}" || return
     run_native_consumer_check "${program}-main${exe}" "main thread, pkg-config flags only" || return
     second_thread+=(-DTT_CHECK_LARGE=0)
   fi
