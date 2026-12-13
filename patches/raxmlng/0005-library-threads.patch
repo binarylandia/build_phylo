@@ -434,7 +434,7 @@ index 9d14838..98a797a 100644
  void stage(Stage stage);
  
 diff --git a/src/main.cpp b/src/main.cpp
-index e82040a..29cb292 100644
+index 70e581f..17db900 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1916,9 +1916,9 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
@@ -462,7 +462,7 @@ index e82040a..29cb292 100644
  
    LOG_INFO << "Model selection time: " << FMT_PREC3(global_timer().elapsed_seconds()) << " seconds\n\n";
  
-@@ -4579,8 +4579,21 @@ string raxml_library::build_tree(const Request& request)
+@@ -4607,8 +4607,21 @@ string raxml_library::build_tree(const Request& request)
    if (opts.use_pythia)
      instance.msa_diff_predictor = make_shared<DifficultyPredictor>();
  

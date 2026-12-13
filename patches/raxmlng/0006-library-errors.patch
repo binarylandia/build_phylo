@@ -41,7 +41,7 @@ index c1c7ca6..8d93b35 100644
    /* if more than one independent command, fail */
    if (num_commands > 1)
 diff --git a/src/main.cpp b/src/main.cpp
-index 29cb292..a406084 100644
+index 17db900..6a0d80d 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1342,6 +1342,15 @@ void load_msa(RaxmlInstance& instance)

@@ -10,7 +10,7 @@ On a version bump: grep src/ for sysutil_get_memtotal() and
 sysutil_get_cpu_cores() in the paths that choose thread and worker counts.
 
 diff --git a/src/main.cpp b/src/main.cpp
-index e32d9cb..fc924a8 100644
+index 3921b8e..5806e5f 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1153,8 +1153,6 @@ void autotune_threads(RaxmlInstance& instance)

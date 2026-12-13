@@ -160,7 +160,7 @@ index bcabc75..2bc0326 100644
  std::string sysutil_get_cpu_model();
  unsigned int sysutil_get_cpu_cores();
 diff --git a/src/main.cpp b/src/main.cpp
-index fc924a8..6c71281 100644
+index 5806e5f..97de516 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -3538,7 +3538,7 @@ void init_parallel_buffers(const RaxmlInstance& instance)

@@ -12,7 +12,9 @@ statics, which init_pthreads_custom() also resets, while no thread of the phase
 runs. After the threads of a phase end, the main thread points to a static
 default thread group instead of the freed element of the group vector, which
 RAXML_LOG_WORKERID reads after the parallel parsimony. The entry sets opterr
-to 0, so getopt prints nothing.
+to 0 while it parses the arguments, so getopt prints nothing, and then puts
+back the opterr, optind, optopt, and optarg of the host process, also when the
+parse throws.
 
 Upstream: not submitted.
 On a version bump: grep src/ for function statics and globals that a run
@@ -174,7 +176,7 @@ index b49266b..bcabc75 100644
  
  std::string sysutil_realpath(const std::string& path);
 diff --git a/src/main.cpp b/src/main.cpp
-index d356dbe..e82040a 100644
+index d356dbe..70e581f 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -61,6 +61,8 @@
@@ -186,7 +188,38 @@ index d356dbe..e82040a 100644
  #ifdef _RAXML_TERRAPHAST
  #include "terraces/TerraceWrapper.hpp"
  #endif
-@@ -4527,6 +4529,13 @@ string raxml_library::build_tree(const Request& request)
+@@ -4522,11 +4524,43 @@ struct LibraryLogScope
+ 
+ /* internal_main() for one tree search of the library request: the same steps
+  * without files, which returns the best tree instead of writing it. */
++/* The getopt state of the host process, which the parse of the arguments of a
++ * call changes: restored when the parse ends, also by an exception. */
++class GetoptScope
++{
++public:
++  GetoptScope() : _opterr(opterr), _optind(optind), _optopt(optopt), _optarg(optarg)
++  {
++    /* the parser reports unknown options itself */
++    opterr = 0;
++  }
++  ~GetoptScope()
++  {
++    opterr = _opterr;
++    optind = _optind;
++    optopt = _optopt;
++    optarg = _optarg;
++  }
++  GetoptScope(const GetoptScope&) = delete;
++  GetoptScope& operator=(const GetoptScope&) = delete;
++private:
++  int _opterr;
++  int _optind;
++  int _optopt;
++  char* _optarg;
++};
++
+ string raxml_library::build_tree(const Request& request)
+ {
    CallScope call(request);
    LibraryLogScope log(request.log);
  
@@ -195,10 +228,21 @@ index d356dbe..e82040a 100644
 +  coraxlib_reset_error();
 +  global_timer_reset();
 +  global_energy_monitor.disable();
-+  opterr = 0;
 +
    RaxmlInstance instance;
    auto& opts = instance.opts;
+ 
+@@ -4542,7 +4576,10 @@ string raxml_library::build_tree(const Request& request)
+   opts.num_ranks = (unsigned int) ParallelContext::num_ranks();
+ 
+   CommandLineParser cmdline;
+-  cmdline.parse_options((int) args.size(), argv.data(), opts);
++  {
++    GetoptScope getopt_state;
++    cmdline.parse_options((int) args.size(), argv.data(), opts);
++  }
+   if (opts.command != Command::search || !opts.nofiles_mode)
+     throw runtime_error("The library runs a tree search without files; the arguments select another command");
  
 diff --git a/src/util/SystemTimer.hpp b/src/util/SystemTimer.hpp
 index 91e5695..a64d6a8 100644

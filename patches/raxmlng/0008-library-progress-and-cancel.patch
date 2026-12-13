@@ -522,7 +522,7 @@ index 98a797a..e429d61 100644
  class CallScope
  {
 diff --git a/src/main.cpp b/src/main.cpp
-index a406084..e32d9cb 100644
+index 6a0d80d..3921b8e 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1886,7 +1886,11 @@ void thread_start_trees(const RaxmlInstance& instance, TreeList& tree_list, Star
