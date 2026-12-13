@@ -1,0 +1,25 @@
+VeryFastTree computes the SPR interval in 64 bits.
+
+The minimum-evolution loop spaces the SPR rounds by nniToDo / (spr + 1), with
+spr an int. -spr 2147483647 (the largest int, which the parser accepts) makes
+spr + 1 overflow, which is undefined behavior. The sum now has the type of
+nniToDo (int64_t), which gives the same interval for every other value.
+
+Upstream: not submitted.
+On a version bump: grep for "options.spr + 1".
+
+diff --git a/src/VeryFastTreeImpl.tcc b/src/VeryFastTreeImpl.tcc
+index 4a2547d..1cd0fb5 100644
+--- a/src/VeryFastTreeImpl.tcc
++++ b/src/VeryFastTreeImpl.tcc
+@@ -201,8 +201,8 @@ AbsFastTreeImpl(void)::run() {
+ 
+                     /* Interleave SPRs with NNIs (typically 1/3rd NNI, SPR, 1/3rd NNI, SPR, 1/3rd NNI */
+                     if (sprRemaining > 0 &&
+-                        (nniToDo / (options.spr + 1) > 0 &&
+-                         ((i + 1) % (nniToDo / (options.spr + 1))) == 0)) {
++                        (nniToDo / ((int64_t) options.spr + 1) > 0 &&
++                         ((i + 1) % (nniToDo / ((int64_t) options.spr + 1))) == 0)) {
+                         meStage();
+                         nj.SPR(options.spr - sprRemaining, options.spr);
+                         nj.logTree("ME_SPR%" PRId64, options.spr - sprRemaining + 1, aln.names, unique);
