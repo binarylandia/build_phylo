@@ -217,10 +217,10 @@ index 4291041..fb2f911 100644
    node->clv_index     = i;
    node->node_index    = i;
 diff --git a/src/Model.cpp b/src/Model.cpp
-index e4682ac..52799be 100644
+index 66e9b73..318517e 100644
 --- a/src/Model.cpp
 +++ b/src/Model.cpp
-@@ -267,11 +267,11 @@ void Model::init_from_string(const std::string &model_string)
+@@ -291,11 +291,11 @@ void Model::init_from_string(const std::string &model_string)
    else
      _num_states = DatatypeStates.at(_data_type);
  
@@ -235,7 +235,7 @@ index e4682ac..52799be 100644
  }
  
  std::string Model::data_type_name() const
-@@ -409,6 +409,9 @@ corax_mixture_model_t * Model::init_mix_model(const std::string &model_name)
+@@ -433,6 +433,9 @@ corax_mixture_model_t * Model::init_mix_model(const std::string &model_name)
      corax_util_model_destroy(modinfo);
    }
  
@@ -245,7 +245,7 @@ index e4682ac..52799be 100644
    return mix_model;
  }
  
-@@ -960,7 +963,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -992,7 +995,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
        case CORAX_UTIL_MIXTYPE_GAMMA:
          /* compute the discretized category rates from a gamma distribution
             with given alpha shape and store them in rate_cats  */
@@ -255,7 +255,7 @@ index e4682ac..52799be 100644
          if (_param_mode[CORAX_OPT_PARAM_ALPHA] == ParamValue::undefined)
            _param_mode[CORAX_OPT_PARAM_ALPHA] = ParamValue::ML;
          break;
-@@ -969,7 +973,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -1001,7 +1005,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
          if (_param_mode[CORAX_OPT_PARAM_FREE_RATES] == ParamValue::undefined)
          {
            /* use GAMMA rates as initial values -> can be changed */

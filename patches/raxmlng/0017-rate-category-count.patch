@@ -1,4 +1,5 @@
-A model has one rate and one weight per rate category.
+A model has a valid count of rate categories and one valid rate and weight
+per category.
 
 The model parser lets a later rate modifier change the number of rate
 categories after an earlier one gave the rates or the weights, for example
@@ -8,15 +9,107 @@ eight rates into the vector of two (a heap overflow). A count of 0 (+G0)
 divides by zero. The model now fails with an error when the count is 0 or the
 given rates or weights do not match it.
 
+The FreeRate modifier divides the given weights by their sum and the rates by
+their weighted mean, so weights or rates that are all 0, negative values, and
+sums that overflow gave infinite or NaN rates, and a count that overflows its
+read (+R99999999999) left the count at its maximum, which then sized the
+vectors. Such counts and values now fail the model; valid values keep their
+normalization.
+
 Upstream: not submitted.
 On a version bump: check that Model::init_model_opts() still sizes the rate
 vectors after all modifiers and rejects a mismatch.
 
 diff --git a/src/Model.cpp b/src/Model.cpp
-index 4c7ee00..e4682ac 100644
+index 4c7ee00..66e9b73 100644
 --- a/src/Model.cpp
 +++ b/src/Model.cpp
-@@ -926,6 +926,18 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -1,6 +1,8 @@
+ #include "Model.hpp"
+ #include "library.hpp"
+ 
++#include <cmath>
++
+ using namespace std;
+ 
+ const vector<int> ALL_MODEL_PARAMS = {CORAX_OPT_PARAM_FREQUENCIES, CORAX_OPT_PARAM_SUBST_RATES,
+@@ -64,6 +66,28 @@ static bool read_param(istringstream& s, T& val)
+     return false;
+ }
+ 
++/* Read the rate category count of +G or +R: the digits must make a number that
++ * fits, not a count that an overflowed read leaves at its maximum */
++static void read_ratecat_count(istringstream& s, unsigned int& count)
++{
++  s >> count;
++  if (s.fail())
++    throw runtime_error("Invalid number of rate categories");
++}
++
++/* Whether all values are finite and not negative, and their sum is above 0 */
++static bool valid_weights(const doubleVector& values)
++{
++  double sum = 0.;
++  for (auto v: values)
++  {
++    if (!std::isfinite(v) || v < 0.)
++      return false;
++    sum += v;
++  }
++  return std::isfinite(sum) && sum > 0.;
++}
++
+ template<typename T>
+ static bool read_param(istringstream& s, std::vector<T>& vec)
+ {
+@@ -741,7 +765,7 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+           _rate_het = CORAX_UTIL_MIXTYPE_GAMMA;
+           if (isdigit(ss.peek()))
+           {
+-            ss >> _num_ratecats;
++            read_ratecat_count(ss, _num_ratecats);
+           }
+           else if (_num_ratecats == 1)
+             _num_ratecats = 4;
+@@ -822,7 +846,7 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+         _rate_het = CORAX_UTIL_MIXTYPE_FREE;
+         if (isdigit(ss.peek()))
+         {
+-          ss >> _num_ratecats;
++          read_ratecat_count(ss, _num_ratecats);
+         }
+         else if (_num_ratecats == 1)
+           _num_ratecats = 4;
+@@ -839,6 +863,9 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+                                   std::to_string(_num_ratecats) + ")\n");
+             }
+ 
++            if (!valid_weights(v))
++              throw runtime_error("Invalid free rates: each must be finite and not negative, and one above 0");
++
+             // TODO: maybe allow to optimize rates and weights separately
+             _param_mode[CORAX_OPT_PARAM_RATE_WEIGHTS] = ParamValue::user;
+             _param_mode[CORAX_OPT_PARAM_FREE_RATES] = ParamValue::user;
+@@ -856,6 +883,9 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+               }
+ 
+ 
++              if (!valid_weights(v))
++                throw runtime_error("Invalid rate weights: each must be finite and not negative, and one above 0");
++
+               // normalize weights
+               double sum = 0;
+               for (auto w: v)
+@@ -873,6 +903,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+             double sum_weightrates = 0.0;
+             for (size_t i = 0; i < _num_ratecats; ++i)
+               sum_weightrates += _ratecat_rates[i] * _ratecat_weights[i];
++            if (!std::isfinite(sum_weightrates) || sum_weightrates <= 0.)
++              throw runtime_error("Invalid free rates and weights: the weighted mean rate is not above 0");
+ 
+             for (auto& r: _ratecat_rates)
+               r /= sum_weightrates;
+@@ -926,6 +958,18 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
        assert(0);
    }
  
