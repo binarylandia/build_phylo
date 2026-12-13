@@ -1727,6 +1727,22 @@ main() {
       printf 'ERROR: unknown library "%s" in LIBRARIES; known: %s\n' "${library}" "${ALL_LIBRARIES}" >&2
       exit 1
     fi
+    # A library that LIBRARIES names builds an archive of at least one variant
+    # of VARIANTS.
+    [[ -n "${LIBRARIES:-}" ]] || continue
+    local own=()
+    for variant in $(default_variants); do
+      library_has_variant "${library}" "${variant}" && own+=("${variant}")
+    done
+    local selected=false
+    for variant in ${variants}; do
+      library_has_variant "${library}" "${variant}" && selected=true
+    done
+    if ! "${selected}"; then
+      printf 'ERROR: VARIANTS "%s" selects no variant of %s, which has %s on %s\n' \
+        "${variants}" "${LIBRARY_TITLES[${library}]}" "${own[*]}" "${CROSS_TARGET}" >&2
+      exit 1
+    fi
   done
   # The libraries that this build packaged, per variant
   declare -gA BUILT_LIBRARIES=()
