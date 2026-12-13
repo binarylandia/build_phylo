@@ -616,7 +616,7 @@ index ce04570..8182679 100644
          ~ModelScheduler() = default; 
  
 diff --git a/src/modeltest/ModelTest.cpp b/src/modeltest/ModelTest.cpp
-index 8eaa3be..c719d03 100644
+index 7e00ce8..a13d571 100644
 --- a/src/modeltest/ModelTest.cpp
 +++ b/src/modeltest/ModelTest.cpp
 @@ -8,6 +8,7 @@
@@ -627,8 +627,8 @@ index 8eaa3be..c719d03 100644
  #include "corax/tree/treeinfo.h"
  
  using namespace std;
-@@ -131,6 +132,9 @@ const vector<Model>& ModelTest::optimize_model()
-   cout << std::setprecision(19);
+@@ -135,6 +136,9 @@ const vector<Model>& ModelTest::optimize_model()
+     cout << std::setprecision(19);
  
    while (true) {
 +    /* every model evaluation is an interruption point */
@@ -637,7 +637,7 @@ index 8eaa3be..c719d03 100644
      ModelEvaluator *evaluator;
      const auto t_start = global_timer().elapsed_seconds();
      evaluator = model_scheduler.get_next_model();
-@@ -148,7 +152,11 @@ const vector<Model>& ModelTest::optimize_model()
+@@ -152,7 +156,11 @@ const vector<Model>& ModelTest::optimize_model()
  
      /* If a heuristic applies by now, just continue with the next candidate */
      if (evaluator->get_status() == EvaluationStatus::SKIPPED)
@@ -649,7 +649,7 @@ index 8eaa3be..c719d03 100644
  
      LOG_THREAD_TS << " begins work after waiting for " << 1e3 * scheduling_overhead << " milliseconds." << endl;
  
-@@ -224,6 +232,7 @@ const vector<Model>& ModelTest::optimize_model()
+@@ -228,6 +236,7 @@ const vector<Model>& ModelTest::optimize_model()
        const auto t0 = global_timer().elapsed_seconds();
        model_scheduler.update_result(*evaluator, ModelEvaluation{std::move(optimized_model), loglh, ic_score});
        const auto t1 = global_timer().elapsed_seconds();
@@ -657,7 +657,7 @@ index 8eaa3be..c719d03 100644
  
        LOG_THREAD_TS << " evaluation of " << evaluator->candidate_model().descriptor()
                      << " finished, IC = " << evaluator->get_result().ic_score
-@@ -295,6 +304,8 @@ void ModelTest::sort_by_score(PartitionModelResults &results)
+@@ -300,6 +309,8 @@ void ModelTest::sort_by_score(PartitionModelResults &results)
  
  unsigned int ModelTest::recommended_thread_count() const { return model_scheduler.recommended_thread_count(); }
  

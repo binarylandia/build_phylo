@@ -9,6 +9,14 @@ includes src/library_stdio.h first in every source file; its macros send what
 the C stdio functions write to stdout and stderr to std::cout and std::cerr,
 which the caller can capture, and pass other files to the C stdio functions.
 
+Several threads of a call log at once (the workers of the search with their
+progress lines, the threads of the model selection), and one std::ostream
+keeps formatting state (precision, width, fill, flags) that every write reads
+and some writes change: a data race. Each thread now formats into its own
+std::ostream over the buffer of the log stream (thread_stream() in log.cpp),
+and the buffer of a call takes the writes of several threads. The threads of
+the model selection no longer set the precision of std::cout in a call.
+
 Upstream: not submitted.
 On a version bump: check that no new C stdio function writes to stdout or
 stderr: run a library call with stdout and stderr captured.
@@ -222,15 +230,42 @@ index 0000000..41c6757
 +
 +#endif /* RAXML_LIBRARY_STDIO_H_ */
 diff --git a/src/log.cpp b/src/log.cpp
-index b1b9a08..82153a1 100644
+index b1b9a08..40d57e5 100644
 --- a/src/log.cpp
 +++ b/src/log.cpp
-@@ -50,6 +50,12 @@ void Logging::add_log_stream(std::ostream* stream)
+@@ -1,6 +1,9 @@
+ #include "log.hpp"
+ #include "common.h"
+ 
++#include <map>
++#include <memory>
++
+ using namespace std;
+ 
+ void LogStream::add_stream(std::ostream* stream)
+@@ -50,6 +53,29 @@ void Logging::add_log_stream(std::ostream* stream)
      _full_stream.add_stream(stream);
  }
  
++/* The streams of this thread, by the stream that they write to; the threads
++ * of a call other than the calling thread end with the call */
++static thread_local std::map<std::ostream*, std::unique_ptr<std::ostream>> t_streams;
++
++std::ostream& thread_stream(std::ostream& stream)
++{
++  auto& own = t_streams[&stream];
++  if (!own)
++  {
++    own.reset(new std::ostream(stream.rdbuf()));
++    own->copyfmt(stream);
++  }
++  return *own;
++}
++
 +void Logging::reset_log_streams()
 +{
++  /* a stream of an earlier call can be gone, and a new one can take its address */
++  t_streams.clear();
 +  _full_stream.streams().clear();
 +  _full_stream.add_stream(&_logfile);
 +}
@@ -238,8 +273,17 @@ index b1b9a08..82153a1 100644
  void Logging::log_level(LogLevel level)
  {
    _log_level = level;
+@@ -93,7 +119,7 @@ TimeStamp::TimeStamp() : secs(global_timer().elapsed_seconds())
+ LogStream& operator<<(LogStream& logstream, std::ostream& (*pf)(std::ostream&))
+ {
+   for (auto s: logstream.streams())
+-    *s << pf;
++    thread_stream(*s) << pf;
+ 
+   return logstream;
+ }
 diff --git a/src/log.hpp b/src/log.hpp
-index 18e6022..6ae7915 100644
+index 18e6022..351e702 100644
 --- a/src/log.hpp
 +++ b/src/log.hpp
 @@ -81,6 +81,8 @@ public:
@@ -251,6 +295,25 @@ index 18e6022..6ae7915 100644
  
    void precision(const LogElementMap& prec);
    void precision(unsigned int prec, LogElement elem = LogElement::all);
+@@ -137,11 +139,17 @@ Logging& logger();
+ #define FMT_PREC6(val) setprecision(6) << val
+ #define FMT_PREC9(val) setprecision(9) << val
+ 
++/* The std::ostream of the calling thread over the buffer of a log stream: the
++ * threads of a call log at once, and the formatting state of one std::ostream
++ * (precision, width, fill, flags) would be shared by them, while the buffer of
++ * a library call takes the writes of several threads. */
++std::ostream& thread_stream(std::ostream& stream);
++
+ template <class T>
+ LogStream& operator<<(LogStream& logstream, const T& object)
+ {
+   for (auto s: logstream.streams())
+-    *s << object;
++    thread_stream(*s) << object;
+ 
+   return logstream;
+ }
 diff --git a/src/main.cpp b/src/main.cpp
 index 6cf6022..cc96811 100644
 --- a/src/main.cpp
@@ -284,3 +347,31 @@ index 6cf6022..cc96811 100644
  
    RaxmlInstance instance;
    auto& opts = instance.opts;
+diff --git a/src/modeltest/ModelTest.cpp b/src/modeltest/ModelTest.cpp
+index 8eaa3be..7e00ce8 100644
+--- a/src/modeltest/ModelTest.cpp
++++ b/src/modeltest/ModelTest.cpp
+@@ -127,8 +127,12 @@ const vector<Model>& ModelTest::optimize_model()
+   // sync ALL threads across ALL workers
+   ParallelContext::global_barrier();
+ 
++  /* the threads of a library call run this at once: they leave std::cout,
++   * whose state they would share, as it is */
++  const bool library = raxml_library::active();
+   const auto default_precision = std::cout.precision();
+-  cout << std::setprecision(19);
++  if (!library)
++    cout << std::setprecision(19);
+ 
+   while (true) {
+     ModelEvaluator *evaluator;
+@@ -239,7 +243,8 @@ const vector<Model>& ModelTest::optimize_model()
+     LOG_THREAD_TS << " evaluation of " << model_descriptor << " concluded." << endl;
+   }
+ 
+-  cout << std::setprecision(default_precision);
++  if (!library)
++    cout << std::setprecision(default_precision);
+ 
+   // sync ALL threads across ALL workers
+   const auto t0 = global_timer().elapsed_seconds();
