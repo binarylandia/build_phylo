@@ -13,10 +13,10 @@ On a version bump: check that Model::init_model_opts() still sizes the rate
 vectors after all modifiers and rejects a mismatch.
 
 diff --git a/src/Model.cpp b/src/Model.cpp
-index db23929..e9dc329 100644
+index 4c7ee00..e4682ac 100644
 --- a/src/Model.cpp
 +++ b/src/Model.cpp
-@@ -921,6 +921,18 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -926,6 +926,18 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
        assert(0);
    }
  

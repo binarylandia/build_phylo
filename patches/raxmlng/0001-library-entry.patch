@@ -10,14 +10,46 @@ FASTA reader does, and returns the best ML tree in Newick format, as the best
 tree file holds it. In library mode, init_part_info() checks no alignment
 file, never reads the model string as a partition file, also when a file of
 that name exists, and rejects the auto= and all= prefixes, which name such
-files. The progress handler of the request learns each stage (options, model,
-alignment, search), so the caller can tell what a failure belongs to.
+files. A library call runs DNA models only: it rejects the model selections of
+other data types (AA, BIN, auto) and the character map modifier (+M), and the
+protein mixtures (LG4M, LG4X, in any case) are models of protein data only, so
+with --data-type dna they fail as unknown models instead of a mixture of
+20-state matrices on DNA data. The progress handler of the request learns each
+stage (options, model, alignment, search), so the caller can tell what a
+failure belongs to; the checks of the model parameters (check_models()) belong
+to the model stage, and the checks of the options against the alignment
+(check_options()) to the options stage.
 
 Upstream: not submitted.
 On a version bump: compare build_tree() with internal_main() and master_main(),
 and check that load_msa() and init_part_info() read files only on the paths
 that library mode skips.
 
+diff --git a/src/Model.cpp b/src/Model.cpp
+index 21a62a4..82e977d 100644
+--- a/src/Model.cpp
++++ b/src/Model.cpp
+@@ -349,7 +349,9 @@ corax_mixture_model_t * Model::init_mix_model(const std::string &model_name)
+   const std::string& prefix = DatatypePrefix.at(_data_type);
+   corax_mixture_model_t * mix_model = nullptr;
+ 
+-  if (corax_util_model_exists_protmix(model_cstr))
++  /* the protein mixtures (LG4M, LG4X, any case) only for protein data: with
++   * another data type, such as --data-type dna, they are no model */
++  if (_data_type == DataType::protein && corax_util_model_exists_protmix(model_cstr))
+   {
+     mix_model = corax_util_model_info_protmix(model_cstr);
+   }
+@@ -764,6 +766,9 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+         }
+         break;
+       case 'M':
++        /* a library call reads DNA with the DNA alphabet of tt_raxmlng.h */
++        if (raxml_library::active())
++          throw runtime_error("The library takes no character map (+M): " + model_opts);
+         try
+         {
+           if (tolower(ss.peek()) == 'i')
 diff --git a/src/library.cpp b/src/library.cpp
 new file mode 100644
 index 0000000..abdb933

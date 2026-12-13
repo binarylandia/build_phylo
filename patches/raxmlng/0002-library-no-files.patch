@@ -18,7 +18,7 @@ On a version bump: grep src/ for ofstream, ifstream, fopen, sysutil_file_exists,
 and NewickStream and check that a library call reaches none of them.
 
 diff --git a/src/Model.cpp b/src/Model.cpp
-index 21a62a4..db23929 100644
+index 82e977d..4c7ee00 100644
 --- a/src/Model.cpp
 +++ b/src/Model.cpp
 @@ -1,4 +1,5 @@
@@ -37,7 +37,7 @@ index 21a62a4..db23929 100644
      {
        file_found = true;
        ifstream fs(fname);
-@@ -779,7 +781,7 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -784,7 +786,7 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
  
            read_param(ss, _custom_gaps);
  
