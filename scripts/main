@@ -163,7 +163,7 @@ declare -A LIBRARY_KERNEL_LIBS=(
   [raxml8]=""
 )
 # The instruction sets of these kernels, for the build record.
-declare -A LIBRARY_KERNEL_KINDS=([cmaple]="" [iqtree]="AVX and AVX+FMA" [fasttree]="" [veryfasttree]="" [raxmlng]="AVX and AVX2+FMA")
+declare -A LIBRARY_KERNEL_KINDS=([cmaple]="" [iqtree]="AVX and AVX+FMA" [fasttree]="" [veryfasttree]="" [raxmlng]="AVX and AVX2+FMA" [raxml8]="")
 
 # The consumer check macros of each library beyond the defaults of
 # scripts/consumer-check.c, which check CMAPLE: its functions, models, the
