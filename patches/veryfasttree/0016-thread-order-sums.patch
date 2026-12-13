@@ -18,7 +18,7 @@ On a version bump: check each "#pragma omp critical" that adds floating-point
 values for an order that depends on the thread timing.
 
 diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
-index f48e1a8..4230173 100644
+index b1d5dcd..80e33ca 100644
 --- a/src/NeighbourJoining.tcc
 +++ b/src/NeighbourJoining.tcc
 @@ -734,6 +734,8 @@ AbsNeighbourJoining(template<typename Profile_t> void)::
@@ -63,7 +63,7 @@ index f48e1a8..4230173 100644
  
          /* And normalize the frequencies to sum to 1 */
          int64_t iFreqOut = 0;
-@@ -5263,16 +5274,18 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
+@@ -5265,16 +5276,18 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
  
      if (!omp_in_parallel() && options.threads > 1 && options.threadsLevel > 2) {//level-3
          auto traverse = parallelTraverse();
@@ -88,7 +88,7 @@ index f48e1a8..4230173 100644
              for (auto &level: traverse) {
                  #pragma omp for schedule(static, 1)
                  for (int64_t i = 0; i < (int64_t) level.size(); i++) {
-@@ -5282,20 +5295,18 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
+@@ -5284,20 +5297,18 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
                      });
                  }
              }

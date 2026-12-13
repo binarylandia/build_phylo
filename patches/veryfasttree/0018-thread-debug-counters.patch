@@ -34,7 +34,7 @@ index 8381c7a..731c721 100644
  
  #endif
 diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
-index 728de3a..3dcf4c6 100644
+index 4930982..c5d6699 100644
 --- a/src/NeighbourJoining.tcc
 +++ b/src/NeighbourJoining.tcc
 @@ -673,7 +673,7 @@ splitSupport(Profile &pA, Profile &pB, Profile &pC, Profile &pD, const std::vect
@@ -165,7 +165,7 @@ index 728de3a..3dcf4c6 100644
              }
          } while (changed);
      }
-@@ -3911,7 +3911,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -3913,7 +3913,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                                       && fabs(closehit.weight - (nPos - nGaps[closeNode])) < 1e-5;
                      if (options.useTopHits2nd && iClose < tophits.q && (isClose || identical)) {
                          nHasTopHits++;
@@ -174,7 +174,7 @@ index 728de3a..3dcf4c6 100644
                          auto nUse = std::min(tophits.q * options.tophits2Safety, 2 * tophits.m);
                          std::vector<Besthit> besthitsClose(nUse);
                          transferBestHits(nSeqs, closeNode, besthitsSeed, nUse, besthitsClose.data(), true);
-@@ -3920,7 +3920,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -3922,7 +3922,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                          tophits.topHitsLists[closeNode].hitSource = seed;
                      } else if (isClose || identical || (options.fastest && iClose < (tophits.q + 1) / 2)) {
                          nHasTopHits++;
@@ -183,7 +183,7 @@ index 728de3a..3dcf4c6 100644
                          if (options.verbose > 2) {
                              log << strformat("Near neighbor %" PRId64
                                               " (rank %" PRId64 " weight %f ungapped %" PRId64 " %" PRId64 ")",
-@@ -4029,7 +4029,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -4031,7 +4031,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                                       && fabs(closehit.weight - (nPos - nGaps[closeNode])) < 1e-5;
                      if (options.useTopHits2nd && iClose < tophits.q && (isClose || identical)) {
                          nHasTopHits++;
@@ -192,7 +192,7 @@ index 728de3a..3dcf4c6 100644
                          auto nUse = std::min(tophits.q * options.tophits2Safety, 2 * tophits.m);
                          std::vector<Besthit> besthitsClose(nUse);
                          transferBestHits(nSeqs, closeNode, besthitsSeed, nUse, besthitsClose.data(), true);
-@@ -4038,7 +4038,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -4040,7 +4040,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                          tophits.topHitsLists[closeNode].hitSource = seed;
                      } else if (isClose || identical || (options.fastest && iClose < (tophits.q + 1) / 2)) {
                          nHasTopHits++;
@@ -201,7 +201,7 @@ index 728de3a..3dcf4c6 100644
                          if (options.verbose > 2) {
                              log << strformat("Near neighbor %" PRId64
                                               " (rank %" PRId64 " weight %f ungapped %" PRId64 " %" PRId64 ")",
-@@ -4062,7 +4062,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -4064,7 +4064,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                              int64_t closeNode2 = besthitsNeighbor[iClose2].j;
                              assert(closeNode2 >= 0);
                              if (!visited[closeNode2]) {
@@ -210,7 +210,7 @@ index 728de3a..3dcf4c6 100644
                                  nHasTopHits++;
                                  auto nUse = std::min(tophits.q * options.tophits2Safety, 2 * tophits.m);
                                  std::vector<Besthit> besthitsClose2(nUse);
-@@ -4112,8 +4112,8 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -4114,8 +4114,8 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
  
      if (options.verbose >= 2 && options.threads == 1) {
          log << strformat("#Close neighbors among leaves: 1st-level %" PRId64 " 2nd-level %" PRId64 " seeds %" PRId64,
@@ -221,7 +221,7 @@ index 728de3a..3dcf4c6 100644
      }
  
      /* Now add a "checking phase" where we ensure that the q or 2*sqrt(m) hits
-@@ -4326,7 +4326,7 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
+@@ -4328,7 +4328,7 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
          #pragma omp master
          {
              if (changed) {
@@ -230,7 +230,7 @@ index 728de3a..3dcf4c6 100644
              }
              join = join2;
          }
-@@ -4378,8 +4378,8 @@ AbsNeighbourJoining(void)::getBestFromTopHits(int64_t iNode, int64_t nActive, To
+@@ -4380,8 +4380,8 @@ AbsNeighbourJoining(void)::getBestFromTopHits(int64_t iNode, int64_t nActive, To
    Also update visible set for other nodes if we stumble across a "better" hit
  */
  AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits &tophits) {
@@ -241,7 +241,7 @@ index 728de3a..3dcf4c6 100644
      assert(child[newnode].nChild == 2);
      TopHitsList &lNew = tophits.topHitsLists[newnode];
      assert(lNew.hits.empty());
-@@ -4500,7 +4500,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+@@ -4502,7 +4502,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
          assert(nSave > 0);
          if (options.verbose > 2 && options.threads == 1) {
              log << strformat("Combined %" PRId64 " ops so far %" PRId64 "\n", nUnique,
@@ -250,7 +250,7 @@ index 728de3a..3dcf4c6 100644
                  << std::endl;
          }
          sortSaveBestHits(newnode, uniqueList, nUnique, nSave, tophits);
-@@ -4516,7 +4516,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+@@ -4518,7 +4518,7 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
                      "Top hits for %" PRId64 " by refresh (%" PRId64 " unique age %" PRId64 ") nActive=%" PRId64,
                      newnode, nUnique, lNew.age, nActive) << std::endl;
          }
@@ -259,7 +259,7 @@ index 728de3a..3dcf4c6 100644
          lNew.age = 0;
  
          /* ensure all out-distances are up to date ahead of time
-@@ -4600,8 +4600,8 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
+@@ -4602,8 +4602,8 @@ AbsNeighbourJoining(void)::topHitJoin(int64_t newnode, int64_t nActive, TopHits
          log << "New top-hit list for " << newnode;
          if (options.threads == 1) {
              log << strformat("profile-ops %" PRId64 " (out-ops %" PRId64 ")",
@@ -270,7 +270,7 @@ index 728de3a..3dcf4c6 100644
          }
          log << strformat(": source %" PRId64 " age %" PRId64 " members ",
                           lNew.hitSource, lNew.age);
-@@ -4724,7 +4724,7 @@ AbsNeighbourJoining(void)::updateVisible(int64_t nActive, std::vector<Besthit> &
+@@ -4726,7 +4726,7 @@ AbsNeighbourJoining(void)::updateVisible(int64_t nActive, std::vector<Besthit> &
          bool bSuccess = getVisible(nActive, tophits, hit.j, visible);
          if (!bSuccess || hit.criterion < visible.criterion) {
              if (bSuccess) {
@@ -279,7 +279,7 @@ index 728de3a..3dcf4c6 100644
              }
              Hit &v = tophits.visible[hit.j];
              v.j = hit.i;
-@@ -4992,7 +4992,7 @@ MLQuartetNNI(Profile *profiles4[4], double criteria[3], numeric_t len[5], bool b
+@@ -4994,7 +4994,7 @@ MLQuartetNNI(Profile *profiles4[4], double criteria[3], numeric_t len[5], bool b
                                                   lenABvsCD, &bStarTest,  /*site_likelihoods*/nullptr)
                                 - penalty[ABvsCD];    /* subtract penalty b/c we are trying to maximize log lk */
              if (bStarTest) {
@@ -288,7 +288,7 @@ index 728de3a..3dcf4c6 100644
                  criteria[ACvsBD] = -1e20;
                  criteria[ADvsBC] = -1e20;
                  len[LEN_I] = lenABvsCD[LEN_I];
-@@ -6042,9 +6042,9 @@ AbsNeighbourJoining(inline void)::traverseNNI(int64_t &iDone, int64_t iRound, in
+@@ -6044,9 +6044,9 @@ AbsNeighbourJoining(inline void)::traverseNNI(int64_t &iDone, int64_t iRound, in
              stats[node].age++;
          } else {
              if (useML) {
@@ -300,7 +300,7 @@ index 728de3a..3dcf4c6 100644
              }
              nNNIThisRound++;
              stats[node].age = 0;
-@@ -6405,7 +6405,7 @@ AbsNeighbourJoining(inline void)::traverseSPR(int64_t &iDone, int64_t iRound, in
+@@ -6407,7 +6407,7 @@ AbsNeighbourJoining(inline void)::traverseSPR(int64_t &iDone, int64_t iRound, in
          } /* loop over which node to pivot around */
  
          if (bChanged) {

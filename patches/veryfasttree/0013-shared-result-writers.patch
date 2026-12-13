@@ -1,22 +1,26 @@
-VeryFastTree writes each shared result of a parallel region from one thread.
+VeryFastTree writes each shared result of a parallel region without a race.
 
 Several parallel regions let every thread of the team write the same value to
 the same shared variable: the deterministic top-hits loop of
-setAllLeafTopHits() (visited[seed] after the barrier, and count, which the
-master thread reads for its progress line), the shared mode of setBestHit()
-(bestjoin), and the hill climb of topHitNJSearch() (join and
+setAllLeafTopHits() (visited[seed] after the barrier), the shared mode of
+setBestHit() (bestjoin), and the hill climb of topHitNJSearch() (join and
 debug.nHillBetter). Equal values do not make concurrent writes defined: in
 C++ they are data races. The master thread now writes each of them, before a
-barrier that orders the write before the reads of the other threads. The
-other threads only ever added 0 to count, so the progress lines stay the
-same, and the results are those of upstream.
+barrier that orders the write before the reads of the other threads, and the
+results are those of upstream. The same top-hits loop counts the seeds and
+close neighbors of each thread in its own nHasTopHits, and each thread adds
+its count to the shared count, which the progress line of the master thread
+reads, at its turn (iSeed modulo the thread count). After a skipped seed, the
+loop reaches no barrier, so the turns of two threads can meet: the add is now
+atomic, and the progress line counts the top hits of every thread, as
+upstream intends.
 
 Upstream: not submitted.
 On a version bump: check each assignment to a variable declared outside a
 parallel region that every thread of the region executes.
 
 diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
-index 4970312..bcc14f8 100644
+index 026b748..25811d8 100644
 --- a/src/NeighbourJoining.tcc
 +++ b/src/NeighbourJoining.tcc
 @@ -3592,10 +3592,13 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
@@ -37,16 +41,16 @@ index 4970312..bcc14f8 100644
          #pragma omp barrier
          #pragma omp for schedule(dynamic)
          for (int64_t j = 0; j < maxnode; j++) {
-@@ -3818,7 +3821,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
-             for (int64_t iSeed = 0; iSeed < (int64_t) nSeqs; iSeed++) {
+@@ -3819,6 +3822,8 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                  int64_t seed = seeds[iSeed];
                  if (options.verbose > 0) {
--                    if (iSeed % options.threads == omp_get_thread_num()) {
-+                    if (omp_get_thread_num() == 0 && iSeed % options.threads == 0) {
+                     if (iSeed % options.threads == omp_get_thread_num()) {
++                        /* Atomic: after a skipped seed, the turns of two threads meet without a barrier */
++                        #pragma omp atomic
                          count += nHasTopHits;
                          nHasTopHits = 0;
                      }
-@@ -3843,9 +3846,9 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -3843,9 +3848,9 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
                      psort(besthitsSeed.begin(), besthitsSeed.end(), CompareHitsByCriterion(), true);
                      sortSaveBestHits(seed, besthitsSeed, nSeqs, tophits_g.m, tophits_g, false);
                      });
@@ -57,7 +61,7 @@ index 4970312..bcc14f8 100644
  
  
                  /* find "close" neighbors and compute their top hits */
-@@ -4299,10 +4302,13 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
+@@ -4299,10 +4304,13 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
                  join2 = best;
              }
          }
