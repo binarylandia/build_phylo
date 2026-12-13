@@ -245,7 +245,7 @@ index e04f248..980322c 100644
  
      treeinfo.optimize_params_all(lh_epsilon);
 diff --git a/src/TreeInfo.cpp b/src/TreeInfo.cpp
-index aab7688..8738281 100644
+index aab7688..c65ebf2 100644
 --- a/src/TreeInfo.cpp
 +++ b/src/TreeInfo.cpp
 @@ -2,6 +2,7 @@
@@ -274,6 +274,15 @@ index aab7688..8738281 100644
    assert(!corax_errno);
  
    double
+@@ -427,6 +432,8 @@ double TreeInfo::optimize_params(int params_to_optimize, double lh_epsilon)
+ 
+   for (auto param: !_param_opt_order.empty() ? _param_opt_order : PARAM_OPT_ORDER_DEFAULT)
+   {
++    raxml_library::checkpoint();
++
+     switch (param)
+     {
+       case CORAX_OPT_PARAM_SUBST_RATES:
 diff --git a/src/library.cpp b/src/library.cpp
 index fd06ced..dea081a 100644
 --- a/src/library.cpp
