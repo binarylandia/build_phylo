@@ -1,12 +1,16 @@
-A call of the library restores the floating point control of the calling thread.
+A call of the library runs with the floating point control of a new process and restores the control of the calling thread.
 
 main() turns on flush to zero in MXCSR for the run and never restores it,
-which changes the arithmetic of the program that calls the library. In
-library mode, raxmlLibraryBuild() saves MXCSR on x86 and FPCR on aarch64 (where
-sse2neon's _mm_setcsr() writes the rounding mode) before the run and restores
-it on every exit path. Each worker thread sets the flush to zero of main(),
-because a new thread inherits MXCSR on Linux but not on every system.
-WebAssembly has no such register: <xmmintrin.h> and _mm_setcsr() stay out.
+which changes the arithmetic of the program that calls the library, and the
+program starts from the control of a new process, which a caller may have
+changed (rounding mode, flush to zero, denormals are zero). In library mode,
+raxmlLibraryBuild() saves MXCSR on x86 and FPCR on aarch64 (where sse2neon's
+_mm_setcsr() writes the rounding mode), sets the value of a new process
+(round to nearest, no flush to zero, all exceptions masked), so that a
+request gives the same tree for every caller, and restores the saved value on
+every exit path. Each worker thread sets the flush to zero of main(), because
+a new thread inherits MXCSR on Linux but not on every system. WebAssembly has
+no such register: <xmmintrin.h> and _mm_setcsr() stay out.
 
 Upstream: not submitted.
 On a version bump: check that main() changes no other floating point state
@@ -48,7 +52,7 @@ index b6ffb37..37f0e76 100644
      /* 
         David Defour's command  
 diff --git a/library.c b/library.c
-index 3228d7d..36ad596 100644
+index 3228d7d..99f3f3b 100644
 --- a/library.c
 +++ b/library.c
 @@ -15,6 +15,10 @@
@@ -62,15 +66,19 @@ index 3228d7d..36ad596 100644
  extern int raxmlMain(int argc, char *argv[]);
  
  /* The options that the library adds to every command line: the alignment
-@@ -265,6 +269,52 @@ static int libraryLogStream(FILE *f)
+@@ -265,6 +269,60 @@ static int libraryLogStream(FILE *f)
    return f == stdout ? 0 : (f == stderr ? 1 : -1);
  }
  
 +/* The floating point control register of the calling thread, which main()
 +   changes (flush to zero) and the call restores: MXCSR on x86, FPCR on
-+   aarch64 */
++   aarch64. A call runs RAxML with the value of a new process
++   (LIBRARY_FP_CONTROL_START: round to nearest, no flush to zero, all
++   exceptions masked), as the program starts, whatever the caller set */
 +#if defined(__x86_64__) || defined(__i386__)
 +typedef unsigned int libraryFpControl;
++
++#define LIBRARY_FP_CONTROL_START 0x1F80u
 +
 +static libraryFpControl libraryFpControlGet(void)
 +{
@@ -83,6 +91,8 @@ index 3228d7d..36ad596 100644
 +}
 +#elif defined(__aarch64__)
 +typedef uint64_t libraryFpControl;
++
++#define LIBRARY_FP_CONTROL_START 0u
 +
 +static libraryFpControl libraryFpControlGet(void)
 +{
@@ -101,6 +111,8 @@ index 3228d7d..36ad596 100644
 +#else
 +typedef int libraryFpControl;
 +
++#define LIBRARY_FP_CONTROL_START 0
++
 +static libraryFpControl libraryFpControlGet(void)
 +{
 +  return 0;
@@ -115,7 +127,7 @@ index 3228d7d..36ad596 100644
  /* Return a malloc copy of a formatted text, or NULL. */
  static char *libraryFormat(const char *format, ...)
  {
-@@ -308,6 +358,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -308,6 +366,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
      **argv,
      *callerOptarg;
  
@@ -125,7 +137,16 @@ index 3228d7d..36ad596 100644
    result->status = RAXML_LIBRARY_INTERNAL;
    result->newick = NULL;
    result->message = NULL;
-@@ -363,6 +416,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -351,6 +412,8 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   optind = 0;
+   opterr = 0;
+ 
++  libraryFpControlSet(LIBRARY_FP_CONTROL_START);
++
+   if(setjmp(libraryJump) == 0)
+     raxmlMain(argc, argv);
+ 
+@@ -363,6 +426,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    raxmlLibraryStopThreads();
  #endif
    raxmlLibraryFreeAll();

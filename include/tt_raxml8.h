@@ -109,6 +109,12 @@
  *     opterr, optopt, and optarg as the caller set them, after every status.
  *     The libc keeps more state of a parse (glibc: the ordering of the
  *     options), which a caller resets for a new parse with optind = 0
+ *   - A call runs RAxML with the floating point control of a new process
+ *     (round to nearest, no flush to zero, all exceptions masked; RAxML then
+ *     flushes to zero as its program does), whatever the caller set, and
+ *     restores the control register of the calling thread (MXCSR on x86_64,
+ *     FPCR on aarch64) after every status; its exception flags carry the
+ *     exceptions of the call
  */
 #ifndef TT_RAXML8_H
 #define TT_RAXML8_H
