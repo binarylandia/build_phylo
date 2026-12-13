@@ -22,9 +22,10 @@
  *     has no effect in 4.0.5
  *   - Options: tokens as on the command line of the VeryFastTree program, each
  *     option at most once, in any order. -nt and -nosupport are required.
- *     The archive checks the form of each value below, then reads the tokens
- *     with the parser of the program (cli() of main.cpp, CLI11 1.7.1), which
- *     checks the ranges in brackets; every other token returns
+ *     The archive checks the form of each value below and the range in
+ *     brackets of each <int>, then reads the tokens with the parser of the
+ *     program (cli() of main.cpp, CLI11 1.7.1), which checks the other ranges
+ *     in brackets; every other token returns
  *     TT_STATUS_INVALID_PARAMETERS with the message of the archive or of the
  *     parser. <int> is a whole number in decimal digits with an optional
  *     leading minus and without leading zero, within the int range; <num> a
@@ -39,7 +40,7 @@
  *                              sums the first 4 GTR rates in place of the frequencies and fails
  *                              unless that sum is within 0.01 of 1 (rates start at 1, so -gtrfreq
  *                              works only with -gtrrates), then divides the frequencies by it
- *       -cat <int>             rate categories [1 to 1000; the archive stops at 1000]
+ *       -cat <int>             rate categories [1 to 1000]
  *       -nocat                 1 rate category; wins over -cat
  *       -gamma                 report the discrete gamma likelihood and rescale the lengths
  *       -double-precision      double precision; single precision clamps lengths at 5e-4

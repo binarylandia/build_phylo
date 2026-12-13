@@ -75,20 +75,21 @@ struct AllowedOption {
 constexpr int64_t kIntMin = std::numeric_limits<int>::min();
 constexpr int64_t kIntMax = std::numeric_limits<int>::max();
 
-// The options that a request may pass, each at most once. The parser of
-// VeryFastTree checks their values beyond the shim's checks. -cat and
-// -sprlength stop at 1000, because VeryFastTree allocates memory in
-// proportion to them (per site and rate category, per thread and SPR step)
-// and computes -sprlength + 1 as int. Every other option of VeryFastTree stays
-// out: some read or write files or set the thread count, and others change
-// what the result means.
+// The options that a request may pass, each at most once. The range of a
+// whole number is that of the parser of VeryFastTree (cli() of main.cpp: Min
+// and CLI::Range checks, the int range otherwise), so the message of the shim
+// names it; the parser checks the other values. -cat and -sprlength stop at
+// 1000, because VeryFastTree allocates memory in proportion to them (per site
+// and rate category, per thread and SPR step) and computes -sprlength + 1 as
+// int. Every other option of VeryFastTree stays out: some read or write files
+// or set the thread count, and others change what the result means.
 constexpr AllowedOption kAllowedOptions[] = {
     {"-nt", ValueKind::kNone, 0, 0, 0},
     {"-nosupport", ValueKind::kNone, 0, 0, 0},
     {"-gtr", ValueKind::kNone, 0, 0, 0},
     {"-gtrrates", ValueKind::kNumber, 6, 0, 0},
     {"-gtrfreq", ValueKind::kNumber, 4, 0, 0},
-    {"-cat", ValueKind::kInteger, 1, kIntMin, 1000},
+    {"-cat", ValueKind::kInteger, 1, 1, 1000},
     {"-nocat", ValueKind::kNone, 0, 0, 0},
     {"-gamma", ValueKind::kNone, 0, 0, 0},
     {"-double-precision", ValueKind::kNone, 0, 0, 0},
@@ -112,11 +113,11 @@ constexpr AllowedOption kAllowedOptions[] = {
     {"-noml", ValueKind::kNone, 0, 0, 0},
     {"-mllen", ValueKind::kNone, 0, 0, 0},
     {"-mlnni", ValueKind::kInteger, 1, kIntMin, kIntMax},
-    {"-mlacc", ValueKind::kInteger, 1, kIntMin, kIntMax},
-    {"-threads-mode", ValueKind::kInteger, 1, kIntMin, kIntMax},
-    {"-threads-level", ValueKind::kInteger, 1, kIntMin, kIntMax},
-    {"-threads-ptw", ValueKind::kInteger, 1, kIntMin, kIntMax},
-    {"-fastexp", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-mlacc", ValueKind::kInteger, 1, 1, kIntMax},
+    {"-threads-mode", ValueKind::kInteger, 1, 0, 1},
+    {"-threads-level", ValueKind::kInteger, 1, 0, 4},
+    {"-threads-ptw", ValueKind::kInteger, 1, 10, kIntMax},
+    {"-fastexp", ValueKind::kInteger, 1, 0, 3},
 };
 
 // The IUPAC nucleotide codes. VeryFastTree reads every other letter as a gap

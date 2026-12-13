@@ -383,7 +383,7 @@ options:
     default_note: null
     applies_when: null
     in_process: "shim"
-    in_process_note: "Whole number; the parser checks >= 1."
+    in_process_note: "Whole number >= 1; the shim checks it, as the parser does."
     deprecated: false
     description: "Optimization rounds of the 5 branches per NNI."
     source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L204-L206"
@@ -897,7 +897,7 @@ options:
     default_note: null
     applies_when: "More than 1 thread."
     in_process: "shim"
-    in_process_note: "Whole number; the parser checks 0 to 4."
+    in_process_note: "Whole number 0 to 4; the shim checks it, as the parser does."
     deprecated: false
     description: "Degree of parallelization."
     source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L443-L453"
@@ -914,7 +914,7 @@ options:
     default_note: "1: deterministic."
     applies_when: "More than 1 thread."
     in_process: "shim"
-    in_process_note: "Whole number; the parser checks 0 or 1. 0 can change the tree on each call."
+    in_process_note: "Whole number 0 or 1; the shim checks it, as the parser does. 0 can change the tree on each call."
     deprecated: false
     description: "Deterministic or faster non-deterministic parallelization."
     source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L455-L460"
@@ -931,7 +931,7 @@ options:
     default_note: null
     applies_when: "Tree partitioning (levels 2 to 4)."
     in_process: "shim"
-    in_process_note: "Whole number; the parser checks >= 10."
+    in_process_note: "Whole number >= 10; the shim checks it, as the parser does."
     deprecated: false
     description: "Partitioning tendency window."
     source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L462-L468"
@@ -1015,7 +1015,7 @@ options:
     default_note: "2 and 3 have no range clamping."
     applies_when: null
     in_process: "shim"
-    in_process_note: "Whole number; the parser checks 0 to 3."
+    in_process_note: "Whole number 0 to 3; the shim checks it, as the parser does."
     deprecated: false
     description: "Implementation of exp()."
     source: "https://github.com/citiususc/veryfasttree/blob/518a3b57f46f84671a515587434d88011512e4a3/main.cpp#L485-L492"
