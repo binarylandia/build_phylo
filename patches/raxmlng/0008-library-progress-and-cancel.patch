@@ -132,7 +132,7 @@ index b8e4b9f..2d9770b 100644
      toplist_index          = algo_bestnode_list_next_index(
          bestnode_list, rollback_num, toplist_index);
 diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
-index 8d2b08c..b61036b 100644
+index 9facdf3..c54a8ae 100644
 --- a/libs/coraxlib/src/corax/util/stepwise.c
 +++ b/libs/coraxlib/src/corax/util/stepwise.c
 @@ -772,6 +772,17 @@ CORAX_EXPORT corax_utree_t *
@@ -153,7 +153,7 @@ index 8d2b08c..b61036b 100644
        /* printf("%d -- adding %s\n", i, tip_node_list[i]->label); */
        *cost = utree_insert_best(pars_info,
                                   edge_list,
-@@ -915,6 +926,9 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -924,6 +935,9 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
      corax_unode_t * new_root = NULL;
      corax_unode_t * prune_edge = NULL;
  

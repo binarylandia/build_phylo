@@ -48,7 +48,7 @@ index ef8ddf2..c9ee645 100644
  #else
  #define CORAX_EXPORT
 diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
-index b61036b..c5ac48e 100644
+index c54a8ae..4291041 100644
 --- a/libs/coraxlib/src/corax/util/stepwise.c
 +++ b/libs/coraxlib/src/corax/util/stepwise.c
 @@ -85,8 +85,12 @@ static unsigned int *create_shuffled(unsigned int n, unsigned int seed)

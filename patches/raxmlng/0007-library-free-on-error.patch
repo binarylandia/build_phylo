@@ -105,7 +105,7 @@ index eabe0b6..c8f4fc6 100644
    if (tree)
    {
 diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
-index 48a9a50..8d2b08c 100644
+index 48a9a50..9facdf3 100644
 --- a/libs/coraxlib/src/corax/util/stepwise.c
 +++ b/libs/coraxlib/src/corax/util/stepwise.c
 @@ -251,6 +251,42 @@ static corax_unode_t *utree_tip_create(unsigned int i)
@@ -229,7 +229,23 @@ index 48a9a50..8d2b08c 100644
    edge_list[0] = root;
    edge_list[1] = root->next;
    edge_list[2] = root->next->next;
-@@ -776,6 +824,9 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -744,6 +792,15 @@ CORAX_EXPORT corax_utree_t *
+   
+   /* wrap tree */
+   corax_utree_t *tree = corax_utree_wraptree(root, tips_count);
++  if (!tree)
++  {
++    stepwise_free_nodes(root, inner_node_list, tips_count - 3, tip_node_list, tips_count);
++    destroy_pars_info(pars_info);
++    free(inner_node_list);
++    free(tip_node_list);
++    free(edge_list);
++    return NULL;
++  }
+   
+   /* delete data elements */
+   for (i = 0; i < tips_count - 3; ++i) dealloc_data(inner_node_list[i]);
+@@ -776,6 +833,9 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
    unsigned int subtree_count = inner_count * 3;
    unsigned int new_tip_count = pars_list[0]->tips;
    unsigned int ext_tip_count = new_tip_count - tip_count;
@@ -239,7 +255,7 @@ index 48a9a50..8d2b08c 100644
  
    pars_info_t * pars_info = create_pars_info(pars_list, pars_count);
  
-@@ -790,8 +841,17 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -790,8 +850,17 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
  
    unsigned int * constraint = NULL;
    if (clv_index_map)
@@ -258,7 +274,7 @@ index 48a9a50..8d2b08c 100644
      for (i = 0; i < node_count; ++i)
      {
        unsigned int clv_id = tree->nodes[i]->clv_index;
-@@ -821,11 +881,12 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -821,11 +890,12 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
        node->next->node_index += ext_tip_count;
        node->next->next->node_index += ext_tip_count;
      }
@@ -273,7 +289,7 @@ index 48a9a50..8d2b08c 100644
  
    /* collect all nodes */
    for (i = 0; i < inner_count; ++i)
-@@ -840,6 +901,11 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -840,6 +910,11 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
    for (i = 0; i < subtree_count; ++i)
    {
      all_nodes[i]->data = (node_info_t *) calloc(1, sizeof(node_info_t));
@@ -285,7 +301,7 @@ index 48a9a50..8d2b08c 100644
    }
  
    /* prune and regraft subtrees in random order */
-@@ -874,8 +940,11 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -874,8 +949,11 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
      //utree_iterate(pars_info->pars_list, edge_list,new_inner,  )
    }
  
@@ -298,7 +314,7 @@ index 48a9a50..8d2b08c 100644
    {
      for (i = 0; i < tip_count; ++i)
      {
-@@ -898,8 +967,14 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -898,8 +976,14 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
    destroy_pars_info(pars_info);
  
    /* delete data elements */
@@ -315,7 +331,7 @@ index 48a9a50..8d2b08c 100644
  
    free(order);
    free(edge_list);
-@@ -907,7 +982,7 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
+@@ -907,7 +991,7 @@ CORAX_EXPORT int corax_fastparsimony_stepwise_spr_round(corax_utree_t * tree,
    free(constraint);
    free(orig_idmap);
  

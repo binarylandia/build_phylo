@@ -11,10 +11,10 @@ On a version bump: check whether Optimizer::Optimizer() creates _rstate for
 TopologyOptMethod::rapidBS.
 
 diff --git a/src/Optimizer.cpp b/src/Optimizer.cpp
-index 980322c..a7d8522 100644
+index 980322c..aa9762c 100644
 --- a/src/Optimizer.cpp
 +++ b/src/Optimizer.cpp
-@@ -14,10 +14,12 @@ Optimizer::Optimizer (const Options &opts, bool rapid_bs /* = false */) :
+@@ -14,9 +14,15 @@ Optimizer::Optimizer (const Options &opts, bool rapid_bs /* = false */) :
  {
    _spr_ntopol_keep = rapid_bs ? 5 : 20;
    if (rapid_bs)
@@ -24,8 +24,10 @@ index 980322c..a7d8522 100644
 +  /* the rapid bootstrap search draws its SPR radius at random, also in an ML
 +   * search with --opt-topology rbs */
 +  if (rapid_bs || _topology_opt_method == TopologyOptMethod::rapidBS)
++  {
      _rstate = corax_random_create(opts.random_seed + ParallelContext::group_id());
--  }
++    if (!_rstate)
++      throw std::bad_alloc();
+   }
  }
  
- Optimizer::~Optimizer ()

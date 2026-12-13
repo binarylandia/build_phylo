@@ -1,0 +1,90 @@
+coraxlib reports a failed allocation of the random state, the gamma rates,
+and a tip of the stepwise parsimony instead of writing through NULL.
+
+corax_random_create() (util/random.c), the mean mode of
+corax_compute_gamma_cats() (model/gamma.c), and utree_tip_create()
+(util/stepwise.c) wrote through the result of calloc() or malloc() without a
+check, so a failed allocation crashed the process. They now set
+CORAX_ERROR_MEM_ALLOC and return their failure, which the callers already
+check; RAxML-NG checks the result of corax_compute_gamma_cats() in Model.cpp,
+and coraxlib_check_error() turns the error into std::bad_alloc.
+
+Upstream: not submitted.
+On a version bump: grep the coraxlib sources that RAxML-NG reaches for
+malloc, calloc, and realloc results used without a check.
+
+diff --git a/libs/coraxlib/src/corax/model/gamma.c b/libs/coraxlib/src/corax/model/gamma.c
+index 0abd382..c63abd5 100644
+--- a/libs/coraxlib/src/corax/model/gamma.c
++++ b/libs/coraxlib/src/corax/model/gamma.c
+@@ -270,6 +270,11 @@ CORAX_EXPORT int corax_compute_gamma_cats(double       alpha,
+   else if (rates_mode == CORAX_GAMMA_RATES_MEAN)
+   {
+     gammaProbs = (double *)malloc(categories * sizeof(double));
++    if (!gammaProbs)
++    {
++      corax_set_error(CORAX_ERROR_MEM_ALLOC, "Unable to allocate enough memory.");
++      return CORAX_FAILURE;
++    }
+ 
+     lnga1 = LnGamma(alfa + 1);
+ 
+diff --git a/libs/coraxlib/src/corax/util/random.c b/libs/coraxlib/src/corax/util/random.c
+index 64e89df..8705c26 100644
+--- a/libs/coraxlib/src/corax/util/random.c
++++ b/libs/coraxlib/src/corax/util/random.c
+@@ -377,7 +377,13 @@ CORAX_EXPORT corax_random_state *corax_random_create(unsigned int seed)
+ {
+   corax_random_state *rstate =
+       (corax_random_state *)calloc(1, sizeof(corax_random_state));
+-  rstate->state_buf = (char *)calloc(RAND_STATE_SIZE, sizeof(char));
++  if (rstate) rstate->state_buf = (char *)calloc(RAND_STATE_SIZE, sizeof(char));
++  if (!rstate || !rstate->state_buf)
++  {
++    free(rstate);
++    corax_set_error(CORAX_ERROR_MEM_ALLOC, "Unable to allocate enough memory.");
++    return NULL;
++  }
+ 
+   corax_initstate_r(seed, rstate->state_buf, RAND_STATE_SIZE, &rstate->rdata);
+   corax_srandom_r(seed, &rstate->rdata);
+diff --git a/libs/coraxlib/src/corax/util/stepwise.c b/libs/coraxlib/src/corax/util/stepwise.c
+index 4291041..fb2f911 100644
+--- a/libs/coraxlib/src/corax/util/stepwise.c
++++ b/libs/coraxlib/src/corax/util/stepwise.c
+@@ -248,6 +248,11 @@ static corax_unode_t *utree_inner_create(unsigned int i, unsigned int tip_count)
+ static corax_unode_t *utree_tip_create(unsigned int i)
+ {
+   corax_unode_t *node = (corax_unode_t *)calloc(1, sizeof(corax_unode_t));
++  if (!node)
++  {
++    corax_set_error(CORAX_ERROR_MEM_ALLOC, "Unable to allocate enough memory.");
++    return NULL;
++  }
+   node->next          = NULL;
+   node->clv_index     = i;
+   node->node_index    = i;
+diff --git a/src/Model.cpp b/src/Model.cpp
+index e9dc329..1d1c133 100644
+--- a/src/Model.cpp
++++ b/src/Model.cpp
+@@ -955,7 +955,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+       case CORAX_UTIL_MIXTYPE_GAMMA:
+         /* compute the discretized category rates from a gamma distribution
+            with given alpha shape and store them in rate_cats  */
+-        corax_compute_gamma_cats(_alpha, _num_ratecats, _ratecat_rates.data(), _gamma_mode);
++        if (!corax_compute_gamma_cats(_alpha, _num_ratecats, _ratecat_rates.data(), _gamma_mode))
++          coraxlib_check_error("Gamma rates", true);
+         if (_param_mode[CORAX_OPT_PARAM_ALPHA] == ParamValue::undefined)
+           _param_mode[CORAX_OPT_PARAM_ALPHA] = ParamValue::ML;
+         break;
+@@ -964,7 +965,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+         if (_param_mode[CORAX_OPT_PARAM_FREE_RATES] == ParamValue::undefined)
+         {
+           /* use GAMMA rates as initial values -> can be changed */
+-          corax_compute_gamma_cats(_alpha, _num_ratecats, _ratecat_rates.data(), _gamma_mode);
++          if (!corax_compute_gamma_cats(_alpha, _num_ratecats, _ratecat_rates.data(), _gamma_mode))
++            coraxlib_check_error("Gamma rates", true);
+           _param_mode[CORAX_OPT_PARAM_FREE_RATES] = ParamValue::ML;
+         }
+         if (_param_mode[CORAX_OPT_PARAM_RATE_WEIGHTS] == ParamValue::undefined)
