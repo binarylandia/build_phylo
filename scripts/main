@@ -232,6 +232,15 @@ declare -A LIBRARY_CHECK_MACROS=(
 # on the thread timing, which its source comment names as a change of the tree.
 THREADS_CHANGE_TREE="iqtree fasttree"
 
+# The libraries whose check of the large alignment runs only where the program
+# runs on the CPU of the build machine. In the qemu runner of a target, their
+# threaded searches on that alignment bring the check to its time limit on a
+# loaded build machine: one RAxML 8 search took 14 minutes in qemu-aarch64
+# against 23 seconds natively. There, their consumer check runs the other
+# checks with several threads; the targets that run natively, in Wine, and in
+# node run the large alignment too.
+LARGE_CHECK_NATIVE_ONLY="raxmlng raxml8"
+
 # Print the variants of the target: on native targets, omp only where the
 # build image names a static OpenMP runtime (OPENMP_RUNTIME).
 function default_variants() {
@@ -1586,6 +1595,8 @@ function build_library_variant() {
     macros+=("-DTT_CHECK_NUM_THREADS=${PTHREADS_CHECK_THREADS}")
     [[ " ${THREADS_CHANGE_TREE} " == *" ${library} "* ]] && macros+=(-DTT_CHECK_SAME_TREE=0 -DTT_CHECK_LARGE=0)
   fi
+  [[ " ${LARGE_CHECK_NATIVE_ONLY} " == *" ${library} "* && "${TARGET_RUNNER?TARGET_RUNNER names the runner of the target}" == qemu-* ]] &&
+    macros+=(-DTT_CHECK_LARGE=0)
   # shellcheck disable=SC2016 # pkg-config expands ${includedir}
   write_pkg_config "${library_dir}/lib/pkgconfig/${module_name}.pc" "${module_name}" \
     "${description} and the tt_build.h interface of build_phylo" \
