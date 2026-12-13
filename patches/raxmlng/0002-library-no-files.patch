@@ -1,14 +1,51 @@
-Model selection writes its thread log to no file.
+A library call opens no file: model selection writes its thread log to no
+file, and the model parser reads no file of parameters.
 
 ModelTest::optimize_model() opens /dev/null as the log of each thread unless
 the log level is debug with an output prefix. On Windows, /dev/null is a path on
 the current drive, where the open can create a file. An unopened std::ofstream
 drops the writes on every system.
 
-Upstream: not submitted.
-On a version bump: grep src/ for ofstream, fopen, and NewickStream and check
-that --nofiles reaches none of them.
+The model parser reads the text in the brackets of substitution rates and
+frequencies (GTR{...}, +FU{...}) and of a character map (+M{...}) as the name
+of a file when such a file exists, so a model string of a caller could make the
+library read any file of the host. Its reader of numbers also never ends on a
+file whose text is no number (it loops on !eof() after a failed read). In a
+library call, the brackets hold values only.
 
+Upstream: not submitted.
+On a version bump: grep src/ for ofstream, ifstream, fopen, sysutil_file_exists,
+and NewickStream and check that a library call reaches none of them.
+
+diff --git a/src/Model.cpp b/src/Model.cpp
+index 21a62a4..db23929 100644
+--- a/src/Model.cpp
++++ b/src/Model.cpp
+@@ -1,4 +1,5 @@
+ #include "Model.hpp"
++#include "library.hpp"
+ 
+ using namespace std;
+ 
+@@ -100,7 +101,8 @@ static bool read_param_file(istringstream& s, std::vector<T>& vec, bool& file_fo
+ 
+     string fname;
+     std::getline(s, fname, delim);
+-    if (sysutil_file_exists(fname))
++    /* a library call reads no file: the brackets hold values */
++    if (!raxml_library::active() && sysutil_file_exists(fname))
+     {
+       file_found = true;
+       ifstream fs(fname);
+@@ -779,7 +781,7 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+ 
+           read_param(ss, _custom_gaps);
+ 
+-          if (sysutil_file_exists(_custom_states) && _custom_gaps.empty())
++          if (!raxml_library::active() && sysutil_file_exists(_custom_states) && _custom_gaps.empty())
+           {
+             /* read custom character map from a file */
+             _custom_charmap = shared_ptr<corax_state_t>(
 diff --git a/src/modeltest/ModelTest.cpp b/src/modeltest/ModelTest.cpp
 index 945d8fb..8eaa3be 100644
 --- a/src/modeltest/ModelTest.cpp

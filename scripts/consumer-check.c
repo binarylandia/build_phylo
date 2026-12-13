@@ -34,7 +34,11 @@
 // TT_CHECK_BAD_MODEL_MESSAGE, and TT_CHECK_REJECTED_OPTION_MESSAGE give the
 // whole message of these failures, and TT_CHECK_FEW_SEQUENCES_MESSAGE the whole
 // message of an alignment of 3 sequences, which the library rejects with
-// TT_STATUS_INVALID_INPUT. Every request asks for
+// TT_STATUS_INVALID_INPUT. TT_CHECK_FILE_MODEL is a model whose parameters name
+// the file TT_CHECK_MODEL_FILE, which the check writes with the valid values
+// TT_CHECK_MODEL_FILE_TEXT for the request and removes after it: a library
+// that reads no file rejects the model with TT_STATUS_INVALID_PARAMETERS.
+// Every request asks for
 // TT_CHECK_NUM_THREADS threads (default 1). A single-threaded archive must
 // reject 2 threads, and an OpenMP archive (TT_CHECK_NUM_THREADS above 1) a
 // count above the CPU cores. TT_CHECK_SAME_TREE=0 accepts a different valid
@@ -458,6 +462,22 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     snprintf(label, sizeof(label), "%s, a model that the library rejects", where);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, TT_CHECK_BAD_MODEL_MESSAGE);
   }
+#ifdef TT_CHECK_FILE_MODEL
+  {
+    snprintf(label, sizeof(label), "%s, a model that names a file", where);
+    FILE *file = fopen(TT_CHECK_MODEL_FILE, "w");
+    if (file == NULL || fputs(TT_CHECK_MODEL_FILE_TEXT, file) < 0 || fclose(file) != 0) {
+      fprintf(stderr, "FAILED (%s): cannot write the file %s\n", label, TT_CHECK_MODEL_FILE);
+      ++failures;
+    } else {
+      probe p = {0};
+      tt_build_request request = make_request(aln, &p);
+      request.model = (tt_str){TT_CHECK_FILE_MODEL, strlen(TT_CHECK_FILE_MODEL)};
+      expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, NULL);
+    }
+    remove(TT_CHECK_MODEL_FILE);
+  }
+#endif
 #ifdef TT_CHECK_REJECTED_OPTION
   {
     static const tt_str rejected[] = {{TT_CHECK_REJECTED_OPTION, sizeof(TT_CHECK_REJECTED_OPTION) - 1}};
