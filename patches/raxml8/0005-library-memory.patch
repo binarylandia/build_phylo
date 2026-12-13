@@ -16,12 +16,12 @@ only mem_alloc.c and sse2neon.h), and that a call after a failed call keeps
 the memory flat.
 
 diff --git a/library.c b/library.c
-index 94965e2..35a53c8 100644
+index 2a43677..ca97b2c 100644
 --- a/library.c
 +++ b/library.c
-@@ -328,6 +328,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-   if(setjmp(libraryJump) == 0)
-     raxmlMain(argc, argv);
+@@ -342,6 +342,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   optopt = callerOptopt;
+   optarg = callerOptarg;
  
 +  raxmlLibraryFreeAll();
    libraryLogFlush();

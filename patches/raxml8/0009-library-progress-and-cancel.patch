@@ -138,7 +138,7 @@ index 18a810d..d72cef0 100644
     
        /* conduct a cycle of linear SPRs */
 diff --git a/library.c b/library.c
-index e50d997..15d463b 100644
+index e1cab8a..edd8a51 100644
 --- a/library.c
 +++ b/library.c
 @@ -48,6 +48,12 @@ static long libraryReportErrorLine = -1;
@@ -154,7 +154,7 @@ index e50d997..15d463b 100644
  /* The next line of the alignment: two lines per sequence */
  static size_t libraryLine = 0;
  /* The copy of the result tree (malloc) */
-@@ -324,6 +330,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -328,6 +334,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryFailStatus = RAXML_LIBRARY_OK;
    libraryFailMessage = NULL;
    libraryWorkerFailed = 0;
@@ -164,7 +164,7 @@ index e50d997..15d463b 100644
    libraryReportClear();
  
    raxmlLibraryResetState();
-@@ -653,6 +662,28 @@ static void libraryFailWith(int status, char *message)
+@@ -667,6 +676,28 @@ static void libraryFailWith(int status, char *message)
    longjmp(libraryJump, 1);
  }
  

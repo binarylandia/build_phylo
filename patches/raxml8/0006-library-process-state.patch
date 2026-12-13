@@ -164,18 +164,18 @@ index 5342ae7..6141551 100644
    if(!seedChecked) 
      {
 diff --git a/library.c b/library.c
-index 35a53c8..4367d25 100644
+index ca97b2c..200a96c 100644
 --- a/library.c
 +++ b/library.c
-@@ -320,6 +320,8 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -324,6 +324,8 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryFailMessage = NULL;
    libraryReportClear();
  
 +  raxmlLibraryResetState();
 +
-   /* optind 0 starts getopt_long() from its initial state with glibc, musl,
-      the BSD libc of macOS, and mingw-w64 */
-   optind = 0;
+   /* the getopt state of the caller, which get_args() changes; optind 0
+      starts getopt_long() from its initial state with glibc, musl, the BSD
+      libc of macOS, and mingw-w64 */
 diff --git a/libraryInternal.h b/libraryInternal.h
 index 2443484..473c16f 100644
 --- a/libraryInternal.h

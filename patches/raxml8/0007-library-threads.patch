@@ -261,7 +261,7 @@ index 29c01e6..5097c07 100644
  
  /*
 diff --git a/library.c b/library.c
-index 4367d25..e50d997 100644
+index 200a96c..e1cab8a 100644
 --- a/library.c
 +++ b/library.c
 @@ -43,6 +43,11 @@ static char *libraryFailMessage = NULL;
@@ -276,7 +276,7 @@ index 4367d25..e50d997 100644
  /* The next line of the alignment: two lines per sequence */
  static size_t libraryLine = 0;
  /* The copy of the result tree (malloc) */
-@@ -318,6 +323,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -322,6 +327,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryStepStatus = RAXML_LIBRARY_INTERNAL;
    libraryFailStatus = RAXML_LIBRARY_OK;
    libraryFailMessage = NULL;
@@ -284,9 +284,9 @@ index 4367d25..e50d997 100644
    libraryReportClear();
  
    raxmlLibraryResetState();
-@@ -330,6 +336,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-   if(setjmp(libraryJump) == 0)
-     raxmlMain(argc, argv);
+@@ -344,6 +350,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   optopt = callerOptopt;
+   optarg = callerOptarg;
  
 +#ifdef _USE_PTHREADS
 +  raxmlLibraryStopThreads();
@@ -294,7 +294,7 @@ index 4367d25..e50d997 100644
    raxmlLibraryFreeAll();
    libraryLogFlush();
    libraryRequest = NULL;
-@@ -585,11 +594,27 @@ int raxmlLibraryFclose(FILE *f)
+@@ -599,11 +608,27 @@ int raxmlLibraryFclose(FILE *f)
    return f == RAXML_LIBRARY_NULL_FILE ? 0 : fclose(f);
  }
  
@@ -322,7 +322,7 @@ index 4367d25..e50d997 100644
    libraryExitCode = code;
    longjmp(libraryJump, 1);
  }
-@@ -602,15 +627,12 @@ void raxmlLibraryStep(int status)
+@@ -616,15 +641,12 @@ void raxmlLibraryStep(int status)
    libraryLogUnlock();
  }
  
@@ -339,7 +339,7 @@ index 4367d25..e50d997 100644
    if(libraryFailStatus == RAXML_LIBRARY_OK)
      {
        libraryFailStatus = status;
-@@ -618,10 +640,30 @@ static void libraryFailWith(int status, char *message)
+@@ -632,10 +654,30 @@ static void libraryFailWith(int status, char *message)
      }
    else
      free(message);

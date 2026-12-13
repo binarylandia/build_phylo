@@ -11,7 +11,9 @@ result of the run (RAxML_bestTree, RAxML_fastTree, the -y and -X starting
 tree, the -f T tree) is the result of the call. exit() returns to the entry
 with its status, so a run that ends with exit(0) after its result (-y, -f E,
 -f F) succeeds; getopt_long() starts from its initial state in each call
-(optind 0) and prints nothing (opterr 0).
+(optind 0) and prints nothing (opterr 0), and the call restores optind,
+opterr, optopt, and optarg of the caller on every exit, also after a
+longjmp() to the entry.
 
 Upstream: not submitted.
 On a version bump: check that each mode that the library offers writes its
@@ -180,10 +182,10 @@ index c7d2ca8..18a810d 100644
    fprintf(f, "%s", tr->tree_string);
 diff --git a/library.c b/library.c
 new file mode 100644
-index 0000000..28900ab
+index 0000000..64a2ac9
 --- /dev/null
 +++ b/library.c
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,227 @@
 +/*
 + * RAxML as a library: see library.h.
 + */
@@ -249,10 +251,14 @@ index 0000000..28900ab
 +void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *result)
 +{
 +  int
-+    argc;
++    argc,
++    callerOptind,
++    callerOpterr,
++    callerOptopt;
 +
 +  char
-+    **argv;
++    **argv,
++    *callerOptarg;
 +
 +  result->status = RAXML_LIBRARY_INTERNAL;
 +  result->newick = NULL;
@@ -277,13 +283,23 @@ index 0000000..28900ab
 +  libraryNewick = NULL;
 +  libraryExitCode = 0;
 +
-+  /* optind 0 starts getopt_long() from its initial state with glibc, musl,
-+     the BSD libc of macOS, and mingw-w64 */
++  /* the getopt state of the caller, which get_args() changes; optind 0
++     starts getopt_long() from its initial state with glibc, musl, the BSD
++     libc of macOS, and mingw-w64 */
++  callerOptind = optind;
++  callerOpterr = opterr;
++  callerOptopt = optopt;
++  callerOptarg = optarg;
 +  optind = 0;
 +  opterr = 0;
 +
 +  if(setjmp(libraryJump) == 0)
 +    raxmlMain(argc, argv);
++
++  optind = callerOptind;
++  opterr = callerOpterr;
++  optopt = callerOptopt;
++  optarg = callerOptarg;
 +
 +  libraryRequest = NULL;
 +  free(argv);

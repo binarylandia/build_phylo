@@ -48,7 +48,7 @@ index 0c98d94..caa52dd 100644
      /* 
         David Defour's command  
 diff --git a/library.c b/library.c
-index 15d463b..2268bdc 100644
+index edd8a51..94ad401 100644
 --- a/library.c
 +++ b/library.c
 @@ -15,6 +15,10 @@
@@ -115,9 +115,9 @@ index 15d463b..2268bdc 100644
  /* Return a malloc copy of a formatted text, or NULL. */
  static char *libraryFormat(const char *format, ...)
  {
-@@ -304,6 +354,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-   char
-     **argv;
+@@ -308,6 +358,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+     **argv,
+     *callerOptarg;
  
 +  const libraryFpControl
 +    fpControl = libraryFpControlGet();
@@ -125,7 +125,7 @@ index 15d463b..2268bdc 100644
    result->status = RAXML_LIBRARY_INTERNAL;
    result->newick = NULL;
    result->message = NULL;
-@@ -349,6 +402,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -363,6 +416,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    raxmlLibraryStopThreads();
  #endif
    raxmlLibraryFreeAll();

@@ -14,7 +14,7 @@ printf, vprintf, fprintf, putc, and fwrite (no puts, fputs, or putchar), and
 run a library call with stdout and stderr captured.
 
 diff --git a/library.c b/library.c
-index 7e9c744..ba9f2e2 100644
+index 2ccd1b4..adcb96c 100644
 --- a/library.c
 +++ b/library.c
 @@ -11,6 +11,10 @@
@@ -156,15 +156,15 @@ index 7e9c744..ba9f2e2 100644
  /* Return a malloc copy of a formatted text, or NULL. */
  static char *libraryFormat(const char *format, ...)
  {
-@@ -99,6 +224,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-   if(setjmp(libraryJump) == 0)
-     raxmlMain(argc, argv);
+@@ -113,6 +238,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   optopt = callerOptopt;
+   optarg = callerOptarg;
  
 +  libraryLogFlush();
    libraryRequest = NULL;
    free(argv);
  
-@@ -214,10 +340,72 @@ FILE *raxmlLibraryFopen(const char *path, const char *mode)
+@@ -228,10 +354,72 @@ FILE *raxmlLibraryFopen(const char *path, const char *mode)
  
  int raxmlLibraryVfprintf(FILE *f, const char *format, va_list args)
  {
@@ -238,7 +238,7 @@ index 7e9c744..ba9f2e2 100644
  }
  
  int raxmlLibraryFprintf(FILE *f, const char *format, ...)
-@@ -237,17 +425,38 @@ int raxmlLibraryFprintf(FILE *f, const char *format, ...)
+@@ -251,17 +439,38 @@ int raxmlLibraryFprintf(FILE *f, const char *format, ...)
  
  int raxmlLibraryPutc(int c, FILE *f)
  {

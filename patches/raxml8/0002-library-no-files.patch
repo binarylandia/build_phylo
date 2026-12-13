@@ -34,10 +34,10 @@ index b735ab6..53beec3 100644
      }
  
 diff --git a/library.c b/library.c
-index 28900ab..7e9c744 100644
+index 64a2ac9..2ccd1b4 100644
 --- a/library.c
 +++ b/library.c
-@@ -203,6 +203,58 @@ void raxmlLibrarySetResult(const char *treeString)
+@@ -217,6 +217,58 @@ void raxmlLibrarySetResult(const char *treeString)
    libraryNewick = copy;
  }
  

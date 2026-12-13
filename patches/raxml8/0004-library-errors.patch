@@ -108,7 +108,7 @@ index 53beec3..3526dc3 100644
      startPthreads(tr, adef);
      masterBarrier(THREAD_INIT_PARTITION, tr);
 diff --git a/library.c b/library.c
-index ba9f2e2..94965e2 100644
+index adcb96c..2a43677 100644
 --- a/library.c
 +++ b/library.c
 @@ -28,6 +28,21 @@ static char *libraryFixedOptions[] = {"-s", "request", "-n", "library"};
@@ -225,7 +225,7 @@ index ba9f2e2..94965e2 100644
  }
  
  /* Append text to the unfinished line of a stream and send each finished
-@@ -215,6 +315,10 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -219,6 +319,10 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryLine = 0;
    libraryNewick = NULL;
    libraryExitCode = 0;
@@ -234,9 +234,9 @@ index ba9f2e2..94965e2 100644
 +  libraryFailMessage = NULL;
 +  libraryReportClear();
  
-   /* optind 0 starts getopt_long() from its initial state with glibc, musl,
-      the BSD libc of macOS, and mingw-w64 */
-@@ -228,22 +332,36 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+   /* the getopt state of the caller, which get_args() changes; optind 0
+      starts getopt_long() from its initial state with glibc, musl, the BSD
+@@ -242,22 +346,36 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryRequest = NULL;
    free(argv);
  
@@ -284,7 +284,7 @@ index ba9f2e2..94965e2 100644
  }
  
  void raxmlLibraryFreeResult(raxmlLibraryResult *result)
-@@ -320,7 +438,7 @@ void raxmlLibrarySetResult(const char *treeString)
+@@ -334,7 +452,7 @@ void raxmlLibrarySetResult(const char *treeString)
    copy = (char *)malloc(length + 1);
  
    if(copy == NULL)
@@ -293,7 +293,7 @@ index ba9f2e2..94965e2 100644
  
    memcpy(copy, treeString, length);
    copy[length] = '\0';
-@@ -472,3 +590,41 @@ void raxmlLibraryExit(int code)
+@@ -486,3 +604,41 @@ void raxmlLibraryExit(int code)
    libraryExitCode = code;
    longjmp(libraryJump, 1);
  }

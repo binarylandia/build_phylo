@@ -103,6 +103,12 @@
  *     parsimony SPRs, per pruned subtree of each SPR round, and per likelihood
  *     evaluation and branch length optimization. A worker thread that runs a
  *     job finishes it first; the call returns after it joined the workers
+ *
+ * Process state
+ *   - RAxML parses its options with getopt_long(). A call leaves optind,
+ *     opterr, optopt, and optarg as the caller set them, after every status.
+ *     The libc keeps more state of a parse (glibc: the ordering of the
+ *     options), which a caller resets for a new parse with optind = 0
  */
 #ifndef TT_RAXML8_H
 #define TT_RAXML8_H
