@@ -1,13 +1,19 @@
 coraxlib reports a failed allocation of the random state, the gamma rates,
-and a tip of the stepwise parsimony instead of writing through NULL.
+a tip of the stepwise parsimony, and a substitution model or mixture instead
+of writing through NULL.
 
 corax_random_create() (util/random.c), the mean mode of
-corax_compute_gamma_cats() (model/gamma.c), and utree_tip_create()
-(util/stepwise.c) wrote through the result of calloc() or malloc() without a
-check, so a failed allocation crashed the process. They now set
-CORAX_ERROR_MEM_ALLOC and return their failure, which the callers already
-check; RAxML-NG checks the result of corax_compute_gamma_cats() in Model.cpp,
-and coraxlib_check_error() turns the error into std::bad_alloc.
+corax_compute_gamma_cats() (model/gamma.c), utree_tip_create()
+(util/stepwise.c), and the creation, cloning, and mixture functions of the
+substitution models (model/modutil.c) wrote through the result of calloc(),
+malloc(), or strdup() without a check, so a failed allocation crashed the
+process. They now set CORAX_ERROR_MEM_ALLOC, release what they allocated
+before the failure, and return their failure; the model destroy functions
+accept NULL and partial models. RAxML-NG checks the result of
+corax_compute_gamma_cats() and of the mixture creation in Model.cpp, owns the
+mixture of a model string until the model options are read, also when they
+fail (GTR+G0), and coraxlib_check_error() turns the error into
+std::bad_alloc.
 
 Upstream: not submitted.
 On a version bump: grep the coraxlib sources that RAxML-NG reaches for
@@ -29,6 +35,152 @@ index 0abd382..c63abd5 100644
  
      lnga1 = LnGamma(alfa + 1);
  
+diff --git a/libs/coraxlib/src/corax/model/modutil.c b/libs/coraxlib/src/corax/model/modutil.c
+index 90e1e22..ee687e3 100644
+--- a/libs/coraxlib/src/corax/model/modutil.c
++++ b/libs/coraxlib/src/corax/model/modutil.c
+@@ -25,9 +25,17 @@
+ 
+ void const_free(const void *ptr) { free((void *)ptr); }
+ 
++/* Set the allocation error and return NULL */
++static void *alloc_failed(void)
++{
++  corax_set_error(CORAX_ERROR_MEM_ALLOC, "Cannot allocate memory.");
++  return NULL;
++}
++
+ int *clone_int_array(const int *src, size_t len)
+ {
+   int *dst = (int *)malloc(len * sizeof(int));
++  if (!dst) return alloc_failed();
+   memcpy(dst, src, len * sizeof(int));
+   return dst;
+ }
+@@ -35,6 +43,7 @@ int *clone_int_array(const int *src, size_t len)
+ double *clone_double_array(const double *src, size_t len)
+ {
+   double *dst = (double *)malloc(len * sizeof(double));
++  if (!dst) return alloc_failed();
+   memcpy(dst, src, len * sizeof(double));
+   return dst;
+ }
+@@ -87,6 +96,7 @@ CORAX_EXPORT int *corax_util_model_string_to_sym(const char *s)
+   size_t len      = strlen(s);
+   int *  sym_list = calloc(len, sizeof(int));
+   size_t i;
++  if (!sym_list) return alloc_failed();
+ 
+   int min = s[0];
+   for (i = 1; i < len; ++i)
+@@ -143,6 +153,7 @@ CORAX_EXPORT corax_subst_model_t *
+   }
+ 
+   corax_subst_model_t *model = calloc(1, sizeof(corax_subst_model_t));
++  if (!model) return alloc_failed();
+ 
+   model->states         = states;
+   model->dynamic_malloc = 1;
+@@ -158,6 +169,16 @@ CORAX_EXPORT corax_subst_model_t *
+   if (freq_sym_str)
+     model->freq_sym = corax_util_model_string_to_sym(freq_sym_str);
+ 
++  if ((name && !model->name) || (rate_sym_str && !model->rate_sym)
++      || (freq_sym_str && !model->freq_sym))
++  {
++    /* the model does not own the rates and frequencies of the caller yet */
++    model->rates = NULL;
++    model->freqs = NULL;
++    corax_util_model_destroy(model);
++    return alloc_failed();
++  }
++
+   return model;
+ }
+ 
+@@ -172,6 +193,7 @@ CORAX_EXPORT corax_subst_model_t *
+   const size_t rate_count = src->states * (src->states - 1) / 2;
+ 
+   corax_subst_model_t *dst = calloc(1, sizeof(corax_subst_model_t));
++  if (!dst) return alloc_failed();
+ 
+   dst->dynamic_malloc = 1;
+   dst->states         = src->states;
+@@ -187,6 +209,14 @@ CORAX_EXPORT corax_subst_model_t *
+   if (src->freq_sym)
+     dst->freq_sym = clone_int_array(src->freq_sym, src->states);
+ 
++  if ((src->name && !dst->name) || (src->rates && !dst->rates)
++      || (src->freqs && !dst->freqs) || (src->rate_sym && !dst->rate_sym)
++      || (src->freq_sym && !dst->freq_sym))
++  {
++    corax_util_model_destroy(dst);
++    return alloc_failed();
++  }
++
+   return dst;
+ }
+ 
+@@ -195,7 +225,7 @@ CORAX_EXPORT corax_subst_model_t *
+  */
+ CORAX_EXPORT void corax_util_model_destroy(corax_subst_model_t *model)
+ {
+-  if (model->dynamic_malloc)
++  if (model && model->dynamic_malloc)
+   {
+     if (model->name) const_free(model->name);
+ 
+@@ -259,23 +289,36 @@ CORAX_EXPORT corax_mixture_model_t *
+   }
+ 
+   corax_mixture_model_t *mixture = calloc(1, sizeof(corax_mixture_model_t));
++  if (!mixture) return alloc_failed();
+ 
+   mixture->ncomp    = ncomp;
+   mixture->mix_type = mix_type;
+ 
+   mixture->models = calloc(ncomp, sizeof(corax_subst_model_t *));
+ 
+-  for (i = 0; i < ncomp; ++i)
++  int complete = mixture->models != NULL;
++  for (i = 0; complete && i < ncomp; ++i)
++  {
+     mixture->models[i] = models[i]->dynamic_malloc
+                              ? corax_util_model_clone(models[i])
+                              : models[i];
++    complete = mixture->models[i] != NULL;
++  }
+ 
+-  if (name) mixture->name = strdup(name);
++  if (complete && name) complete = (mixture->name = strdup(name)) != NULL;
+ 
+-  if (mix_rates) mixture->mix_rates = clone_double_array(mix_rates, ncomp);
++  if (complete && mix_rates)
++    complete = (mixture->mix_rates = clone_double_array(mix_rates, ncomp)) != NULL;
+ 
+-  if (mix_weights)
+-    mixture->mix_weights = clone_double_array(mix_weights, ncomp);
++  if (complete && mix_weights)
++    complete = (mixture->mix_weights = clone_double_array(mix_weights, ncomp)) != NULL;
++
++  if (!complete)
++  {
++    /* the components after a failed clone are NULL, which the destroy skips */
++    corax_util_model_mixture_destroy(mixture);
++    return alloc_failed();
++  }
+ 
+   return mixture;
+ }
+@@ -303,6 +346,8 @@ CORAX_EXPORT corax_mixture_model_t *
+ CORAX_EXPORT void
+ corax_util_model_mixture_destroy(corax_mixture_model_t *mixture)
+ {
++  if (!mixture) return;
++
+   if (mixture->name) free(mixture->name);
+ 
+   if (mixture->mix_rates) free(mixture->mix_rates);
 diff --git a/libs/coraxlib/src/corax/util/random.c b/libs/coraxlib/src/corax/util/random.c
 index 64e89df..8705c26 100644
 --- a/libs/coraxlib/src/corax/util/random.c
@@ -65,10 +217,35 @@ index 4291041..fb2f911 100644
    node->clv_index     = i;
    node->node_index    = i;
 diff --git a/src/Model.cpp b/src/Model.cpp
-index e9dc329..1d1c133 100644
+index e9dc329..5a722f6 100644
 --- a/src/Model.cpp
 +++ b/src/Model.cpp
-@@ -955,7 +955,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -267,11 +267,11 @@ void Model::init_from_string(const std::string &model_string)
+   else
+     _num_states = DatatypeStates.at(_data_type);
+ 
+-  corax_mixture_model_t * mix_model = init_mix_model(model_name);
++  /* released also when the model options fail */
++  const std::unique_ptr<corax_mixture_model_t, void (*)(corax_mixture_model_t*)> mix_model(
++      init_mix_model(model_name), corax_util_model_mixture_destroy);
+ 
+   init_model_opts(model_opts, *mix_model);
+-
+-  corax_util_model_mixture_destroy(mix_model);
+ }
+ 
+ std::string Model::data_type_name() const
+@@ -407,6 +407,9 @@ corax_mixture_model_t * Model::init_mix_model(const std::string &model_name)
+     corax_util_model_destroy(modinfo);
+   }
+ 
++  if (!mix_model)
++    coraxlib_check_error("ERROR model initialization |" + model_name + "|", true);
++
+   return mix_model;
+ }
+ 
+@@ -955,7 +958,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
        case CORAX_UTIL_MIXTYPE_GAMMA:
          /* compute the discretized category rates from a gamma distribution
             with given alpha shape and store them in rate_cats  */
@@ -78,7 +255,7 @@ index e9dc329..1d1c133 100644
          if (_param_mode[CORAX_OPT_PARAM_ALPHA] == ParamValue::undefined)
            _param_mode[CORAX_OPT_PARAM_ALPHA] = ParamValue::ML;
          break;
-@@ -964,7 +965,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+@@ -964,7 +968,8 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
          if (_param_mode[CORAX_OPT_PARAM_FREE_RATES] == ParamValue::undefined)
          {
            /* use GAMMA rates as initial values -> can be changed */
