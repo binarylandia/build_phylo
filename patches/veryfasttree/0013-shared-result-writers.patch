@@ -1,0 +1,76 @@
+VeryFastTree writes each shared result of a parallel region from one thread.
+
+Several parallel regions let every thread of the team write the same value to
+the same shared variable: the deterministic top-hits loop of
+setAllLeafTopHits() (visited[seed] after the barrier, and count, which the
+master thread reads for its progress line), the shared mode of setBestHit()
+(bestjoin), and the hill climb of topHitNJSearch() (join and
+debug.nHillBetter). Equal values do not make concurrent writes defined: in
+C++ they are data races. The master thread now writes each of them, before a
+barrier that orders the write before the reads of the other threads. The
+other threads only ever added 0 to count, so the progress lines stay the
+same, and the results are those of upstream.
+
+Upstream: not submitted.
+On a version bump: check each assignment to a variable declared outside a
+parallel region that every thread of the region executes.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index 4970312..bcc14f8 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -3592,10 +3592,13 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+     assert(parent[node] < 0);
+ 
+     if (shared) {
+-        bestjoin.i = node;
+-        bestjoin.j = -1;
+-        bestjoin.dist = (numeric_t) 1e20;
+-        bestjoin.criterion = (numeric_t) 1e20;
++        #pragma omp master
++        {
++            bestjoin.i = node;
++            bestjoin.j = -1;
++            bestjoin.dist = (numeric_t) 1e20;
++            bestjoin.criterion = (numeric_t) 1e20;
++        }
+         #pragma omp barrier
+         #pragma omp for schedule(dynamic)
+         for (int64_t j = 0; j < maxnode; j++) {
+@@ -3818,7 +3821,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+             for (int64_t iSeed = 0; iSeed < (int64_t) nSeqs; iSeed++) {
+                 int64_t seed = seeds[iSeed];
+                 if (options.verbose > 0) {
+-                    if (iSeed % options.threads == omp_get_thread_num()) {
++                    if (omp_get_thread_num() == 0 && iSeed % options.threads == 0) {
+                         count += nHasTopHits;
+                         nHasTopHits = 0;
+                     }
+@@ -3843,9 +3846,9 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                     psort(besthitsSeed.begin(), besthitsSeed.end(), CompareHitsByCriterion(), true);
+                     sortSaveBestHits(seed, besthitsSeed, nSeqs, tophits_g.m, tophits_g, false);
+                     });
++                    visited[seed] = true;
+                 };
+                 #pragma omp barrier
+-                visited[seed] = true;
+ 
+ 
+                 /* find "close" neighbors and compute their top hits */
+@@ -4299,10 +4302,13 @@ AbsNeighbourJoining(void)::topHitNJSearch(int64_t nActive, TopHits &tophits, Bes
+                 join2 = best;
+             }
+         }
+-        if (changed) {
+-            options.debug.nHillBetter++;
++        #pragma omp master
++        {
++            if (changed) {
++                options.debug.nHillBetter++;
++            }
++            join = join2;
+         }
+-        join = join2;
+         #pragma omp barrier
+     } while (changed);
+     rethrowFailure();
