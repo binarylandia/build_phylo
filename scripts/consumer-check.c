@@ -16,7 +16,9 @@
 //     to 1, and the library asks is_cancelled
 //   - with several threads per request (TT_CHECK_LARGE): an alignment large
 //     enough for the parallel placement of CMAPLE gives the same tree twice,
-//     with the options TT_CHECK_LARGE_OPTIONS where the library has them
+//     with the options TT_CHECK_LARGE_OPTIONS where the library has them; these
+//     options also give the same tree twice on the small alignment, with the
+//     thread count of every request
 //   - with TT_CHECK_JOINT_CMAPLE: the CMAPLE archive of the same variant, linked
 //     into the same program, builds a tree after the checks
 //
@@ -464,6 +466,19 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     snprintf(label, sizeof(label), "%s, a model that the library rejects", where);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, TT_CHECK_BAD_MODEL_MESSAGE);
   }
+#ifdef TT_CHECK_LARGE_OPTIONS
+  {
+    static const tt_str options[] = {TT_CHECK_LARGE_OPTIONS};
+    const size_t num_options = sizeof(options) / sizeof(options[0]);
+    char *options_first = NULL;
+    size_t options_first_len = 0;
+    snprintf(label, sizeof(label), "%s, the options of the large alignment", where);
+    expect_tree_with(label, aln, options, num_options, &options_first, &options_first_len);
+    snprintf(label, sizeof(label), "%s, the options of the large alignment again", where);
+    expect_tree_with(label, aln, options, num_options, &options_first, &options_first_len);
+    free(options_first);
+  }
+#endif
 #ifdef TT_CHECK_INVALID_MODELS
   {
     static const tt_str models[] = {TT_CHECK_INVALID_MODELS};
