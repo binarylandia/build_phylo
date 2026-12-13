@@ -1,0 +1,95 @@
+The threads of RAxML-NG synchronize through atomics on every target.
+
+On x86 (HAVE_X86INTRIN_H), the barriers of ParallelContext and of the model
+selection use volatile counters and flags that several threads read and write
+without synchronization, and ModelEvaluator keeps the status of a model
+evaluation, which other threads poll and which publishes its result, in a
+volatile field. In C++ these are data races: volatile gives no ordering and no
+atomicity, so the compiler and the CPU may reorder the writes of a reduction
+or of a result around the flag. The atomic barriers, which upstream already
+uses on every other target, now serve every target, and the status of an
+evaluation is a std::atomic.
+
+Upstream: not submitted.
+On a version bump: check that src/ParallelContext.hpp defines
+_RAXML_ATOMIC_BARRIER unconditionally and that no new volatile field of
+src/modeltest/ is shared between threads.
+
+diff --git a/src/ParallelContext.hpp b/src/ParallelContext.hpp
+index 0e2294c..0dbe9c3 100644
+--- a/src/ParallelContext.hpp
++++ b/src/ParallelContext.hpp
+@@ -32,10 +32,9 @@ typedef int LockType;
+ /* Uncomment to force-enable portable barrier implementation. */
+ //#define _RAXML_ATOMIC_BARRIER
+ 
+-/* Always use portable barrier on non-x86 systems */
+-#ifndef HAVE_X86INTRIN_H
++/* The atomic barriers on every target: the volatile fields of the other
++ * variant are data races of the C++ memory model also on x86 */
+ #define _RAXML_ATOMIC_BARRIER
+-#endif
+ 
+ #ifdef _RAXML_ATOMIC_BARRIER
+ #include <atomic>
+diff --git a/src/modeltest/ModelEvaluator.cpp b/src/modeltest/ModelEvaluator.cpp
+index 5d68423..4b86b53 100644
+--- a/src/modeltest/ModelEvaluator.cpp
++++ b/src/modeltest/ModelEvaluator.cpp
+@@ -49,7 +49,7 @@ ModelEvaluator::ModelEvaluator(ModelEvaluator &&other) noexcept
+             _partition_index(other._partition_index),
+             _priority(other._priority),
+             _result(std::move(other._result)),
+-            status(other.status),
++            status(other.status.load()),
+       #ifdef _RAXML_ATOMIC_BARRIER
+             _barrier_counter(other._barrier_counter.load()),
+             _barrier_proceed(other._barrier_proceed.load()),
+@@ -77,7 +77,7 @@ ModelEvaluator &ModelEvaluator::operator=(ModelEvaluator &&other) noexcept
+     _partition_index = other._partition_index;
+     _priority = other._priority;
+     _result = std::move(other._result);
+-    status = other.status;
++    status.store(other.status.load());
+ #ifdef _RAXML_ATOMIC_BARRIER
+     _barrier_counter.store(other._barrier_counter.load());
+     _barrier_proceed.store(other._barrier_proceed.load());
+@@ -134,7 +134,7 @@ void ModelEvaluator::store_result(const ModelEvaluation &result)
+   status = EvaluationStatus::FINISHED;
+ }
+ 
+-const volatile EvaluationStatus &ModelEvaluator::get_status() const
++EvaluationStatus ModelEvaluator::get_status() const
+ {
+   return status;
+ }
+diff --git a/src/modeltest/ModelEvaluator.hpp b/src/modeltest/ModelEvaluator.hpp
+index 75d9a6e..a6f2b1e 100644
+--- a/src/modeltest/ModelEvaluator.hpp
++++ b/src/modeltest/ModelEvaluator.hpp
+@@ -1,6 +1,7 @@
+ #ifndef EVALUATION_HPP_
+ #define EVALUATION_HPP_
+ 
++#include <atomic>
+ #include <vector>
+ 
+ #include "../Model.hpp"
+@@ -54,7 +55,7 @@ public:
+ 
+   const ModelEvaluation &get_result() const;
+ 
+-  const volatile EvaluationStatus &get_status() const;
++  EvaluationStatus get_status() const;
+ 
+   const size_t &partition_index() const;
+ 
+@@ -94,7 +95,7 @@ private:
+   ModelEvaluation _result;
+ 
+   /* Variables required for thread synchronization */
+-  volatile EvaluationStatus status;
++  std::atomic<EvaluationStatus> status;
+ 
+ #ifdef _RAXML_ATOMIC_BARRIER
+   std::atomic_uint _barrier_counter;
