@@ -1,19 +1,20 @@
 A call of the library starts and joins its worker threads, also after an error.
 
 The Pthreads version starts detached worker threads that spin for jobs until
-the process ends, and a failure in a worker ends the process. In library
-mode, the workers are joinable with a stack of 8 MiB (2 MiB on WebAssembly),
-and every call ends them with the job THREAD_EXIT_LIBRARY and joins them, also
+the process ends, and a failure in a worker ends the process. In library mode,
+the workers are joinable with a stack of 8 MiB (2 MiB on WebAssembly), and
+every call ends them with the job THREAD_EXIT_LIBRARY and joins them, also
 after a failure or a cancel, after the job that a failure of the calling
-thread left running. A failure in a worker returns to the setjmp() of its
-job, which the worker still reports as done, so masterBarrier() ends, and the
-calling thread then ends the call with that failure. A failed
-pthread_mutex_init(), pthread_attr_init(), pthread_attr_setstacksize(), or
-pthread_create() ends the call with the workers that started; the thread
-attribute is set up after the allocations of startPthreads(), whose failure
-leaves it, so every exit destroys it. The job word and the done flags use
-acquire and release ordering, because volatile orders nothing on aarch64 and
-in WebAssembly; on x86 the code stays the same.
+thread left running. A failure in a worker returns to the setjmp() of its job,
+which the worker still reports as done, so masterBarrier() ends, and the
+calling thread then ends the call with that failure; it first sends the
+unfinished log lines, which belong to the message, as the calling thread does.
+A failed pthread_mutex_init(), pthread_attr_init(),
+pthread_attr_setstacksize(), or pthread_create() ends the call with the
+workers that started; the thread attribute is set up after the allocations of
+startPthreads(), whose failure leaves it, so every exit destroys it. The job
+word and the done flags use acquire and release ordering, because volatile
+orders nothing on aarch64 and in WebAssembly; on x86 the code stays the same.
 
 Upstream: not submitted.
 On a version bump: check that only masterBarrier() and the workers use
@@ -294,7 +295,7 @@ index 29c01e6..5097c07 100644
  
  /*
 diff --git a/library.c b/library.c
-index 200a96c..e1cab8a 100644
+index 200a96c..f935f65 100644
 --- a/library.c
 +++ b/library.c
 @@ -43,6 +43,11 @@ static char *libraryFailMessage = NULL;
@@ -327,7 +328,7 @@ index 200a96c..e1cab8a 100644
    raxmlLibraryFreeAll();
    libraryLogFlush();
    libraryRequest = NULL;
-@@ -599,11 +608,27 @@ int raxmlLibraryFclose(FILE *f)
+@@ -599,11 +608,30 @@ int raxmlLibraryFclose(FILE *f)
    return f == RAXML_LIBRARY_NULL_FILE ? 0 : fclose(f);
  }
  
@@ -345,6 +346,9 @@ index 200a96c..e1cab8a 100644
 +      char
 +	*report;
 +
++      /* the unfinished lines belong to the report, as on the calling
++	 thread, which sends them before it reads the report */
++      libraryLogFlush();
 +      libraryLogLock();
 +      report = libraryReportText();
 +      libraryLogUnlock();
@@ -355,7 +359,7 @@ index 200a96c..e1cab8a 100644
    libraryExitCode = code;
    longjmp(libraryJump, 1);
  }
-@@ -616,15 +641,12 @@ void raxmlLibraryStep(int status)
+@@ -616,15 +644,12 @@ void raxmlLibraryStep(int status)
    libraryLogUnlock();
  }
  
@@ -372,7 +376,7 @@ index 200a96c..e1cab8a 100644
    if(libraryFailStatus == RAXML_LIBRARY_OK)
      {
        libraryFailStatus = status;
-@@ -632,10 +654,30 @@ static void libraryFailWith(int status, char *message)
+@@ -632,10 +657,30 @@ static void libraryFailWith(int status, char *message)
      }
    else
      free(message);

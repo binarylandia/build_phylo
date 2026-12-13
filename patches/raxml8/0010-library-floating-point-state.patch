@@ -48,7 +48,7 @@ index b6ffb37..37f0e76 100644
      /* 
         David Defour's command  
 diff --git a/library.c b/library.c
-index edd8a51..94ad401 100644
+index 3228d7d..36ad596 100644
 --- a/library.c
 +++ b/library.c
 @@ -15,6 +15,10 @@
