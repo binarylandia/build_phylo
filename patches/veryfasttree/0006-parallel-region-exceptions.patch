@@ -11,10 +11,12 @@ parallel region that a run of the shim reaches wraps its loop bodies, single,
 master, section, and allocating critical bodies, and its allocations at region
 level; the functions with orphaned constructs (setCodeDist(), setBestHit(),
 getBestFromTopHits()) wrap their loop bodies, and the region that calls them
-throws after its end. ProgressReport::print() drops a line that it cannot
-write, because the threads call it inside critical constructs. readTree()
-(-intree) and reliabilityNJ() (support values of -noml) keep their regions as
-they are, because the shim reaches neither.
+throws after its end. The critical bodies that print progress lines run in
+guarded() too, because the format text, the line, and the stream write take
+memory; ProgressReport::print() lets its exceptions pass, so a failure outside
+an OpenMP construct reaches the caller at once. readTree() (-intree) and
+reliabilityNJ() (support values of -noml) keep their regions as they are,
+because the shim reaches neither.
 
 Upstream: not submitted.
 On a version bump: grep for "pragma omp" in src/ and check that the body of
@@ -143,7 +145,7 @@ index 514d44a..7c379ff 100644
  
  namespace veryfasttree {
 diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
-index da58a79..167f04b 100644
+index da58a79..58e2126 100644
 --- a/src/NeighbourJoining.tcc
 +++ b/src/NeighbourJoining.tcc
 @@ -256,8 +256,9 @@ NeighbourJoining(Options &options, std::ostream &log, ProgressReport &progressRe
@@ -434,7 +436,20 @@ index da58a79..167f04b 100644
                  int64_t seed = seeds[iSeed];
                  if (options.threads == 1) {
                      if (iSeed > 0 && (iSeed % 100) == 0) {
-@@ -3916,7 +3948,7 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+@@ -3905,18 +3937,18 @@ AbsNeighbourJoining(void)::setAllLeafTopHits(TopHits &tophits_g) {
+                     }
+                 } else if (options.verbose > 0 && nHasTopHits > 100) {
+                     #pragma omp critical
+-                    {
++                    guarded([&] {
+                         count += nHasTopHits;
+                         progressReport.print("Top hits for %6" PRId64 " of %6" PRId64 " seqs (at seed %6" PRId64 ")",
+                                              count + 1, (int64_t) nSeqs, iSeed);
+                         nHasTopHits = 0;
+-                    }
++                    });
+                 }
+                 if (visited[seed]) {
                      if (options.verbose > 2) {
                          log << strformat("Skipping seed %" PRId64, seed) << std::endl;
                      }
@@ -626,6 +641,21 @@ index da58a79..167f04b 100644
          }/* end parallel sections */
  
          if (options.mlAccuracy < 2) {
+@@ -5017,12 +5076,12 @@ AbsNeighbourJoining(inline void)::traverseOptimizeAllBranchLengths(int64_t &iDon
+             if (iDoneT > 0 && (iDoneT % 100) == 0) {
+                 if (!omp_in_parallel() || options.verbose > 0) {
+                     #pragma omp critical
+-                    {
++                    guarded([&] {
+                         iDone += iDoneT;
+                         iDoneT = 0;
+                         progressReport.print("ML Lengths %" PRId64 " of %" PRId64 " splits", iDone + 1,
+                                              (int64_t) (maxnode - nSeqs));
+-                    }
++                    });
+                 }
+             }
+             iDoneT++;
 @@ -5089,12 +5148,14 @@ AbsNeighbourJoining(void)::optimizeAllBranchLengths() {
  
          #pragma omp parallel
@@ -749,6 +779,34 @@ index da58a79..167f04b 100644
      }
  
      int64_t iDone2 = 0;
+@@ -6217,11 +6292,11 @@ AbsNeighbourJoining(inline void)::traverseSPR(int64_t &iDone, int64_t iRound, in
+         if ((i % 100) == 0 && i > 0) {
+             if (!parallel || options.verbose > 0) {
+                 #pragma omp critical
+-                {
++                guarded([&] {
+                     iDone += 100;
+                     progressReport.print("SPR round %3" PRId64 " of %3" PRId64 ", %" PRId64 " of %" PRId64 " nodes",
+                                          iRound + 1, nRounds, iDone + 1, maxnode);
+-                }
++                });
+             }
+         }
+         if (node == root) {
+@@ -6308,11 +6383,11 @@ AbsNeighbourJoining(inline void)::traverseSPR(int64_t &iDone, int64_t iRound, in
+     } /* end loop over subtrees to prune & regraft */
+     if (!parallel || options.verbose > 0) {
+         #pragma omp critical
+-        {
++        guarded([&] {
+             iDone += nodeListLen % 100;
+             progressReport.print("SPR round %3" PRId64 " of %3" PRId64 ", %" PRId64 " of %" PRId64 " nodes",
+                                  iRound + 1, nRounds, iDone + 1, maxnode);
+-        }
++        });
+     }
+ }
+ 
 @@ -6358,18 +6433,22 @@ AbsNeighbourJoining(void)::SPR(int64_t iRound, int64_t nRounds) {
  
          #pragma omp parallel
@@ -881,6 +939,21 @@ index da58a79..167f04b 100644
      }
  
      int64_t iDoneT = 0;
+@@ -6873,12 +6965,12 @@ AbsNeighbourJoining(inline void)::traverseTestSplitsML(int64_t &iDone, int64_t &
+         if (iDoneT > 0 && (iDoneT % 100) == 0) {
+             if (!omp_in_parallel() || options.verbose > 0) {
+                 #pragma omp critical
+-                {
++                guarded([&] {
+                     iDone += iDoneT;
+                     iDoneT = 0;
+                     progressReport.print("ML split tests for %6" PRId64 " of %6" PRId64 " internal splits", iDone,
+                                          (int64_t) (nSeqs - 3));
+-                }
++                });
+             }
+         }
+         iDoneT++;
 @@ -6903,22 +6995,29 @@ AbsNeighbourJoining(inline void)::traverseTestSplitsML(int64_t &iDone, int64_t &
                  #pragma omp section
                  {
@@ -911,29 +984,6 @@ index da58a79..167f04b 100644
          } else {
              /* Lengths are already optimized for ABvsCD */
              loglk[ABvsCD] = MLQuartetLogLk(*profiles4[0], *profiles4[1], *profiles4[2], *profiles4[3],
-diff --git a/src/Utils.h b/src/Utils.h
-index 3f3fd99..1de64d6 100644
---- a/src/Utils.h
-+++ b/src/Utils.h
-@@ -206,6 +206,9 @@ namespace veryfasttree {
-                             std::chrono::duration_cast<std::chrono::milliseconds>(timeNow - clockStart).count());
- 
-             if (step > 100 || verbose > 1) {
-+                /* A line that fails to print is dropped: the threads print inside OpenMP critical constructs, which
-+                 * no exception may leave. */
-+                try {
-                 #ifdef VERYFASTTREE_LIBRARY
-                 /* The library writes whole lines to std::clog: the stderr of the program that calls it is no
-                  * progress display. */
-@@ -222,6 +225,8 @@ namespace veryfasttree {
-                 } else {
-                     out << "   \r" << std::flush;
-                 }
-+                } catch (...) {
-+                }
-                 timeLast = timeNow;
-             }
-         }
 diff --git a/src/VeryFastTree.cpp b/src/VeryFastTree.cpp
 index 87a664c..501289d 100644
 --- a/src/VeryFastTree.cpp
