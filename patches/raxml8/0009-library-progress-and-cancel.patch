@@ -19,7 +19,7 @@ On a version bump: check that each loop above still asks, and measure the
 longest time between two questions on a large alignment.
 
 diff --git a/axml.c b/axml.c
-index 1807c13..0c98d94 100644
+index 2f22752..1386f69 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -12918,10 +12918,16 @@ static void thoroughTreeOptimization(tree *tr, analdef *adef, rawdata *rdta, cru
@@ -39,7 +39,7 @@ index 1807c13..0c98d94 100644
    Thorough = 1;
    tr->doCutoff = FALSE;  
  	 
-@@ -14292,6 +14298,8 @@ int main (int argc, char *argv[])
+@@ -14300,6 +14306,8 @@ int main (int argc, char *argv[])
  
  #ifdef RAXML_LIBRARY
      raxmlLibraryStep(RAXML_LIBRARY_INTERNAL);

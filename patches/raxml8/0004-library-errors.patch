@@ -5,8 +5,10 @@ would end the program that calls the library. In library mode, exit() and
 errorExit() return to raxmlLibraryBuild() with longjmp, and a failed assert()
 ends the call with RAXML_LIBRARY_INTERNAL and the failed condition. The step
 that RAxML runs gives the status of an exit: the options and the model
-RAXML_LIBRARY_INVALID_OPTIONS, reading and checking the alignment
-RAXML_LIBRARY_INVALID_INPUT, the search RAXML_LIBRARY_INTERNAL. The message
+RAXML_LIBRARY_INVALID_OPTIONS, reading and checking the alignment and
+compressing its site patterns (a site or partition of only undetermined
+characters, which RAxML rejects for ASC_ models) RAXML_LIBRARY_INVALID_INPUT,
+the search RAXML_LIBRARY_INTERNAL. The message
 is the error report of RAxML: its lines from the first line of the step that
 starts with ERROR or Error (else from the start of the step), at most 20. An
 alignment of fewer than 4 sequences gets the reason after "TOO FEW SPECIES",
@@ -18,7 +20,7 @@ On a version bump: check that no abort() remains (rg 'abort\(' --glob '*.c'),
 and that each library step starts before the checks of RAxML that it covers.
 
 diff --git a/axml.c b/axml.c
-index 53beec3..3526dc3 100644
+index 53beec3..ab0a807 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -805,7 +805,11 @@ static void getnums (rawdata *rdta, analdef *adef)
@@ -91,7 +93,24 @@ index 53beec3..3526dc3 100644
      
      if(tr->NumberOfModels == 1 && tr->partitionData[0].dataType == DNA_DATA && adef->useBFGS)
        printBothOpen("\n\nUsing BFGS method to optimize GTR rate parameters, to disable this specify \"--no-bfgs\" \n\n");
-@@ -14013,9 +14038,15 @@ int main (int argc, char *argv[])
+@@ -13872,8 +13897,16 @@ int main (int argc, char *argv[])
+ 	  if(tr->partitionData[i].ascBias)
+ 	    countAscBias++;
+ 
++#ifdef RAXML_LIBRARY
++	/* the site patterns: a site or a partition of only undetermined
++	   characters is an error of the alignment */
++	raxmlLibraryStep(RAXML_LIBRARY_INVALID_INPUT);
++#endif
+ 	makeweights(adef, rdta, cdta, tr, countAscBias);
+ 	makevalues(rdta, cdta, tr, adef);      
++#ifdef RAXML_LIBRARY
++	raxmlLibraryStep(RAXML_LIBRARY_INVALID_OPTIONS);
++#endif
+ 	
+ 	for(i = 0; i < tr->NumberOfModels; i++)
+ 	  {	    
+@@ -14013,9 +14046,15 @@ int main (int argc, char *argv[])
  	    errorExit(-1);
  	  }
  

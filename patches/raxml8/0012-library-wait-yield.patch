@@ -17,7 +17,7 @@ On a version bump: check that masterBarrier() and likelihoodThread() remain
 the only waits on threadJob and barrierBuffer.
 
 diff --git a/axml.c b/axml.c
-index caa52dd..50b130a 100644
+index ed58289..1101578 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -63,6 +63,9 @@

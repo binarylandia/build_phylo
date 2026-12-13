@@ -13,7 +13,7 @@ type b, B, d, D, C), apart from the read-only tables and the RMQ state of
 rmqs.c, which only the consensus and leave dropping modes use.
 
 diff --git a/axml.c b/axml.c
-index 3526dc3..53c7d13 100644
+index ab0a807..42aebf6 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -870,27 +870,29 @@ static void getyspace (rawdata *rdta)

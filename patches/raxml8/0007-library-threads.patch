@@ -17,7 +17,7 @@ On a version bump: check that only masterBarrier() and the workers use
 threadJob and barrierBuffer, and run a call that fails in a worker thread.
 
 diff --git a/axml.c b/axml.c
-index 53c7d13..0d3c6af 100644
+index 42aebf6..f3b3eac 100644
 --- a/axml.c
 +++ b/axml.c
 @@ -10150,6 +10150,10 @@ static void execFunction(tree *tr, tree *localTree, int tid, int n)
