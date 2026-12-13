@@ -1,0 +1,70 @@
+VeryFastTree breaks ties of its parallel join searches by node order.
+
+setBestHit() (the best join of one node, without top hits and for a refresh
+of top hits) and exhaustiveNJSearch() (-slow) split their candidates among
+the threads with dynamic scheduling and merge the best candidate of each
+thread in a critical construct with a strict comparison of the criterion. Of
+two candidates with the same criterion, the thread that enters the critical
+construct first wins, so in the deterministic mode (-threads-mode 1) the same
+request could give another join, and another tree, on each call. Equal
+criteria occur with short alignments, whose distances take few values. Each
+thread now keeps, and the merge now takes, the candidate with the lowest
+node (setBestHit) or the lowest pair (exhaustiveNJSearch) among equal
+criteria: the candidate that the loop of one thread finds first. Runs
+without ties and runs with 1 thread give the joins of upstream.
+
+Upstream: not submitted.
+On a version bump: check every merge of per-thread minima for a strict
+comparison of the criterion alone.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index bcc14f8..e671535 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -3649,15 +3649,19 @@ AbsNeighbourJoining(void)::setBestHit(int64_t node, int64_t nActive, Besthit &be
+                 /*
+                  * Local comparisons in each thread to remove non deterministic results
+                  */
+-                if (sv.criterion < bestjoin2.criterion && node != j) {
++                if (node != j && (sv.criterion < bestjoin2.criterion ||
++                                  (sv.criterion == bestjoin2.criterion && j < bestjoin2.j))) {
+                     bestjoin2 = sv;
+                 }
+                 });
+             }
+ 
++            /* Of equal criteria, the lowest node wins, as in the loop of one thread */
+             #pragma omp critical
+             {
+-                if (bestjoin2.criterion < bestjoin.criterion) {
++                if (bestjoin2.criterion < bestjoin.criterion ||
++                    (bestjoin2.criterion == bestjoin.criterion && bestjoin2.j >= 0 &&
++                     (bestjoin.j < 0 || bestjoin2.j < bestjoin.j))) {
+                     bestjoin = bestjoin2;
+                 }
+             }
+@@ -3692,7 +3696,9 @@ AbsNeighbourJoining(void)::exhaustiveNJSearch(int64_t nActive, Besthit &join) {
+                         hit.i = i;
+                         hit.j = j;
+                         setDistCriterion(nActive, hit);
+-                        if (hit.criterion < join2.criterion) {
++                        if (hit.criterion < join2.criterion ||
++                            (hit.criterion == join2.criterion &&
++                             (hit.i < join2.i || (hit.i == join2.i && hit.j < join2.j)))) {
+                             join2 = hit;
+                         }
+                     }
+@@ -3700,9 +3706,12 @@ AbsNeighbourJoining(void)::exhaustiveNJSearch(int64_t nActive, Besthit &join) {
+             }
+             });
+         }
++        /* Of equal criteria, the lowest pair wins, as in the loop of one thread */
+         #pragma omp critical
+         {
+-            if (join2.criterion < join.criterion) {
++            if (join2.criterion < join.criterion ||
++                (join2.criterion == join.criterion && join2.i >= 0 &&
++                 (join.i < 0 || join2.i < join.i || (join2.i == join.i && join2.j < join.j)))) {
+                 join = join2;
+             }
+         };
