@@ -138,8 +138,9 @@ declare -A LIBRARY_EXTRA_PINS=([cmaple]="" [iqtree]="eigen boost" [fasttree]="" 
 # The bundled code of each library whose license file its source lacks: the
 # archive carries share/<name>/ of this repository as share/doc/<library>/<name>/.
 # CMAPLE compiles the SIMDe headers of libraries/SIMDe (MIT, the COPYING file of
-# the SIMDe repository).
-declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="" [raxmlng]="" [raxml8]="")
+# the SIMDe repository). RAxML-NG compiles the random number generator of the
+# GNU C Library in coraxlib (LGPL-2.1-or-later, the COPYING.LIB file of glibc).
+declare -A LIBRARY_EXTRA_LICENSES=([cmaple]="simde" [iqtree]="" [fasttree]="" [veryfasttree]="" [raxmlng]="glibc" [raxml8]="")
 
 # The kernel files of each library that compile with CPU flags beyond the
 # target baseline (AVX, FMA), as an extended regular expression of
