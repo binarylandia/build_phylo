@@ -167,7 +167,7 @@ index 0000000..9d14838
 +
 +#endif /* RAXML_LIBRARY_HPP_ */
 diff --git a/src/main.cpp b/src/main.cpp
-index e9b96a3..18f5407 100644
+index e9b96a3..6cf6022 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -59,6 +59,7 @@
@@ -178,7 +178,7 @@ index e9b96a3..18f5407 100644
  
  #ifdef _RAXML_TERRAPHAST
  #include "terraces/TerraceWrapper.hpp"
-@@ -210,7 +211,16 @@ void init_part_info(RaxmlInstance& instance)
+@@ -210,7 +211,23 @@ void init_part_info(RaxmlInstance& instance)
    instance.parted_msa = std::make_shared<PartitionedMSA>();
    auto& parted_msa = *instance.parted_msa;
  
@@ -191,12 +191,19 @@ index e9b96a3..18f5407 100644
 +    raxml_library::stage(raxml_library::Stage::model);
 +    if (isprefixi(opts.model_file, "auto=") || isprefixi(opts.model_file, "all="))
 +      throw runtime_error("The library takes no partition file: " + opts.model_file);
++    /* the model selection of other data types, which --data-type dna does not
++     * stop: AA and BIN select among their models, auto guesses the type */
++    for (const char* other: {"aa", "bin", "auto"})
++    {
++      if (strcasecmp(opts.model_file.c_str(), other) == 0)
++        throw runtime_error("The library selects among the DNA models only (DNA), not " + opts.model_file);
++    }
 +  }
 +  else if (!sysutil_file_exists(opts.msa_file))
    {
      throw runtime_error("Alignment file not found: " + opts.msa_file);
    }
-@@ -218,7 +228,7 @@ void init_part_info(RaxmlInstance& instance)
+@@ -218,7 +235,7 @@ void init_part_info(RaxmlInstance& instance)
    /* process model file modifiers */
    auto model_file = opts.model_file;
    bool model_global = false;
@@ -205,7 +212,7 @@ index e9b96a3..18f5407 100644
    {
      if (isprefixi(opts.model_file, "auto="))
        model_file = opts.model_file.substr(5);
-@@ -230,8 +240,8 @@ void init_part_info(RaxmlInstance& instance)
+@@ -230,8 +247,8 @@ void init_part_info(RaxmlInstance& instance)
    }
  
    /* check if we have a binary input file */
@@ -216,7 +223,7 @@ index e9b96a3..18f5407 100644
    {
      opts.msa_format = FileFormat::binary;
  
-@@ -276,7 +286,7 @@ void init_part_info(RaxmlInstance& instance)
+@@ -276,7 +293,7 @@ void init_part_info(RaxmlInstance& instance)
      LOG_INFO << endl;
    }
    /* check if model is a file */
@@ -225,7 +232,7 @@ index e9b96a3..18f5407 100644
    {
      // read partition definitions from file
      try
-@@ -1255,16 +1265,44 @@ void load_msa_weights(MSA& msa, const Options& opts)
+@@ -1255,16 +1272,44 @@ void load_msa_weights(MSA& msa, const Options& opts)
    }
  }
  
@@ -274,7 +281,19 @@ index e9b96a3..18f5407 100644
    
    if (!msa.size())
      throw runtime_error("Alignment file is empty!");
-@@ -2025,6 +2063,8 @@ void load_parted_msa(RaxmlInstance& instance)
+@@ -1322,7 +1367,11 @@ void load_msa(RaxmlInstance& instance)
+ 
+   parted_msa.set_model_empirical_params();
+ 
++  /* the checks of the model parameters, such as user frequencies that do not
++   * sum to 1, are failures of the model stage */
++  raxml_library::stage(raxml_library::Stage::model);
+   check_models(instance);
++  raxml_library::stage(raxml_library::Stage::alignment);
+ 
+   LOG_INFO << endl;
+ 
+@@ -2025,6 +2074,8 @@ void load_parted_msa(RaxmlInstance& instance)
    if (instance.opts.msa_format != FileFormat::binary)
      load_msa(instance);
  
@@ -283,7 +302,19 @@ index e9b96a3..18f5407 100644
    // use MSA sequences IDs as "normalized" tip IDs in all trees
    instance.tip_id_map = instance.parted_msa->taxon_id_map();
  
-@@ -4449,7 +4489,81 @@ int internal_main(int argc, char** argv, void* comm)
+@@ -4014,7 +4065,11 @@ void master_main(RaxmlInstance& instance, CheckpointManager& cm)
+ 
+   load_constraint(instance);
+ 
++  /* an option that the alignment contradicts, such as an outgroup that a
++   * sequence filter removed, is a failure of the options stage */
++  raxml_library::stage(raxml_library::Stage::options);
+   check_options(instance);
++  raxml_library::stage(raxml_library::Stage::search);
+ 
+   /* init template tree */
+   srand(instance.opts.random_seed);
+@@ -4449,7 +4504,81 @@ int internal_main(int argc, char** argv, void* comm)
  }
  
  

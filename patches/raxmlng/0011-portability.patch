@@ -160,10 +160,10 @@ index bcabc75..2bc0326 100644
  std::string sysutil_get_cpu_model();
  unsigned int sysutil_get_cpu_cores();
 diff --git a/src/main.cpp b/src/main.cpp
-index 5806e5f..97de516 100644
+index 0847dab..86c92ea 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -3538,7 +3538,7 @@ void init_parallel_buffers(const RaxmlInstance& instance)
+@@ -3549,7 +3549,7 @@ void init_parallel_buffers(const RaxmlInstance& instance)
  
    // we need at least 2 doubles for each partition AND threads to perform parallel reduction,
    // and even more with FreeRates in EM mode ->  so resize the buffer accordingly

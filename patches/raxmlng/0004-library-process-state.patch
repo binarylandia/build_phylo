@@ -176,7 +176,7 @@ index b49266b..bcabc75 100644
  
  std::string sysutil_realpath(const std::string& path);
 diff --git a/src/main.cpp b/src/main.cpp
-index d356dbe..70e581f 100644
+index cc96811..0879ad4 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -61,6 +61,8 @@
@@ -188,7 +188,7 @@ index d356dbe..70e581f 100644
  #ifdef _RAXML_TERRAPHAST
  #include "terraces/TerraceWrapper.hpp"
  #endif
-@@ -4522,11 +4524,43 @@ struct LibraryLogScope
+@@ -4537,11 +4539,43 @@ struct LibraryLogScope
  
  /* internal_main() for one tree search of the library request: the same steps
   * without files, which returns the best tree instead of writing it. */
@@ -232,7 +232,7 @@ index d356dbe..70e581f 100644
    RaxmlInstance instance;
    auto& opts = instance.opts;
  
-@@ -4542,7 +4576,10 @@ string raxml_library::build_tree(const Request& request)
+@@ -4557,7 +4591,10 @@ string raxml_library::build_tree(const Request& request)
    opts.num_ranks = (unsigned int) ParallelContext::num_ranks();
  
    CommandLineParser cmdline;

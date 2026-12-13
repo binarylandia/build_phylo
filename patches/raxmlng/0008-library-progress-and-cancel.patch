@@ -522,10 +522,10 @@ index 98a797a..e429d61 100644
  class CallScope
  {
 diff --git a/src/main.cpp b/src/main.cpp
-index 6a0d80d..3921b8e 100644
+index c3417b7..a9635aa 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -1886,7 +1886,11 @@ void thread_start_trees(const RaxmlInstance& instance, TreeList& tree_list, Star
+@@ -1897,7 +1897,11 @@ void thread_start_trees(const RaxmlInstance& instance, TreeList& tree_list, Star
    for (size_t i = 0; i < seeds.size(); ++i)
    {
      if (i % ParallelContext::num_threads() == ParallelContext::thread_id())
@@ -537,7 +537,7 @@ index 6a0d80d..3921b8e 100644
    }
  }
  
-@@ -1940,6 +1944,9 @@ void build_start_trees(RaxmlInstance& instance, unsigned int num_threads = 0)
+@@ -1951,6 +1955,9 @@ void build_start_trees(RaxmlInstance& instance, unsigned int num_threads = 0)
    if (instance.start_trees.size() >= instance.opts.num_searches)
      return;
  
@@ -547,7 +547,7 @@ index 6a0d80d..3921b8e 100644
    instance.pars_spr_enabled = opts.use_pars_spr;
    for (auto& st_tree: opts.start_trees)
    {
-@@ -1999,7 +2006,9 @@ void build_start_trees(RaxmlInstance& instance, unsigned int num_threads = 0)
+@@ -2010,7 +2017,9 @@ void build_start_trees(RaxmlInstance& instance, unsigned int num_threads = 0)
  
        for (size_t i = 0; i < st_tree_count; ++i)
        {
@@ -557,7 +557,7 @@ index 6a0d80d..3921b8e 100644
  
          // TODO use universal starting tree generator
          if (st_tree_type == StartingTree::user)
-@@ -2041,6 +2050,7 @@ void predict_msa_difficulty(RaxmlInstance& instance)
+@@ -2052,6 +2061,7 @@ void predict_msa_difficulty(RaxmlInstance& instance)
      LOG_INFO_TS << "Adaptive mode: Predicting difficulty of the MSA ..." << endl;
  
      build_parsimony_msa(instance);
@@ -565,7 +565,7 @@ index 6a0d80d..3921b8e 100644
      build_trees_parallel(instance, instance.pars_trees, StartingTree::parsimony,
                           opts.diff_pred_pars_trees, instance.num_threads_parsimony);
  
-@@ -2454,6 +2464,8 @@ void autoselect_models(RaxmlInstance& instance, CheckpointManager &cm)
+@@ -2465,6 +2475,8 @@ void autoselect_models(RaxmlInstance& instance, CheckpointManager &cm)
  #endif
             << instance.num_threads_modeltest << " threads" << endl << endl;
  
@@ -574,7 +574,7 @@ index 6a0d80d..3921b8e 100644
    auto modeltest_thread_main = std::bind(thread_infer_model, std::ref(instance), std::ref(cm));
    ParallelContext::PhaseThreads threads(instance.opts, modeltest_thread_main,
                                          instance.num_threads_modeltest, instance.num_threads_modeltest);
-@@ -3607,6 +3619,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
+@@ -3618,6 +3630,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
    ParallelContext::thread_barrier();
    for (auto start_tree_num: worker.start_trees)
    {
@@ -584,7 +584,7 @@ index 6a0d80d..3921b8e 100644
      const auto& tree = instance.start_trees.at(start_tree_num-1);
      assert(!tree.empty());
  
-@@ -3687,6 +3702,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
+@@ -3698,6 +3713,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
      cm.save_ml_tree();
      cm.reset_search_state();
  
@@ -594,7 +594,7 @@ index 6a0d80d..3921b8e 100644
      // coarse: collect ML trees from MPI workers
      if (start_tree_num > batch_id * opts.bootstop_interval)
        gather_ml_trees(batch_id);
-@@ -4129,6 +4147,8 @@ void master_main(RaxmlInstance& instance, CheckpointManager& cm)
+@@ -4144,6 +4162,8 @@ void master_main(RaxmlInstance& instance, CheckpointManager& cm)
    LOG_INFO << "Parallelization scheme: " << opts.num_workers << " worker(s) x "
             << threads_per_worker << " thread(s)" << endl << endl;
  

@@ -24,7 +24,8 @@
  *     of RAxML-NG (--model DNA), which picks the best model by its criterion.
  *     The archive reads no file: a model string that names a file stays a
  *     model string, and the prefixes auto= and all= (partition files) return
- *     TT_STATUS_INVALID_PARAMETERS. RAxML-NG rejects other invalid models
+ *     TT_STATUS_INVALID_PARAMETERS, as do AA, BIN, and auto, which select the
+ *     models of other data types. RAxML-NG rejects other invalid models
  *     with TT_STATUS_INVALID_PARAMETERS and its own message
  *   - Seed: 0 to 2147483647 (2^31 - 1), passed as --seed; a larger seed returns
  *     TT_STATUS_INVALID_PARAMETERS
@@ -104,7 +105,7 @@
  *     failed (see details above)!"
  *   - The log: the log of RAxML-NG at TT_LOG_INFO, its lines that start with
  *     ERROR at TT_LOG_ERROR and with WARNING at TT_LOG_WARNING, without blank
- *     lines
+ *     lines, with the names of the request; the message shows them too
  *
  * Progress and cancel
  *   - The progress grows through the difficulty prediction (to 0.10, per

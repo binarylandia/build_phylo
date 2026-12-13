@@ -434,10 +434,10 @@ index 9d14838..98a797a 100644
  void stage(Stage stage);
  
 diff --git a/src/main.cpp b/src/main.cpp
-index 70e581f..17db900 100644
+index 0879ad4..deaea06 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -1916,9 +1916,9 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
+@@ -1927,9 +1927,9 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
      num_threads = std::min(num_threads, num_threads_max);
      LOG_INFO_TS << "Parallel parsimony: " << tree_count <<  " trees with " << num_threads << " threads" << endl;
    }
@@ -449,7 +449,7 @@ index 70e581f..17db900 100644
  }
  
  
-@@ -2446,10 +2446,10 @@ void autoselect_models(RaxmlInstance& instance, CheckpointManager &cm)
+@@ -2457,10 +2457,10 @@ void autoselect_models(RaxmlInstance& instance, CheckpointManager &cm)
             << instance.num_threads_modeltest << " threads" << endl << endl;
  
    auto modeltest_thread_main = std::bind(thread_infer_model, std::ref(instance), std::ref(cm));
@@ -462,7 +462,7 @@ index 70e581f..17db900 100644
  
    LOG_INFO << "Model selection time: " << FMT_PREC3(global_timer().elapsed_seconds()) << " seconds\n\n";
  
-@@ -4607,8 +4607,21 @@ string raxml_library::build_tree(const Request& request)
+@@ -4622,8 +4622,21 @@ string raxml_library::build_tree(const Request& request)
    if (opts.use_pythia)
      instance.msa_diff_predictor = make_shared<DifficultyPredictor>();
  

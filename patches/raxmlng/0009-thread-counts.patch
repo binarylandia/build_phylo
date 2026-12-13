@@ -10,10 +10,10 @@ On a version bump: grep src/ for sysutil_get_memtotal() and
 sysutil_get_cpu_cores() in the paths that choose thread and worker counts.
 
 diff --git a/src/main.cpp b/src/main.cpp
-index 3921b8e..5806e5f 100644
+index a9635aa..0847dab 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -1153,8 +1153,6 @@ void autotune_threads(RaxmlInstance& instance)
+@@ -1160,8 +1160,6 @@ void autotune_threads(RaxmlInstance& instance)
  
    unsigned int num_bs_searches = opts.num_bootstrap_ml_trees();
    unsigned int max_workers = std::max(opts.num_searches, num_bs_searches);
@@ -22,7 +22,7 @@ index 3921b8e..5806e5f 100644
    max_workers = std::min(max_workers, opts.num_workers_max);
  
    if (opts.use_rba_partload) max_workers = 1;
-@@ -1925,8 +1923,6 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
+@@ -1936,8 +1934,6 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
    {
      auto mem_per_thread = instance.parted_msa_parsimony->memsize_estimate();
      LOG_VERB << "Estimated memory per parsimony thread: " <<  mem_per_thread/1024/1024 << " MB" << endl;

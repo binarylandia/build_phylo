@@ -434,13 +434,47 @@ Arguments arguments_of(const tt_build_request& request, const NameIndex& names) 
   return arguments;
 }
 
+bool is_word_char(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+// Replace each name t<index> that RAxML-NG gives a sequence (library_name(), a
+// whole word) by the name of the request.
+std::string with_request_names(const std::string& text, const tt_build_request& request) {
+  std::string named;
+  named.reserve(text.size());
+  size_t i = 0;
+  while (i < text.size()) {
+    if (text[i] == 't' && (i == 0 || !is_word_char(text[i - 1]))) {
+      size_t end = i + 1;
+      size_t index = 0;
+      bool fits = true;
+      while (end < text.size() && text[end] >= '0' && text[end] <= '9') {
+        fits = fits && index <= (request.num_sequences - 1) / 10;
+        index = index * 10 + static_cast<size_t>(text[end] - '0');
+        ++end;
+      }
+      const bool digits = end > i + 1 && (end == i + 2 || text[i + 1] != '0');
+      if (digits && fits && index < request.num_sequences && (end == text.size() || !is_word_char(text[end]))) {
+        named += view_of(request.names[index]);
+        i = end;
+        continue;
+      }
+    }
+    named.push_back(text[i]);
+    ++i;
+  }
+  return named;
+}
+
 // The log stream of RAxML-NG: sends each line to the log callback, at the level
 // that its prefix names (ERROR, WARNING), else at the info level, skips blank
-// lines, and keeps the ERROR lines. Several threads of RAxML-NG write at once,
-// so each thread collects its own line.
+// lines, and keeps the ERROR lines, with the names of the request for the
+// sequence names of RAxML-NG. Several threads of RAxML-NG write at once, so
+// each thread collects its own line.
 class LibraryLog : public std::streambuf {
  public:
-  explicit LibraryLog(const Call& call) : call_(call) {}
+  LibraryLog(const Call& call, const tt_build_request& request) : call_(call), request_(request) {}
 
   // Send the last line of every thread, also without a line end.
   void flush_pending() {
@@ -464,7 +498,7 @@ class LibraryLog : public std::streambuf {
     for (const auto& line : errors_) {
       message += line + "\n";
     }
-    const std::string text = trimmed(what);
+    const std::string text = trimmed(with_request_names(what, request_));
     if (errors_.empty() || errors_.back() != text) {
       message += text;
     } else if (!message.empty()) {
@@ -508,6 +542,7 @@ class LibraryLog : public std::streambuf {
     if (!line.empty() && line.back() == '\r') {
       line.pop_back();
     }
+    line = with_request_names(line, request_);
     const std::string text = trimmed(line);
     if (text.empty()) {
       return;
@@ -531,6 +566,7 @@ class LibraryLog : public std::streambuf {
   }
 
   const Call& call_;
+  const tt_build_request& request_;
   std::mutex mutex_;
   std::map<std::thread::id, std::string> pending_;
   std::vector<std::string> errors_;
@@ -595,7 +631,7 @@ void build(const tt_build_request& request, Call& call, std::string& newick) {
     library_request.labels.push_back(library_name(i));
     library_request.sequences.emplace_back(view_of(request.sequences[i]));
   }
-  LibraryLog log(call);
+  LibraryLog log(call, request);
   std::ostream log_stream(&log);
   library_request.log = &log_stream;
   library_request.progress = [&call](raxml_library::Stage stage, double fraction) {

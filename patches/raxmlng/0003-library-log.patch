@@ -252,10 +252,10 @@ index 18e6022..6ae7915 100644
    void precision(const LogElementMap& prec);
    void precision(unsigned int prec, LogElement elem = LogElement::all);
 diff --git a/src/main.cpp b/src/main.cpp
-index 18f5407..d356dbe 100644
+index 6cf6022..cc96811 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -4504,11 +4504,28 @@ static string library_newick(const Tree& tree)
+@@ -4519,11 +4519,28 @@ static string library_newick(const Tree& tree)
    return result;
  }
  
