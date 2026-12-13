@@ -46,7 +46,8 @@
  *       -slow                  exhaustive neighbor joining [not with -fastest]
  *       -fastest               visible-set search, -refresh 0.5 [not with -slow]
  *       -notop                 no top-hits heuristic
- *       -topm <num>            top-hit list size factor [any; <= 0 turns the heuristic off]
+ *       -topm <num>            top-hit list size factor [any; <= 0 turns the heuristic off, as does a
+ *                              list size below 4 or of half the sequences or more]
  *       -close <num>           always rejected: the parser checks the value before it reads it
  *       -refresh <num>         [any value, unless the top-hits heuristic is off: the parser
  *                              checks the value before it reads it]

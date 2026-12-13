@@ -754,7 +754,7 @@ options:
     minimum: null
     maximum: null
     default: 1.0
-    default_note: "Values <= 0 turn the heuristic off."
+    default_note: "Values <= 0 turn the heuristic off, as does a list size (factor * sqrt(N), rounded) below 4 or of N/2 or more."
     applies_when: null
     in_process: "shim"
     in_process_note: "Finite decimal number; the parser checks nothing."
