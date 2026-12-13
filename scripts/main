@@ -235,7 +235,10 @@ declare -A LIBRARY_CHECK_MACROS=(
 -DTT_CHECK_REJECTED_OPTION="-s"
 -DTT_CHECK_REJECTED_OPTION_MESSAGE="RAxML 8 takes only the options -f, -N, -c, -e, -i, -o, --asc-corr, --HKY85, --JC69, --K80, --no-bfgs, -D, -F, -H, -O, -U, -V, -X, -d, -u, -y; the request has \"-s\""
 -DTT_CHECK_FEW_SEQUENCES_MESSAGE="TOO FEW SPECIES (RAxML 8 needs at least 4 sequences)"
--DTT_CHECK_LARGE_OPTIONS={"-f",2},{"E",1},{"-i",2},{"5",1}'
+-DTT_CHECK_NAME_LIMIT=255
+-DTT_CHECK_NAME_LIMIT_MESSAGE="Sequence 3 has a name of 256 bytes; RAxML 8 takes names of at most 255 bytes"
+-DTT_CHECK_CALLER_STATE
+-DTT_CHECK_LARGE_OPTIONS={"-f",2},{"d",1},{"-i",2},{"5",1}'
 )
 
 # The libraries whose threads change the tree of a request: their OpenMP

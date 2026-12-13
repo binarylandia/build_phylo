@@ -54,6 +54,14 @@
 // one process, the two single precision requests must give the same tree and
 // the double precision request the first tree, and only the double precision
 // request may log a line that contains TT_CHECK_PRECISION_LINE.
+// TT_CHECK_NAME_LIMIT gives the longest name in bytes that the library takes:
+// a name of that length must reach the tree, and a name one byte longer
+// returns TT_STATUS_INVALID_INPUT with the whole message
+// TT_CHECK_NAME_LIMIT_MESSAGE (for the third sequence). With
+// TT_CHECK_CALLER_STATE, a successful, a failing, and a cancelled request run
+// with the getopt() variables and, on x86, the MXCSR control bits set to
+// values other than the defaults, and must leave them as set; the successful
+// request must give the first tree.
 
 #include <tt_build.h>
 
@@ -65,6 +73,14 @@
 
 #ifdef TT_CHECK_SECOND_THREAD
 #include <pthread.h>
+#endif
+
+#ifdef TT_CHECK_CALLER_STATE
+#include <getopt.h>
+#if defined(__x86_64__) || defined(__i386__)
+#define TT_CHECK_MXCSR 1
+#include <xmmintrin.h>
+#endif
 #endif
 
 #ifndef TT_CHECK_BUILD
@@ -430,6 +446,101 @@ static void expect_cancel(const char *where, const alignment *aln, long cancel_a
         cancel_at);
 }
 
+#ifdef TT_CHECK_CALLER_STATE
+// The caller state of the requests of expect_caller_state(): getopt() variables
+// other than their defaults and, on x86, MXCSR with round toward zero,
+// denormals are zero, and all exceptions masked. Bits 0 to 5 of MXCSR are the
+// sticky exception flags, which the arithmetic of a call may set; bits 6 to 15
+// are the control bits.
+static char caller_optarg[] = "caller";
+#ifdef TT_CHECK_MXCSR
+enum { kCallerMxcsr = 0x7FC0, kMxcsrControlBits = 0xFFC0 };
+static unsigned int saved_mxcsr;
+#endif
+
+static void set_caller_state(void) {
+  optind = 3;
+  opterr = 5;
+  optopt = 'q';
+  optarg = caller_optarg;
+#ifdef TT_CHECK_MXCSR
+  saved_mxcsr = _mm_getcsr();
+  _mm_setcsr(kCallerMxcsr);
+#endif
+}
+
+// Check the caller state after a request, and restore the MXCSR of the check.
+static void check_caller_state(const char *where) {
+#ifdef TT_CHECK_MXCSR
+  const unsigned int mxcsr = _mm_getcsr();
+  _mm_setcsr(saved_mxcsr);
+  CHECK(where, (mxcsr & kMxcsrControlBits) == kCallerMxcsr, "MXCSR control bits %#x after the call, %#x before it",
+        mxcsr & kMxcsrControlBits, (unsigned int)kCallerMxcsr);
+#endif
+  CHECK(where, optind == 3 && opterr == 5 && optopt == 'q' && optarg == caller_optarg,
+        "getopt state optind %d, opterr %d, optopt %d, optarg %s after the call, 3, 5, %d, caller before it", optind,
+        opterr, optopt, optarg == caller_optarg ? "caller" : "changed", 'q');
+}
+
+// Run a successful, a failing, and a cancelled request with the caller state.
+static void expect_caller_state(const char *where, const alignment *aln, long questions, char **first,
+                                size_t *first_len) {
+  char label[160];
+  snprintf(label, sizeof(label), "%s, the caller state of a successful request", where);
+  set_caller_state();
+  expect_tree(label, aln, first, first_len);
+  check_caller_state(label);
+
+  alignment *bad = copy_alignment(aln);
+  bad->sequences[3][17] = TT_CHECK_REJECTED_LETTER;
+  probe p = {0};
+  const tt_build_request request = make_request(bad, &p);
+  snprintf(label, sizeof(label), "%s, the caller state of a failing request", where);
+  set_caller_state();
+  expect_status(label, &request, TT_STATUS_INVALID_INPUT, TT_CHECK_REJECTED_MESSAGE, TT_CHECK_REJECTED_FULL_MESSAGE);
+  check_caller_state(label);
+  free_alignment(bad);
+
+  snprintf(label, sizeof(label), "%s, the caller state of a cancelled request", where);
+  set_caller_state();
+  expect_cancel(label, aln, questions > 2 ? questions / 2 : 1);
+  check_caller_state(label);
+}
+#endif
+
+#ifdef TT_CHECK_NAME_LIMIT
+// Run a request with a name of TT_CHECK_NAME_LIMIT bytes for the third
+// sequence, which the tree must carry, and one with a name one byte longer.
+static void expect_name_limit(const char *where, const alignment *aln) {
+  static char name[TT_CHECK_NAME_LIMIT + 2];
+  memset(name, 'n', TT_CHECK_NAME_LIMIT + 1);
+  name[TT_CHECK_NAME_LIMIT] = '\0';
+  alignment *named = copy_alignment(aln);
+  named->name_strs[2] = (tt_str){name, TT_CHECK_NAME_LIMIT};
+  char label[160];
+  snprintf(label, sizeof(label), "%s, a name of %d bytes", where, TT_CHECK_NAME_LIMIT);
+  probe p = {0};
+  const tt_build_request request = make_request(named, &p);
+  char *newick = NULL;
+  size_t newick_len = 0;
+  char message[2048];
+  const tt_status status = run(label, &request, &p, &newick, &newick_len, message, sizeof(message));
+  CHECK(label, status == TT_STATUS_OK, "status %d: %s", (int)status, message);
+  if (status == TT_STATUS_OK) {
+    CHECK(label, has_leaf((tt_str){newick, newick_len}, name), "the tree has no leaf with the name");
+    free(newick);
+  }
+
+  name[TT_CHECK_NAME_LIMIT] = 'n';
+  named->name_strs[2] = (tt_str){name, TT_CHECK_NAME_LIMIT + 1};
+  probe longer_probe = {0};
+  const tt_build_request longer = make_request(named, &longer_probe);
+  snprintf(label, sizeof(label), "%s, a name of %d bytes", where, TT_CHECK_NAME_LIMIT + 1);
+  expect_status(label, &longer, TT_STATUS_INVALID_INPUT, NULL, TT_CHECK_NAME_LIMIT_MESSAGE);
+  free_alignment(named);
+}
+#endif
+
 // The checks in their order. first holds the tree of the first request of the
 // process, which every later request must reproduce, also on another thread.
 static void run_checks(const char *where, char **first, size_t *first_len) {
@@ -572,8 +683,16 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     TT_CHECK_FREE(&result);
   }
 
+#ifdef TT_CHECK_NAME_LIMIT
+  expect_name_limit(where, aln);
+#endif
+
   snprintf(label, sizeof(label), "%s, first request again", where);
   expect_tree(label, aln, first, first_len);
+
+#ifdef TT_CHECK_CALLER_STATE
+  expect_caller_state(where, aln, questions, first, first_len);
+#endif
 
   if (questions > 2) {
     snprintf(label, sizeof(label), "%s, cancel during the search", where);
