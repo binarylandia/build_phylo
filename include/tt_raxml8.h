@@ -15,11 +15,13 @@
  * The request
  *   - Alignment: the encoding of tt_build.h, with names of at most 255 bytes;
  *     a longer name returns TT_STATUS_INVALID_INPUT. The archive passes the
- *     names to RAxML unchanged, and the tree carries them. RAxML reads the
- *     sequences as DNA (IUPAC codes in upper or lower case, U as T, - ? N O X
- *     as undetermined) and rejects any other letter, and fewer than 4
- *     sequences, with TT_STATUS_INVALID_INPUT and its own message, such as
- *     "TOO FEW SPECIES (RAxML 8 needs at least 4 sequences)"
+ *     names to RAxML unchanged, and the tree carries them. The archive
+ *     rejects a character other than a letter or -, such as ?, with
+ *     TT_STATUS_INVALID_INPUT. RAxML reads the sequences as DNA (IUPAC codes
+ *     in upper or lower case, U as T, - N O X as undetermined) and rejects
+ *     any other letter, and fewer than 4 sequences, with
+ *     TT_STATUS_INVALID_INPUT and its own message, such as "TOO FEW SPECIES
+ *     (RAxML 8 needs at least 4 sequences)"
  *   - Model: a DNA model of RAxML 8, passed as -m: GTRCAT or GTRGAMMA, with
  *     I (proportion of invariable sites) and then X (ML base frequencies)
  *     appended, or ASC_GTRCAT, ASC_GTRGAMMA with an optional X (ascertainment
@@ -44,24 +46,29 @@
  *       -X               only the stepwise addition parsimony tree, without branch lengths
  *       -d               random starting trees in place of parsimony trees
  *       -N <count>       searches from different starting trees; the best tree is the result
- *                        [1 to 1000; default 1]
+ *                        [1 to 1000; default 1]; -f d, o, t only: -y, -X, -f T, E, and F
+ *                        use one starting tree and ignore -N
  *       -c <count>       rate categories of CAT [1 to 1000; default 25]
  *       -e <num>         likelihood epsilon of the model optimization [1e-6 or above; default
- *                        0.1]; RAxML lowers it to 0.001 for models with I
- *       -i <count>       initial rearrangement radius of the SPR search, which RAxML else
- *                        determines [1 to 2147483647]
+ *                        0.1]; RAxML lowers it to 0.001 for models with I; -f E and F
+ *                        optimize the model with the epsilon 10 and ignore -e
+ *       -i <count>       initial rearrangement radius of the SPR search of -f d, o, t, which
+ *                        RAxML else determines [1 to 2147483647]; -f T searches with the
+ *                        radii 1 to 10 and -f E, F with the radius 20, and both ignore -i
  *       -F               search under CAT and stop: no final GAMMA optimization; the result is
  *                        the tree of the run with the best CAT likelihood, without branch
  *                        lengths
  *       -V               CAT without rate heterogeneity (only with GTRCAT models)
  *       -u               median for the discrete GAMMA rates, in place of the mean
- *       -D               stop the search when the RF distance of two SPR cycles is below 1 %
+ *       -D               stop the search of -f d, o, t when the RF distance of two SPR cycles
+ *                        is below 1 %
  *       -H               no pattern compression
  *       -U               memory saving for gappy alignments; not with GTRGAMMAI, and not on
  *                        WebAssembly, whose generic kernels lack it: RAxML returns
  *                        TT_STATUS_INVALID_PARAMETERS
  *       -O               keep sequences that consist entirely of undetermined values, which
- *                        RAxML else rejects with TT_STATUS_INVALID_INPUT
+ *                        RAxML else rejects with TT_STATUS_INVALID_INPUT; -f E and F skip
+ *                        this check of the sequences and keep them without -O
  *       -o <names>       outgroup: names of the request separated by a comma, each at most
  *                        once; an unknown name returns TT_STATUS_INVALID_PARAMETERS
  *       --no-bfgs        Brent in place of BFGS for the GTR rates

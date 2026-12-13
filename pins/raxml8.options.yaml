@@ -294,7 +294,7 @@ options:
   requires: []
   excludes: []
   implies: []
-  applies_when: null
+  applies_when: '-f d, o, t (doInference() loops over -N); -y and -X exit after the first starting tree, -f T optimizes one starting tree, and -f E, F run one fast search, so these ignore -N (https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/treeIO.c#L1939-L1943, https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L12690-L12712, https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L14160-L14161)'
   in_process: pass
   in_process_note: null
   since: null
@@ -346,7 +346,7 @@ options:
   requires: []
   excludes: []
   implies: []
-  applies_when: null
+  applies_when: 'Every search except -f E and F, which optimize the model with the fixed epsilon 10 (https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/fastSearch.c#L1247)'
   in_process: pass
   in_process_note: null
   since: null
@@ -373,7 +373,7 @@ options:
   requires: []
   excludes: []
   implies: []
-  applies_when: null
+  applies_when: '-f d, o, t (computeBIGRAPID()); -f T searches with the radii 1 to 10 and -f E, F with the radius 20, and both ignore -i (https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/searchAlgo.c#L1349-L1352, https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L12709, https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/fastSearch.c#L1279)'
   in_process: pass
   in_process_note: null
   since: null
@@ -479,7 +479,7 @@ options:
   requires: []
   excludes: []
   implies: []
-  applies_when: null
+  applies_when: '-f d, o, t (computeBIGRAPID(); https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/searchAlgo.c#L1378)'
   in_process: pass
   in_process_note: null
   since: null
@@ -558,7 +558,7 @@ options:
   requires: []
   excludes: []
   implies: []
-  applies_when: null
+  applies_when: 'Every search except -f E and F, which skip checkSequences() and keep such sequences without -O (https://github.com/stamatak/standard-RAxML/blob/36ec36110631c34692abcd4f24ca7b3e2fea742a/axml.c#L13784)'
   in_process: pass
   in_process_note: null
   since: null
