@@ -1,0 +1,132 @@
+VeryFastTree adds the floating-point sums of its threads in thread order.
+
+outProfile() (the average profile of the neighbor joining) and treeLogLk()
+(the log likelihood of the tree, thread level 3 and above) let each thread
+sum its share, then add the shares to the result in a critical construct, in
+the order in which the threads arrive; outProfile() also gives the profiles
+to the threads by dynamic scheduling. The last bits of both results then
+depend on the thread timing, and the deterministic mode (-threads-mode 1)
+could give another tree for the same request. outProfile() now gives each
+thread a contiguous block of profiles (static scheduling), and both functions
+add the shares in thread order. Runs with 1 thread give the results of
+upstream; runs with more threads can differ from upstream in the last bits,
+and repeat byte for byte. The fallback omp_get_max_threads() of the builds
+without OpenMP returns 1.
+
+Upstream: not submitted.
+On a version bump: check each "#pragma omp critical" that adds floating-point
+values for an order that depends on the thread timing.
+
+diff --git a/src/NeighbourJoining.tcc b/src/NeighbourJoining.tcc
+index f48e1a8..4230173 100644
+--- a/src/NeighbourJoining.tcc
++++ b/src/NeighbourJoining.tcc
+@@ -734,6 +734,8 @@ AbsNeighbourJoining(template<typename Profile_t> void)::
+ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+     out.reset();
+     double inweight = 1.0 / (double) nProfiles;   /* The maximal output weight is 1.0 */
++    /* The frequency sums of the threads, added in thread order */
++    std::vector<numeric_t *> threadSums(std::max(1, omp_get_max_threads()), nullptr);
+ 
+     #pragma omp parallel
+     {
+@@ -770,7 +772,7 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+ 
+         std::vector<numeric_t, typename op_t::Allocator> tmp;
+         guarded([&] { tmp.assign(out.nVectors * nCodeSize, 0); });
+-        #pragma omp for schedule(dynamic)
++        #pragma omp for schedule(static)
+         for (int64_t in = 0; in < nProfiles; in++) {
+             guarded([&] {
+             int64_t iFreqOut = 0;
+@@ -788,11 +790,20 @@ outProfile(Profile &out, std::vector<Profile_t> &_profiles, int64_t nProfiles) {
+             });
+         }
+ 
+-        #pragma omp critical
+-        {
+-            guarded([&] { operations.vector_add(&out.vectors[0], &tmp[0], (int64_t) out.vectorsSize); });
++        if (!tmp.empty()) {
++            threadSums[omp_get_thread_num()] = tmp.data();
+         }
+         #pragma omp barrier
++        #pragma omp single
++        {
++            guarded([&] {
++            for (numeric_t *sum: threadSums) {
++                if (sum != nullptr) {
++                    operations.vector_add(&out.vectors[0], sum, (int64_t) out.vectorsSize);
++                }
++            }
++            });
++        }
+ 
+         /* And normalize the frequencies to sum to 1 */
+         int64_t iFreqOut = 0;
+@@ -5263,16 +5274,18 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
+ 
+     if (!omp_in_parallel() && options.threads > 1 && options.threadsLevel > 2) {//level-3
+         auto traverse = parallelTraverse();
++        /* The sums of the threads, added in thread order after the region */
++        const int nThreads = std::max(1, omp_get_max_threads());
++        std::vector<double> threadLoglk(nThreads, 0.0);
++        std::vector<std::vector<double>> threadSiteLikelihood(nThreads, site_likelihood);
++        std::vector<std::vector<double>> threadSiteLoglk(nThreads,
++                                                         std::vector<double>(site_loglk != nullptr ? nPos : 0, 0.0));
+ 
+         #pragma omp parallel
+         {
+             double loglk2 = 0.0;
+-            std::vector<double> site_likelihood2;
+-            std::vector<double> site_loglk2;
+-            guarded([&] {
+-                site_likelihood2 = site_likelihood;
+-                site_loglk2.assign(site_loglk != nullptr ? nPos : 0, 0.0);
+-            });
++            std::vector<double> &site_likelihood2 = threadSiteLikelihood[omp_get_thread_num()];
++            std::vector<double> &site_loglk2 = threadSiteLoglk[omp_get_thread_num()];
+             for (auto &level: traverse) {
+                 #pragma omp for schedule(static, 1)
+                 for (int64_t i = 0; i < (int64_t) level.size(); i++) {
+@@ -5282,20 +5295,18 @@ AbsNeighbourJoining(double)::treeLogLk(double site_loglk[]) {
+                     });
+                 }
+             }
+-            #pragma omp critical
+-            {
+-                guarded([&] {
+-                loglk += loglk2;
+-                if (!site_likelihood.empty()) {
+-                    for (int64_t i = 0; i < nPos; i++) {
+-                        site_likelihood[i] *= site_likelihood2[i];
+-                        site_loglk[i] += site_loglk2[i];
+-                    }
++            threadLoglk[omp_get_thread_num()] = loglk2;
++        }
++        rethrowFailure();
++        for (int t = 0; t < nThreads; t++) {
++            loglk += threadLoglk[t];
++            if (!site_likelihood.empty()) {
++                for (int64_t i = 0; i < nPos; i++) {
++                    site_likelihood[i] *= threadSiteLikelihood[t][i];
++                    site_loglk[i] += threadSiteLoglk[t][i];
+                 }
+-                });
+             }
+         }
+-        rethrowFailure();
+     } else {
+         std::vector<ibool> traversal(maxnodes, false);
+         int64_t node = root;
+diff --git a/src/Utils.h b/src/Utils.h
+index d4cb642..54b1a25 100644
+--- a/src/Utils.h
++++ b/src/Utils.h
+@@ -43,6 +43,7 @@ namespace veryfasttree {
+ /* Without OpenMP, the code runs on the thread of the caller as a team of one thread. */
+ inline int omp_get_num_threads() { return 1; }
+ inline int omp_get_thread_num() { return 0; }
++inline int omp_get_max_threads() { return 1; }
+ inline int omp_in_parallel() { return 0; }
+ inline void omp_set_num_threads(int) {}
+ inline void omp_set_max_active_levels(int) {}
