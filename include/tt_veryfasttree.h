@@ -26,8 +26,11 @@
  *     with the parser of the program (cli() of main.cpp, CLI11 1.7.1), which
  *     checks the ranges in brackets; every other token returns
  *     TT_STATUS_INVALID_PARAMETERS with the message of the archive or of the
- *     parser. <int> is a whole number in decimal digits without leading zero
- *     within the int range, <num> a finite decimal number
+ *     parser. <int> is a whole number in decimal digits with an optional
+ *     leading minus and without leading zero, within the int range; <num> a
+ *     finite decimal number: an optional leading minus, digits with an
+ *     optional decimal point, and an optional exponent (e or E, an optional
+ *     sign, digits), such as 0.25, -.5, or 1e-5
  *       -nt                    nucleotide alignment (required)
  *       -nosupport             no support values (required)
  *       -gtr                   GTR model in place of Jukes-Cantor

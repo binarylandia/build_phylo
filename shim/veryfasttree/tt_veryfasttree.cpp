@@ -63,14 +63,16 @@ constexpr size_t kMinSequences = 3;
 enum class ValueKind { kNone, kInteger, kNumber };
 
 // An option that a request may pass to VeryFastTree, with the count of its
-// values and the largest whole number that the shim takes for it.
+// values and the range of whole numbers that the shim takes for it.
 struct AllowedOption {
   std::string_view name;
   ValueKind kind;
   int count;
+  int64_t min;
   int64_t max;
 };
 
+constexpr int64_t kIntMin = std::numeric_limits<int>::min();
 constexpr int64_t kIntMax = std::numeric_limits<int>::max();
 
 // The options that a request may pass, each at most once. The parser of
@@ -81,40 +83,40 @@ constexpr int64_t kIntMax = std::numeric_limits<int>::max();
 // out: some read or write files or set the thread count, and others change
 // what the result means.
 constexpr AllowedOption kAllowedOptions[] = {
-    {"-nt", ValueKind::kNone, 0, 0},
-    {"-nosupport", ValueKind::kNone, 0, 0},
-    {"-gtr", ValueKind::kNone, 0, 0},
-    {"-gtrrates", ValueKind::kNumber, 6, 0},
-    {"-gtrfreq", ValueKind::kNumber, 4, 0},
-    {"-cat", ValueKind::kInteger, 1, 1000},
-    {"-nocat", ValueKind::kNone, 0, 0},
-    {"-gamma", ValueKind::kNone, 0, 0},
-    {"-double-precision", ValueKind::kNone, 0, 0},
-    {"-slow", ValueKind::kNone, 0, 0},
-    {"-fastest", ValueKind::kNone, 0, 0},
-    {"-notop", ValueKind::kNone, 0, 0},
-    {"-topm", ValueKind::kNumber, 1, 0},
-    {"-close", ValueKind::kNumber, 1, 0},
-    {"-refresh", ValueKind::kNumber, 1, 0},
-    {"-2nd", ValueKind::kNone, 0, 0},
-    {"-no2nd", ValueKind::kNone, 0, 0},
-    {"-nj", ValueKind::kNone, 0, 0},
-    {"-bionj", ValueKind::kNone, 0, 0},
-    {"-rawdist", ValueKind::kNone, 0, 0},
-    {"-pseudo", ValueKind::kNumber, 1, 0},
-    {"-nome", ValueKind::kNone, 0, 0},
-    {"-nni", ValueKind::kInteger, 1, kIntMax},
-    {"-spr", ValueKind::kInteger, 1, kIntMax},
-    {"-sprlength", ValueKind::kInteger, 1, 1000},
-    {"-slownni", ValueKind::kNone, 0, 0},
-    {"-noml", ValueKind::kNone, 0, 0},
-    {"-mllen", ValueKind::kNone, 0, 0},
-    {"-mlnni", ValueKind::kInteger, 1, kIntMax},
-    {"-mlacc", ValueKind::kInteger, 1, kIntMax},
-    {"-threads-mode", ValueKind::kInteger, 1, kIntMax},
-    {"-threads-level", ValueKind::kInteger, 1, kIntMax},
-    {"-threads-ptw", ValueKind::kInteger, 1, kIntMax},
-    {"-fastexp", ValueKind::kInteger, 1, kIntMax},
+    {"-nt", ValueKind::kNone, 0, 0, 0},
+    {"-nosupport", ValueKind::kNone, 0, 0, 0},
+    {"-gtr", ValueKind::kNone, 0, 0, 0},
+    {"-gtrrates", ValueKind::kNumber, 6, 0, 0},
+    {"-gtrfreq", ValueKind::kNumber, 4, 0, 0},
+    {"-cat", ValueKind::kInteger, 1, kIntMin, 1000},
+    {"-nocat", ValueKind::kNone, 0, 0, 0},
+    {"-gamma", ValueKind::kNone, 0, 0, 0},
+    {"-double-precision", ValueKind::kNone, 0, 0, 0},
+    {"-slow", ValueKind::kNone, 0, 0, 0},
+    {"-fastest", ValueKind::kNone, 0, 0, 0},
+    {"-notop", ValueKind::kNone, 0, 0, 0},
+    {"-topm", ValueKind::kNumber, 1, 0, 0},
+    {"-close", ValueKind::kNumber, 1, 0, 0},
+    {"-refresh", ValueKind::kNumber, 1, 0, 0},
+    {"-2nd", ValueKind::kNone, 0, 0, 0},
+    {"-no2nd", ValueKind::kNone, 0, 0, 0},
+    {"-nj", ValueKind::kNone, 0, 0, 0},
+    {"-bionj", ValueKind::kNone, 0, 0, 0},
+    {"-rawdist", ValueKind::kNone, 0, 0, 0},
+    {"-pseudo", ValueKind::kNumber, 1, 0, 0},
+    {"-nome", ValueKind::kNone, 0, 0, 0},
+    {"-nni", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-spr", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-sprlength", ValueKind::kInteger, 1, kIntMin, 1000},
+    {"-slownni", ValueKind::kNone, 0, 0, 0},
+    {"-noml", ValueKind::kNone, 0, 0, 0},
+    {"-mllen", ValueKind::kNone, 0, 0, 0},
+    {"-mlnni", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-mlacc", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-threads-mode", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-threads-level", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-threads-ptw", ValueKind::kInteger, 1, kIntMin, kIntMax},
+    {"-fastexp", ValueKind::kInteger, 1, kIntMin, kIntMax},
 };
 
 // The IUPAC nucleotide codes. VeryFastTree reads every other letter as a gap
@@ -203,10 +205,11 @@ void check_model(const tt_build_request& request) {
 }
 
 // Whether a text is a whole number in decimal digits, without sign other than
-// a leading minus and without leading zero, from -max - 1 to max. The parser
-// of VeryFastTree reads a leading zero as an octal number.
-bool is_integer(std::string_view text, int64_t max) {
-  const std::string_view digits = !text.empty() && text[0] == '-' ? text.substr(1) : text;
+// a leading minus and without leading zero, from min to max. The parser of
+// VeryFastTree reads a leading zero as an octal number.
+bool is_integer(std::string_view text, int64_t min, int64_t max) {
+  const bool negative = !text.empty() && text[0] == '-';
+  const std::string_view digits = negative ? text.substr(1) : text;
   if (digits.empty() || digits.size() > 10 || (digits[0] == '0' && digits.size() > 1)) {
     return false;
   }
@@ -217,13 +220,48 @@ bool is_integer(std::string_view text, int64_t max) {
     }
     value = value * 10 + (c - '0');
   }
-  return text[0] == '-' ? value <= max + 1 : value <= max;
+  value = negative ? -value : value;
+  return value >= min && value <= max;
 }
 
-// Whether a text is a finite decimal number that strtod reads whole, without
-// leading space.
+// The length of the run of decimal digits at the start of a text.
+size_t digit_count(std::string_view text) {
+  size_t count = 0;
+  while (count < text.size() && text[count] >= '0' && text[count] <= '9') {
+    ++count;
+  }
+  return count;
+}
+
+// Whether a text is a finite decimal number: an optional leading minus,
+// digits with an optional decimal point (at least one digit), and an optional
+// exponent of e or E, an optional sign, and digits. strtod would also read
+// hexadecimal numbers, infinity, and NaN.
 bool is_number(std::string_view text) {
-  if (text.empty() || (text[0] != '-' && text[0] != '.' && (text[0] < '0' || text[0] > '9'))) {
+  std::string_view rest = !text.empty() && text[0] == '-' ? text.substr(1) : text;
+  size_t mantissa_digits = digit_count(rest);
+  rest.remove_prefix(mantissa_digits);
+  if (!rest.empty() && rest[0] == '.') {
+    rest.remove_prefix(1);
+    const size_t fraction_digits = digit_count(rest);
+    rest.remove_prefix(fraction_digits);
+    mantissa_digits += fraction_digits;
+  }
+  if (mantissa_digits == 0) {
+    return false;
+  }
+  if (!rest.empty() && (rest[0] == 'e' || rest[0] == 'E')) {
+    rest.remove_prefix(1);
+    if (!rest.empty() && (rest[0] == '+' || rest[0] == '-')) {
+      rest.remove_prefix(1);
+    }
+    const size_t exponent_digits = digit_count(rest);
+    if (exponent_digits == 0) {
+      return false;
+    }
+    rest.remove_prefix(exponent_digits);
+  }
+  if (!rest.empty()) {
     return false;
   }
   const std::string copy(text);
@@ -263,8 +301,9 @@ std::vector<std::string> options_of(const tt_build_request& request) {
       }
       const std::string label = "Value " + std::to_string(k + 1) + " of " + std::string(token);
       const std::string_view value = parameter_text(request.options[i], label);
-      if (allowed->kind == ValueKind::kInteger && !is_integer(value, allowed->max)) {
-        throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " needs a whole number in decimal digits up to " +
+      if (allowed->kind == ValueKind::kInteger && !is_integer(value, allowed->min, allowed->max)) {
+        throw Failure(TT_STATUS_INVALID_PARAMETERS, label + " needs a whole number in decimal digits from " +
+                                                        std::to_string(allowed->min) + " to " +
                                                         std::to_string(allowed->max) + "; the request has \"" +
                                                         std::string(value) + "\"");
       }
