@@ -15,10 +15,10 @@ On a version bump: build without _RAXML_PTHREADS and with asserts, and run a
 default search.
 
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index c9a22da..23ef9e2 100644
+index ac3fd41..62a0b57 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
-@@ -316,12 +316,8 @@ void ParallelContext::finalize_threads(bool force)
+@@ -350,12 +350,8 @@ void ParallelContext::finalize_threads(bool force)
    RAXML_UNUSED(force);
    for (thread& t: _threads)
      t.join();
@@ -31,7 +31,7 @@ index c9a22da..23ef9e2 100644
  //  /* IMPORTANT: ensure that no memory is blocked by dead threads */
  #if defined(__GLIBC__)
    malloc_trim(0);
-@@ -330,6 +326,13 @@ void ParallelContext::finalize_threads(bool force)
+@@ -364,6 +360,13 @@ void ParallelContext::finalize_threads(bool force)
  #else
    RAXML_UNUSED(force);
  #endif

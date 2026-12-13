@@ -513,7 +513,7 @@ index 98a797a..e429d61 100644
  class CallScope
  {
 diff --git a/src/main.cpp b/src/main.cpp
-index 06886c9..17bc3c1 100644
+index a406084..e32d9cb 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1886,7 +1886,11 @@ void thread_start_trees(const RaxmlInstance& instance, TreeList& tree_list, Star
@@ -563,7 +563,7 @@ index 06886c9..17bc3c1 100644
 +  raxml_library::begin_phase(raxml_library::Phase::model_selection, instance.model_test->evaluation_count());
 +
    auto modeltest_thread_main = std::bind(thread_infer_model, std::ref(instance), std::ref(cm));
-   ParallelContext::init_pthreads_custom(instance.opts, modeltest_thread_main,
+   ParallelContext::PhaseThreads threads(instance.opts, modeltest_thread_main,
                                          instance.num_threads_modeltest, instance.num_threads_modeltest);
 @@ -3607,6 +3619,9 @@ void thread_infer_ml(RaxmlInstance& instance, CheckpointManager& cm)
    ParallelContext::thread_barrier();

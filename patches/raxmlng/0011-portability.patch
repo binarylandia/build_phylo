@@ -66,7 +66,7 @@ index b61036b..c5ac48e 100644
        CORAX_SWAP(x[i], x[j]);
  
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index a2d8fc2..c9a22da 100644
+index 3f594a6..ac3fd41 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
 @@ -5,7 +5,7 @@
@@ -117,7 +117,7 @@ index a2d8fc2..c9a22da 100644
      }
    }
  #else
-@@ -323,7 +323,7 @@ void ParallelContext::finalize_threads(bool force)
+@@ -357,7 +357,7 @@ void ParallelContext::finalize_threads(bool force)
    _thread_group = &_default_group;
  
  //  /* IMPORTANT: ensure that no memory is blocked by dead threads */
@@ -126,7 +126,7 @@ index a2d8fc2..c9a22da 100644
    malloc_trim(0);
  #endif
  
-@@ -400,7 +400,7 @@ void ParallelContext::mpi_barrier()
+@@ -434,7 +434,7 @@ void ParallelContext::mpi_barrier()
  void ParallelContext::global_thread_barrier()
  {
  #ifdef _RAXML_ATOMIC_BARRIER
@@ -135,7 +135,7 @@ index a2d8fc2..c9a22da 100644
  #else
    __sync_fetch_and_add( &_barrier_counter, 1);
  #endif
-@@ -435,7 +435,7 @@ void ParallelContext::thread_barrier()
+@@ -469,7 +469,7 @@ void ParallelContext::thread_barrier()
    if (g.num_threads == 1)
      return;
  
@@ -160,7 +160,7 @@ index bcabc75..2bc0326 100644
  std::string sysutil_get_cpu_model();
  unsigned int sysutil_get_cpu_cores();
 diff --git a/src/main.cpp b/src/main.cpp
-index 7bb0b65..a37de04 100644
+index fc924a8..6c71281 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -3538,7 +3538,7 @@ void init_parallel_buffers(const RaxmlInstance& instance)

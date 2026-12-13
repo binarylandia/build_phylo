@@ -9,17 +9,23 @@ of the thread barriers and of the model selection (ModelEvaluator) leaves when
 the flag is set, by the exception raxml_library::Stopped, and inside a
 reduction callback of coraxlib, which no exception may cross, by a return
 without the reduction, after which the thread runs to the next interruption
-point. finalize_threads() always joins. The library entry joins every thread
-before it destroys the data that they read, and throws the exception of the
-calling thread or, when that thread only stopped, the first exception of
-another thread.
+point. finalize_threads() always joins. Each phase that starts threads (the
+start trees and the parsimony trees of the difficulty prediction, the model
+selection) owns them through ParallelContext::PhaseThreads: they end before
+the data of the phase that they read, such as the seeds of the start trees,
+also when the calling thread leaves the phase with an exception or the start
+of a thread fails, and after the join the phase throws the failure of another
+thread instead of going on with its missing results. The library entry joins
+the threads of the search the same way before it destroys the data that they
+read, and throws the exception of the calling thread or, when that thread only
+stopped, the first exception of another thread.
 
 Upstream: not submitted.
 On a version bump: grep src/ for spin loops (RAXML_WAIT, while on a shared
 flag) and check that each leaves on raxml_library::leave_wait().
 
 diff --git a/src/ParallelContext.cpp b/src/ParallelContext.cpp
-index 47e4ea6..a2d8fc2 100644
+index 47e4ea6..3f594a6 100644
 --- a/src/ParallelContext.cpp
 +++ b/src/ParallelContext.cpp
 @@ -3,6 +3,7 @@
@@ -52,7 +58,48 @@ index 47e4ea6..a2d8fc2 100644
  }
  
  #ifdef _RAXML_PTHREADS
-@@ -297,13 +311,11 @@ void ParallelContext::resize_buffers(size_t reduce_buf_size, size_t worker_buf_s
+@@ -198,6 +212,40 @@ void ParallelContext::init_pthreads_custom(const Options& opts, const std::funct
+ #endif
+ }
+ 
++ParallelContext::PhaseThreads::PhaseThreads(const Options& opts, const std::function<void()>& thread_main,
++                                            unsigned int num_threads, unsigned int num_workers)
++{
++  try
++  {
++    init_pthreads_custom(opts, thread_main, num_threads, num_workers);
++  }
++  catch (...)
++  {
++    raxml_library::request_stop();
++    finalize_threads();
++    throw;
++  }
++}
++
++ParallelContext::PhaseThreads::~PhaseThreads()
++{
++  if (!_joined)
++  {
++    raxml_library::request_stop();
++    finalize_threads();
++  }
++}
++
++void ParallelContext::PhaseThreads::join()
++{
++  _joined = true;
++  finalize_threads();
++  /* a thread of the phase failed, or the call stopped while this thread
++   * finished its share: the results of the phase are incomplete */
++  if (raxml_library::stop_requested())
++    raxml_library::rethrow_failure(std::make_exception_ptr(raxml_library::Stopped()));
++}
++
+ void ParallelContext::reset()
+ {
+   _threads.clear();
+@@ -297,13 +345,11 @@ void ParallelContext::resize_buffers(size_t reduce_buf_size, size_t worker_buf_s
  void ParallelContext::finalize_threads(bool force)
  {
  #ifdef _RAXML_PTHREADS
@@ -70,7 +117,7 @@ index 47e4ea6..a2d8fc2 100644
    _thread_groups.clear();
    _threads.clear();
  
-@@ -395,13 +407,21 @@ void ParallelContext::global_thread_barrier()
+@@ -395,13 +441,21 @@ void ParallelContext::global_thread_barrier()
  
    if(_thread_id == 0)
    {
@@ -94,7 +141,7 @@ index 47e4ea6..a2d8fc2 100644
      _barrier_cycle = !_barrier_cycle;
    }
  }
-@@ -428,13 +448,21 @@ void ParallelContext::thread_barrier()
+@@ -428,13 +482,21 @@ void ParallelContext::thread_barrier()
  
    if(_local_thread_id == 0)
    {
@@ -118,7 +165,7 @@ index 47e4ea6..a2d8fc2 100644
      myCycle = !myCycle;
    }
  }
-@@ -513,6 +541,13 @@ void ParallelContext::mpi_reduce(double * data, size_t size, int op)
+@@ -513,6 +575,13 @@ void ParallelContext::mpi_reduce(double * data, size_t size, int op)
  void ParallelContext::parallel_reduce_cb(void * context, double * data, size_t size, int op)
  {
    RAXML_UNUSED(context);
@@ -132,6 +179,36 @@ index 47e4ea6..a2d8fc2 100644
    if (ParallelContext::threads_per_group() > 1)
      ParallelContext::parallel_reduce(data, size, op);
    if (node_master())
+diff --git a/src/ParallelContext.hpp b/src/ParallelContext.hpp
+index a2c12ec..8ea8150 100644
+--- a/src/ParallelContext.hpp
++++ b/src/ParallelContext.hpp
+@@ -87,6 +87,25 @@ public:
+   static size_t calculate_workers_per_rank(unsigned int num_workers);
+ 
+   static void finalize_threads(bool force = false);
++
++  /* The threads of one phase of a call: the constructor starts them, join()
++   * ends the phase and throws the failure of another thread of the phase, and
++   * when the calling thread leaves the phase with an exception, also when the
++   * start of a thread fails, the threads stop and end before the data of the
++   * phase that they read is gone. */
++  class PhaseThreads
++  {
++  public:
++    PhaseThreads(const Options& opts, const std::function<void()>& thread_main,
++                 unsigned int num_threads, unsigned int num_workers);
++    ~PhaseThreads();
++    PhaseThreads(const PhaseThreads&) = delete;
++    PhaseThreads& operator=(const PhaseThreads&) = delete;
++    void join();
++  private:
++    bool _joined = false;
++  };
++
+   /* Set the parallel state to the state of a new process, for the next call
+    * of the library */
+   static void reset();
 diff --git a/src/library.cpp b/src/library.cpp
 index abdb933..fd06ced 100644
 --- a/src/library.cpp
@@ -299,9 +376,34 @@ index 9d14838..98a797a 100644
  void stage(Stage stage);
  
 diff --git a/src/main.cpp b/src/main.cpp
-index e82040a..a10621b 100644
+index e82040a..29cb292 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
+@@ -1916,9 +1916,9 @@ void build_trees_parallel(RaxmlInstance& instance, TreeList& tree_list, Starting
+     num_threads = std::min(num_threads, num_threads_max);
+     LOG_INFO_TS << "Parallel parsimony: " << tree_count <<  " trees with " << num_threads << " threads" << endl;
+   }
+-  ParallelContext::init_pthreads_custom(opts, thread_fn, num_threads, num_threads);
++  ParallelContext::PhaseThreads threads(opts, thread_fn, num_threads, num_threads);
+   thread_fn();
+-  ParallelContext::finalize_threads();
++  threads.join();
+ }
+ 
+ 
+@@ -2446,10 +2446,10 @@ void autoselect_models(RaxmlInstance& instance, CheckpointManager &cm)
+            << instance.num_threads_modeltest << " threads" << endl << endl;
+ 
+   auto modeltest_thread_main = std::bind(thread_infer_model, std::ref(instance), std::ref(cm));
+-  ParallelContext::init_pthreads_custom(instance.opts, modeltest_thread_main,
++  ParallelContext::PhaseThreads threads(instance.opts, modeltest_thread_main,
+                                         instance.num_threads_modeltest, instance.num_threads_modeltest);
+   modeltest_thread_main();
+-  ParallelContext::finalize_threads();
++  threads.join();
+ 
+   LOG_INFO << "Model selection time: " << FMT_PREC3(global_timer().elapsed_seconds()) << " seconds\n\n";
+ 
 @@ -4579,8 +4579,21 @@ string raxml_library::build_tree(const Request& request)
    if (opts.use_pythia)
      instance.msa_diff_predictor = make_shared<DifficultyPredictor>();

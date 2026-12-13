@@ -10,7 +10,7 @@ On a version bump: grep src/ for sysutil_get_memtotal() and
 sysutil_get_cpu_cores() in the paths that choose thread and worker counts.
 
 diff --git a/src/main.cpp b/src/main.cpp
-index 17bc3c1..7bb0b65 100644
+index e32d9cb..fc924a8 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -1153,8 +1153,6 @@ void autotune_threads(RaxmlInstance& instance)
@@ -30,4 +30,4 @@ index 17bc3c1..7bb0b65 100644
 -    num_threads = std::min(num_threads, num_threads_max);
      LOG_INFO_TS << "Parallel parsimony: " << tree_count <<  " trees with " << num_threads << " threads" << endl;
    }
-   ParallelContext::init_pthreads_custom(opts, thread_fn, num_threads, num_threads);
+   ParallelContext::PhaseThreads threads(opts, thread_fn, num_threads, num_threads);
