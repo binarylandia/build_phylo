@@ -14,8 +14,9 @@
  *
  * The request
  *   - Alignment: the encoding of tt_build.h. The archive passes the sequences
- *     to RAxML-NG under the names t0, t1, ... and puts the names of the request
- *     at the leaves of the tree. RAxML-NG reads the sequences as DNA (IUPAC
+ *     to RAxML-NG under the names @0, @1, ... and puts the names of the request
+ *     at the leaves of the tree and in the log and messages; a model with @
+ *     returns TT_STATUS_INVALID_PARAMETERS. RAxML-NG reads the sequences as DNA (IUPAC
  *     codes in upper or lower case, - and ? as gaps) and rejects any other
  *     letter, and fewer than 4 sequences, with TT_STATUS_INVALID_INPUT and its
  *     own message, such as "Your alignment contains less than 4 sequences!"

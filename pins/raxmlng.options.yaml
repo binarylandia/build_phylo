@@ -267,7 +267,7 @@ options:
     implies: []
     applies_when: null
     in_process: "parser"
-    in_process_note: "the shim accepts it with names of the request separated by commas, each at most once, and passes the names t<index> of the library; an unknown name fails before the call."
+    in_process_note: "the shim accepts it with names of the request separated by commas, each at most once, and passes the names @<index> of the library; an unknown name fails before the call."
     since: null
     deprecated: false
     description: "Outgroup taxa for drawing the tree; the search ignores it."

@@ -2,8 +2,8 @@
 // tt_raxmlng_free_result().
 //
 // The shim calls the library entry of RAxML-NG (raxml_library::build_tree(),
-// patches/raxmlng/0001) with the sequences of the request under the names t0,
-// t1, ..., the model of the request as --model, the checked option tokens of
+// patches/raxmlng/0001) with the sequences of the request under the names @0,
+// @1, ..., the model of the request as --model, the checked option tokens of
 // the request, --seed <seed>, and --threads <threads>; the entry adds --search,
 // --data-type dna, --nofiles, and --force perf_threads. The shim puts the names
 // of the request at the leaves of the tree that the entry returns. RAxML-NG
@@ -240,8 +240,14 @@ NameIndex index_of(const tt_build_request& request) {
   return index;
 }
 
+// The mark of the names of the sequences in RAxML-NG. No text of a request that
+// reaches RAxML-NG holds it: the model check rejects it, and the option values
+// are numbers, keywords, and these names, so every mark with a number in the
+// output of RAxML-NG names a sequence.
+constexpr char kNameMark = '@';
+
 // The name of sequence i in RAxML-NG.
-std::string library_name(size_t i) { return "t" + std::to_string(i); }
+std::string library_name(size_t i) { return kNameMark + std::to_string(i); }
 
 // The value of --tree: auto, or a comma-separated list of rand{<count>} and
 // pars{<count>}, each kind at most once. RAxML-NG reads any other text as the
@@ -375,6 +381,9 @@ Arguments arguments_of(const tt_build_request& request, const NameIndex& names) 
   if (model.empty()) {
     throw invalid_parameters("RAxML-NG needs a model, such as GTR+G4, or DNA for the model selection");
   }
+  if (model.find(kNameMark) != std::string_view::npos) {
+    throw invalid_parameters("A RAxML-NG model has no " + std::string(1, kNameMark) + ": " + std::string(model));
+  }
   if (request.num_options != 0 && request.options == nullptr) {
     throw invalid_parameters("The request has options but no option list");
   }
@@ -434,18 +443,14 @@ Arguments arguments_of(const tt_build_request& request, const NameIndex& names) 
   return arguments;
 }
 
-bool is_word_char(char c) {
-  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-}
-
-// Replace each name t<index> that RAxML-NG gives a sequence (library_name(), a
-// whole word) by the name of the request.
+// Replace each name of a sequence in RAxML-NG (library_name()) by the name of
+// the request.
 std::string with_request_names(const std::string& text, const tt_build_request& request) {
   std::string named;
   named.reserve(text.size());
   size_t i = 0;
   while (i < text.size()) {
-    if (text[i] == 't' && (i == 0 || !is_word_char(text[i - 1]))) {
+    if (text[i] == kNameMark) {
       size_t end = i + 1;
       size_t index = 0;
       bool fits = true;
@@ -455,7 +460,7 @@ std::string with_request_names(const std::string& text, const tt_build_request& 
         ++end;
       }
       const bool digits = end > i + 1 && (end == i + 2 || text[i + 1] != '0');
-      if (digits && fits && index < request.num_sequences && (end == text.size() || !is_word_char(text[end]))) {
+      if (digits && fits && index < request.num_sequences) {
         named += view_of(request.names[index]);
         i = end;
         continue;
@@ -573,7 +578,7 @@ class LibraryLog : public std::streambuf {
 };
 
 // Put the names of the request at the leaves of a tree whose leaves carry the
-// names t<number> (a name after "(" or "," and before ":", "," or ")"). Every
+// names of library_name() (a name after "(" or "," and before ":", "," or ")"). Every
 // sequence of the request must be a leaf, unless the arguments remove
 // sequences.
 std::string named_tree(std::string_view tree, const tt_build_request& request, bool removes_sequences) {
@@ -588,7 +593,7 @@ std::string named_tree(std::string_view tree, const tt_build_request& request, b
     if (c != '(' && c != ',') {
       continue;
     }
-    if (i == tree.size() || tree[i] != 't') {
+    if (i == tree.size() || tree[i] != kNameMark) {
       continue;
     }
     size_t end = i + 1;
@@ -602,7 +607,7 @@ std::string named_tree(std::string_view tree, const tt_build_request& request, b
     const std::string number(tree.substr(i + 1, end - i - 1));
     const uint64_t index = number == "0" ? 0 : count_of(number, request.num_sequences - 1);
     if ((index == 0 && number != "0") || seen[index]) {
-      throw Failure(TT_STATUS_INTERNAL, "The tree of RAxML-NG has an unknown or repeated leaf t" + number);
+      throw Failure(TT_STATUS_INTERNAL, std::string("The tree of RAxML-NG has an unknown or repeated leaf ") + kNameMark + number);
     }
     seen[index] = true;
     named += view_of(request.names[index]);
