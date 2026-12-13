@@ -38,6 +38,8 @@
 // the file TT_CHECK_MODEL_FILE, which the check writes with the valid values
 // TT_CHECK_MODEL_FILE_TEXT for the request and removes after it: a library
 // that reads no file rejects the model with TT_STATUS_INVALID_PARAMETERS.
+// TT_CHECK_INVALID_MODELS lists more models (tt_str initializers) that the
+// library rejects with TT_STATUS_INVALID_PARAMETERS.
 // Every request asks for
 // TT_CHECK_NUM_THREADS threads (default 1). A single-threaded archive must
 // reject 2 threads, and an OpenMP archive (TT_CHECK_NUM_THREADS above 1) a
@@ -462,6 +464,18 @@ static void run_checks(const char *where, char **first, size_t *first_len) {
     snprintf(label, sizeof(label), "%s, a model that the library rejects", where);
     expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, TT_CHECK_BAD_MODEL_MESSAGE);
   }
+#ifdef TT_CHECK_INVALID_MODELS
+  {
+    static const tt_str models[] = {TT_CHECK_INVALID_MODELS};
+    for (size_t i = 0; i < sizeof(models) / sizeof(models[0]); ++i) {
+      probe p = {0};
+      tt_build_request request = make_request(aln, &p);
+      request.model = models[i];
+      snprintf(label, sizeof(label), "%s, the invalid model %.*s", where, (int)models[i].len, models[i].ptr);
+      expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, NULL);
+    }
+  }
+#endif
 #ifdef TT_CHECK_FILE_MODEL
   {
     snprintf(label, sizeof(label), "%s, a model that names a file", where);

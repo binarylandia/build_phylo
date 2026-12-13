@@ -1,0 +1,37 @@
+A model has one rate and one weight per rate category.
+
+The model parser lets a later rate modifier change the number of rate
+categories after an earlier one gave the rates or the weights, for example
+GTR+R2{0.5/1.5}{0.5/0.5}+G8: the FreeRate modifier fills two rates, the gamma
+modifier sets eight categories, and corax_compute_gamma_cats() then writes
+eight rates into the vector of two (a heap overflow). A count of 0 (+G0)
+divides by zero. The model now fails with an error when the count is 0 or the
+given rates or weights do not match it.
+
+Upstream: not submitted.
+On a version bump: check that Model::init_model_opts() still sizes the rate
+vectors after all modifiers and rejects a mismatch.
+
+diff --git a/src/Model.cpp b/src/Model.cpp
+index db23929..e9dc329 100644
+--- a/src/Model.cpp
++++ b/src/Model.cpp
+@@ -921,6 +921,18 @@ void Model::init_model_opts(const std::string &model_opts, const corax_mixture_m
+       assert(0);
+   }
+ 
++  /* a later modifier can change the category count after an earlier one gave
++   * the rates or the weights, such as +G8 after +R2{...}, and the rate
++   * computations write one value per category into these vectors */
++  if (_num_ratecats == 0)
++    throw runtime_error("Invalid number of rate categories: 0");
++  if (!_ratecat_rates.empty() && _ratecat_rates.size() != _num_ratecats)
++    throw runtime_error("The model has " + std::to_string(_ratecat_rates.size()) + " category rates for " +
++                        std::to_string(_num_ratecats) + " rate categories");
++  if (!_ratecat_weights.empty() && _ratecat_weights.size() != _num_ratecats)
++    throw runtime_error("The model has " + std::to_string(_ratecat_weights.size()) + " category weights for " +
++                        std::to_string(_num_ratecats) + " rate categories");
++
+   /* default: equal rates & weights */
+   if (_ratecat_rates.empty())
+     _ratecat_rates.assign(_num_ratecats, 1.0);
