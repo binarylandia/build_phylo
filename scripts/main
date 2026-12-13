@@ -1512,8 +1512,8 @@ function joint_cmaple_variant() {
 
 # Print the folder of the installed CMAPLE archive that the consumer check of a
 # library and variant links (joint_cmaple_variant): the archive that this build
-# made, else the archive of the release folder, unpacked; nothing for CMAPLE,
-# and when neither exists.
+# made, else the archive of the release folder, unpacked; nothing for CMAPLE.
+# Fails when neither exists, because the joint link is a check of the archive.
 #   joint_cmaple_dir <library> <variant> <release>
 function joint_cmaple_dir() {
   local library="${1}"
@@ -1529,9 +1529,9 @@ function joint_cmaple_dir() {
   local archive
   archive="${OUT_DIR}/cmaple-static$(variant_flavor "${cmaple_variant}")-$(pin cmaple version)-$(target_name)-${release}.tar.xz"
   if [[ ! -f "${archive}" ]]; then
-    printf 'No CMAPLE archive of the %s variant in this build or the release folder: the consumer check of %s links no CMAPLE archive\n' \
-      "${cmaple_variant}" "${LIBRARY_TITLES[${library}]}" >&2
-    return 0
+    printf 'ERROR: no CMAPLE archive of the %s variant in this build or in %s for the joint link of %s: build CMAPLE in the same run (LIBRARIES="cmaple %s") or put the CMAPLE archive of the release there\n' \
+      "${cmaple_variant}" "${OUT_DIR}" "${LIBRARY_TITLES[${library}]}" "${library}" >&2
+    return 1
   fi
   local dir="${BUILD_DIR}/${variant}/joint-cmaple"
   rm -rf "${dir}"
@@ -1653,7 +1653,7 @@ function build_library_variant() {
   # and CMAPLE bundle the same NCL) link and run in one program.
   local check_modules="${module_name}"
   local cmaple_dir
-  cmaple_dir="$(joint_cmaple_dir "${library}" "${variant}" "${release}")"
+  cmaple_dir="$(joint_cmaple_dir "${library}" "${variant}" "${release}")" || return
   if [[ -n "${cmaple_dir}" ]]; then
     local cmaple_variant
     cmaple_variant="$(joint_cmaple_variant "${variant}")"
