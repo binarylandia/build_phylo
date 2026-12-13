@@ -6,7 +6,7 @@
 # check them, and package them into .out/<release version>/, the folder of one
 # release that the builds of every target and library fill. ./build runs this
 # script in the image of the target. It packages per variant and library
-# (LIBRARIES selects libraries, by default cmaple, iqtree, and fasttree):
+# (LIBRARIES selects libraries, by default every library of ALL_LIBRARIES):
 #
 #   <library>-static<flavor>-<version>-<target>-<release version>.tar.xz
 #     lib/libtt_<library><suffix>.a: the library with the patches of
