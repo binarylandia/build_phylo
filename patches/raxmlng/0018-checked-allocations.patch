@@ -1,19 +1,20 @@
 coraxlib reports a failed allocation of the random state, the gamma rates,
-a tip of the stepwise parsimony, and a substitution model or mixture instead
-of writing through NULL.
+a tip of the stepwise parsimony, a substitution model or mixture, and the MSA
+invalid-character arrays instead of writing through NULL.
 
 corax_random_create() (util/random.c), the mean mode of
 corax_compute_gamma_cats() (model/gamma.c), utree_tip_create()
-(util/stepwise.c), and the creation, cloning, and mixture functions of the
-substitution models (model/modutil.c) wrote through the result of calloc(),
-malloc(), or strdup() without a check, so a failed allocation crashed the
-process. They now set CORAX_ERROR_MEM_ALLOC, release what they allocated
-before the failure, and return their failure; the model destroy functions
-accept NULL and partial models. RAxML-NG checks the result of
-corax_compute_gamma_cats() and of the mixture creation in Model.cpp, owns the
-mixture of a model string until the model options are read, also when they
-fail (GTR+G0), and coraxlib_check_error() turns the error into
-std::bad_alloc.
+(util/stepwise.c), the creation, cloning, and mixture functions of the
+substitution models (model/modutil.c), and corax_msa_check() (util/msa.c) wrote
+through the result of calloc(), malloc(), or strdup() without a check, so a
+failed allocation crashed the process. They now set CORAX_ERROR_MEM_ALLOC,
+release what they allocated before the failure, and return their failure; the
+model destroy functions accept NULL and partial models. RAxML-NG checks the
+result of corax_compute_gamma_cats() and of the mixture creation in Model.cpp,
+owns the mixture of a model string until the model options are read, also when
+they fail (GTR+G0), owns corax_msa_errors_t in check_msa() across the
+invalid-character continue path and formatting exceptions, and
+coraxlib_check_error() turns the error into std::bad_alloc.
 
 Upstream: not submitted.
 On a version bump: grep the coraxlib sources that RAxML-NG reaches for
@@ -181,6 +182,25 @@ index 90e1e22..ee687e3 100644
    if (mixture->name) free(mixture->name);
  
    if (mixture->mix_rates) free(mixture->mix_rates);
+diff --git a/libs/coraxlib/src/corax/util/msa.c b/libs/coraxlib/src/corax/util/msa.c
+index b3b36ff..a39fa10 100644
+--- a/libs/coraxlib/src/corax/util/msa.c
++++ b/libs/coraxlib/src/corax/util/msa.c
+@@ -662,6 +662,14 @@ CORAX_EXPORT corax_msa_errors_t *corax_msa_check(const corax_msa_t   *msa,
+               CORAX_MSA_MAX_ERRORS, sizeof(unsigned long));
+           errs->invalid_char_pos = (unsigned long *)calloc(
+               CORAX_MSA_MAX_ERRORS, sizeof(unsigned long));
++          if (!errs->invalid_chars || !errs->invalid_char_seq ||
++              !errs->invalid_char_pos)
++          {
++            corax_msa_destroy_errors(errs);
++            corax_set_error(CORAX_ERROR_MEM_ALLOC,
++                            "Cannot allocate memory for MSA error structure");
++            return NULL;
++          }
+         }
+         errs->invalid_chars[errs->invalid_char_count]    = (char)c;
+         errs->invalid_char_seq[errs->invalid_char_count] = i;
 diff --git a/libs/coraxlib/src/corax/util/random.c b/libs/coraxlib/src/corax/util/random.c
 index 64e89df..8705c26 100644
 --- a/libs/coraxlib/src/corax/util/random.c
@@ -265,3 +285,37 @@ index 66e9b73..318517e 100644
            _param_mode[CORAX_OPT_PARAM_FREE_RATES] = ParamValue::ML;
          }
          if (_param_mode[CORAX_OPT_PARAM_RATE_WEIGHTS] == ParamValue::undefined)
+diff --git a/src/main.cpp b/src/main.cpp
+index 86c92ea..24eb656 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -544,11 +544,14 @@ bool check_msa(RaxmlInstance& instance)
+   for (auto& pinfo: parted_msa.part_list())
+   {
+     /* check for invalid MSA characters */
+-    corax_msa_errors_t * errs = corax_msa_check(pinfo.msa().pll_msa(),
+-                                                  pinfo.model().charmap());
+-
+-    if (errs)
+     {
++      const std::unique_ptr<corax_msa_errors_t, void (*)(corax_msa_errors_t*)> errs(
++          corax_msa_check(pinfo.msa().pll_msa(), pinfo.model().charmap()),
++          corax_msa_destroy_errors);
++
++      if (!errs)
++        coraxlib_check_error("MSA check failed", true);
++
+       if (errs->invalid_char_count > 0)
+       {
+         msa_valid = false;
+@@ -562,10 +565,7 @@ bool check_msa(RaxmlInstance& instance)
+         part_num++;
+         continue;
+       }
+-      corax_msa_destroy_errors(errs);
+     }
+-    else
+-      coraxlib_check_error("MSA check failed");
+ 
+ 
+     /* Check for all-gap columns and sequences */
