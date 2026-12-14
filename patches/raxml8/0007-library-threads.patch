@@ -7,8 +7,9 @@ every call ends them with the job THREAD_EXIT_LIBRARY and joins them, also
 after a failure or a cancel, after the job that a failure of the calling
 thread left running. A failure in a worker returns to the setjmp() of its job,
 which the worker still reports as done, so masterBarrier() ends, and the
-calling thread then ends the call with that failure; it first sends the
-unfinished log lines, which belong to the message, as the calling thread does.
+calling thread then ends the call with that failure; the worker flushes
+unfinished log lines and snapshots the error report under one log lock so
+concurrent writers cannot evict the flushed lines between them.
 A failed pthread_mutex_init(), pthread_attr_init(),
 pthread_attr_setstacksize(), or pthread_create() ends the call with the
 workers that started; the thread attribute is set up after the allocations of
@@ -310,7 +311,37 @@ index 200a96c..f935f65 100644
  /* The next line of the alignment: two lines per sequence */
  static size_t libraryLine = 0;
  /* The copy of the result tree (malloc) */
-@@ -322,6 +327,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -227,20 +232,25 @@ static void libraryLogText(int stream, const char *text, size_t length)
+   libraryLogUnlock();
+ }
+ 
+-/* Send the unfinished lines of stdout and stderr. */
+-static void libraryLogFlush(void)
++/* Send the unfinished lines of stdout and stderr; caller holds
++   libraryLogMutex. */
++static void libraryLogFlushLocked(void)
+ {
+   int
+     stream;
+ 
+-  libraryLogLock();
+-
+   for(stream = 0; stream < 2; stream++)
+     {
+       libraryLogSend(libraryLogLine[stream], libraryLogLength[stream]);
+       libraryLogLength[stream] = 0;
+     }
++}
+ 
++/* Send the unfinished lines of stdout and stderr. */
++static void libraryLogFlush(void)
++{
++  libraryLogLock();
++  libraryLogFlushLocked();
+   libraryLogUnlock();
+ }
+ 
+@@ -322,6 +332,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryStepStatus = RAXML_LIBRARY_INTERNAL;
    libraryFailStatus = RAXML_LIBRARY_OK;
    libraryFailMessage = NULL;
@@ -318,7 +349,7 @@ index 200a96c..f935f65 100644
    libraryReportClear();
  
    raxmlLibraryResetState();
-@@ -344,6 +350,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -344,6 +355,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    optopt = callerOptopt;
    optarg = callerOptarg;
  
@@ -328,7 +359,7 @@ index 200a96c..f935f65 100644
    raxmlLibraryFreeAll();
    libraryLogFlush();
    libraryRequest = NULL;
-@@ -599,11 +608,30 @@ int raxmlLibraryFclose(FILE *f)
+@@ -599,11 +613,30 @@ int raxmlLibraryFclose(FILE *f)
    return f == RAXML_LIBRARY_NULL_FILE ? 0 : fclose(f);
  }
  
@@ -346,10 +377,10 @@ index 200a96c..f935f65 100644
 +      char
 +	*report;
 +
-+      /* the unfinished lines belong to the report, as on the calling
-+	 thread, which sends them before it reads the report */
-+      libraryLogFlush();
++      /* flush the unfinished lines and read the report under one lock so
++	 other threads cannot evict the flushed lines between them */
 +      libraryLogLock();
++      libraryLogFlushLocked();
 +      report = libraryReportText();
 +      libraryLogUnlock();
 +
@@ -359,7 +390,7 @@ index 200a96c..f935f65 100644
    libraryExitCode = code;
    longjmp(libraryJump, 1);
  }
-@@ -616,15 +644,12 @@ void raxmlLibraryStep(int status)
+@@ -616,15 +649,12 @@ void raxmlLibraryStep(int status)
    libraryLogUnlock();
  }
  

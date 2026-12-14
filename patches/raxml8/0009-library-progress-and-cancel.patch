@@ -154,7 +154,7 @@ index f935f65..3228d7d 100644
  /* The next line of the alignment: two lines per sequence */
  static size_t libraryLine = 0;
  /* The copy of the result tree (malloc) */
-@@ -328,6 +334,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
+@@ -333,6 +339,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
    libraryFailStatus = RAXML_LIBRARY_OK;
    libraryFailMessage = NULL;
    libraryWorkerFailed = 0;
@@ -164,7 +164,7 @@ index f935f65..3228d7d 100644
    libraryReportClear();
  
    raxmlLibraryResetState();
-@@ -670,6 +679,28 @@ static void libraryFailWith(int status, char *message)
+@@ -675,6 +684,28 @@ static void libraryFailWith(int status, char *message)
    longjmp(libraryJump, 1);
  }
  
