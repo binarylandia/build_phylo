@@ -21,10 +21,13 @@
 
 #include "library.h"
 
+#ifndef __EMSCRIPTEN__
 #include <cfenv>
+#endif
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 #include <limits>
 #include <set>
 #include <string>
@@ -271,30 +274,32 @@ tt_status status_of(int library_status) {
   }
 }
 
-// Saves the floating-point environment of the calling thread, installs the
-// default environment (FE_DFL_ENV: round to nearest, all exceptions masked,
-// no flush to zero, default x87/SSE/FPCR control) for the call, and restores
-// the saved environment on every exit path without raising exceptions.
+// Owns calling-thread floating-point state for one RAxML 8 call: saves the
+// caller's environment before modifying anything, installs FE_DFL_ENV (round
+// to nearest, all exceptions masked, no flush to zero, default x87/SSE/FPCR
+// control), runs the call, and restores the saved environment on success,
+// exception, and setup failure without throwing from a destructor. No-op on
+// WebAssembly, which has no floating-point control register.
 class FpEnvGuard {
  public:
-  FpEnvGuard() noexcept : saved_(std::fegetenv(&env_) == 0) {
-#if defined(__aarch64__) && defined(_WIN32)
-    __asm__ __volatile__("mrs %0, fpcr" : "=r"(saved_fpcr_));
-#endif
-    std::fesetenv(FE_DFL_ENV);
-#if defined(__aarch64__) && defined(_WIN32)
-    // mingw-w64 fesetenv() leaves non-IEEE FPCR bits such as FZ untouched.
-    const uint64_t zero = 0;
-    __asm__ __volatile__("msr fpcr, %0" : : "r"(zero));
-#endif
-  }
-
-  ~FpEnvGuard() {
-    if (saved_) {
-      std::fesetenv(&env_);
+  template <typename Fn>
+  static void run(Fn&& fn) {
+#ifdef __EMSCRIPTEN__
+    fn();
+#else
+    FpEnvGuard guard;
+    std::exception_ptr body_error;
+    try {
+      fn();
+    } catch (...) {
+      body_error = std::current_exception();
     }
-#if defined(__aarch64__) && defined(_WIN32)
-    __asm__ __volatile__("msr fpcr, %0" : : "r"(saved_fpcr_));
+    if (!guard.restore()) {
+      throw Failure(TT_STATUS_INTERNAL, "Could not restore the floating-point environment");
+    }
+    if (body_error) {
+      std::rethrow_exception(body_error);
+    }
 #endif
   }
 
@@ -302,10 +307,56 @@ class FpEnvGuard {
   FpEnvGuard& operator=(const FpEnvGuard&) = delete;
 
  private:
+#ifndef __EMSCRIPTEN__
+  FpEnvGuard() {
+    if (std::fegetenv(&env_) != 0) {
+      throw Failure(TT_STATUS_INTERNAL, "Could not save the floating-point environment");
+    }
+#if defined(__aarch64__) && defined(_WIN32)
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(saved_fpcr_));
+#endif
+    if (std::fesetenv(FE_DFL_ENV) != 0) {
+      const bool restored = restore_saved();
+      throw Failure(TT_STATUS_INTERNAL,
+                    restored ? "Could not set the default floating-point environment"
+                             : "Could not set the default floating-point environment or restore the caller state");
+    }
+#if defined(__aarch64__) && defined(_WIN32)
+    // mingw-w64 fesetenv() leaves non-IEEE FPCR bits such as FZ untouched.
+    const uint64_t zero = 0;
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(zero));
+#endif
+    active_ = true;
+  }
+
+  bool restore() noexcept {
+    if (!active_) {
+      return true;
+    }
+    active_ = false;
+    return restore_saved();
+  }
+
+  ~FpEnvGuard() noexcept {
+    if (active_) {
+      active_ = false;
+      restore_saved();
+    }
+  }
+
+  bool restore_saved() noexcept {
+    const bool ok = std::fesetenv(&env_) == 0;
+#if defined(__aarch64__) && defined(_WIN32)
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(saved_fpcr_));
+#endif
+    return ok;
+  }
+
   std::fenv_t env_{};
-  bool saved_ = false;
+  bool active_ = false;
 #if defined(__aarch64__) && defined(_WIN32)
   uint64_t saved_fpcr_ = 0;
+#endif
 #endif
 };
 
@@ -316,7 +367,6 @@ struct LibraryResult {
 };
 
 void build(const tt_build_request& request, Call& call, std::string& newick) {
-  const FpEnvGuard fp_env;
   call.set_failure_status(TT_STATUS_INVALID_PARAMETERS);
   check_threads(request.num_threads);
   check_alignment(request, 1);
@@ -391,8 +441,9 @@ void build(const tt_build_request& request, Call& call, std::string& newick) {
 }  // namespace
 
 extern "C" tt_status tt_raxml8_build(const tt_build_request* request, tt_build_result* result) {
-  return run_build(busy, kVersion, request, result,
-                   [request](Call& call, std::string& newick) { build(*request, call, newick); });
+  return run_build(busy, kVersion, request, result, [request](Call& call, std::string& newick) {
+    FpEnvGuard::run([&]() { build(*request, call, newick); });
+  });
 }
 
 extern "C" void tt_raxml8_free_result(tt_build_result* result) { free_result(result); }
