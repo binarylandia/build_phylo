@@ -59,9 +59,12 @@
 // returns TT_STATUS_INVALID_INPUT with the whole message
 // TT_CHECK_NAME_LIMIT_MESSAGE (for the third sequence). With
 // TT_CHECK_CALLER_STATE, a successful, a failing, and a cancelled request run
-// with the getopt() variables and, on x86, the MXCSR control bits set to
-// values other than the defaults, and must leave them as set; the successful
-// request must give the first tree.
+// with the getopt() variables and, on x86 (MXCSR and x87 control word) and
+// aarch64 (FPCR), nondefault floating-point control bits set, and must leave
+// them as set; the successful request must give the first tree. With
+// TT_CHECK_CALLER_STATE_OPTIONS and TT_CHECK_CALLER_STATE_BAD_OPTIONS, a
+// request with numeric options and an option-rejected request also run under
+// that caller state.
 
 #include <tt_build.h>
 
@@ -78,8 +81,10 @@
 #ifdef TT_CHECK_CALLER_STATE
 #include <getopt.h>
 #if defined(__x86_64__) || defined(__i386__)
-#define TT_CHECK_MXCSR 1
+#define TT_CHECK_X86_FP 1
 #include <xmmintrin.h>
+#elif defined(__aarch64__)
+#define TT_CHECK_AARCH64_FP 1
 #endif
 #endif
 
@@ -448,14 +453,20 @@ static void expect_cancel(const char *where, const alignment *aln, long cancel_a
 
 #ifdef TT_CHECK_CALLER_STATE
 // The caller state of the requests of expect_caller_state(): getopt() variables
-// other than their defaults and, on x86, MXCSR with round toward zero,
-// denormals are zero, and all exceptions masked. Bits 0 to 5 of MXCSR are the
-// sticky exception flags, which the arithmetic of a call may set; bits 6 to 15
-// are the control bits.
+// other than their defaults and nondefault floating-point control on x86
+// (MXCSR with round toward zero, denormals are zero, and all exceptions masked,
+// plus x87 round toward zero) and aarch64 (FPCR with round toward zero and
+// flush to zero).
 static char caller_optarg[] = "caller";
-#ifdef TT_CHECK_MXCSR
-enum { kCallerMxcsr = 0x7FC0, kMxcsrControlBits = 0xFFC0 };
+#ifdef TT_CHECK_X86_FP
+enum { kCallerMxcsr = 0x7FC0, kMxcsrControlBits = 0xFFC0, kX87RoundTowardZero = 0x0C00 };
 static unsigned int saved_mxcsr;
+static uint16_t saved_x87_cw;
+static uint16_t caller_x87_cw;
+#elif defined(TT_CHECK_AARCH64_FP)
+static const uint64_t kFpcrTestMask = (3ULL << 22) | (1ULL << 24);
+static const uint64_t kCallerFpcrBits = (3ULL << 22) | (1ULL << 24);
+static uint64_t saved_fpcr;
 #endif
 
 static void set_caller_state(void) {
@@ -463,26 +474,45 @@ static void set_caller_state(void) {
   opterr = 5;
   optopt = 'q';
   optarg = caller_optarg;
-#ifdef TT_CHECK_MXCSR
+#ifdef TT_CHECK_X86_FP
   saved_mxcsr = _mm_getcsr();
   _mm_setcsr(kCallerMxcsr);
+  __asm__ __volatile__("fnstcw %0" : "=m"(saved_x87_cw));
+  caller_x87_cw = (uint16_t)(saved_x87_cw | kX87RoundTowardZero);
+  __asm__ __volatile__("fldcw %0" : : "m"(caller_x87_cw));
+#elif defined(TT_CHECK_AARCH64_FP)
+  __asm__ __volatile__("mrs %0, fpcr" : "=r"(saved_fpcr));
+  const uint64_t caller_fpcr = (saved_fpcr & ~kFpcrTestMask) | kCallerFpcrBits;
+  __asm__ __volatile__("msr fpcr, %0" : : "r"(caller_fpcr));
 #endif
 }
 
-// Check the caller state after a request, and restore the MXCSR of the check.
+// Check the caller state after a request, and restore the FP state of the check.
 static void check_caller_state(const char *where) {
-#ifdef TT_CHECK_MXCSR
+#ifdef TT_CHECK_X86_FP
   const unsigned int mxcsr = _mm_getcsr();
+  uint16_t x87_cw = 0;
+  __asm__ __volatile__("fnstcw %0" : "=m"(x87_cw));
+  __asm__ __volatile__("fldcw %0" : : "m"(saved_x87_cw));
   _mm_setcsr(saved_mxcsr);
   CHECK(where, (mxcsr & kMxcsrControlBits) == kCallerMxcsr, "MXCSR control bits %#x after the call, %#x before it",
         mxcsr & kMxcsrControlBits, (unsigned int)kCallerMxcsr);
+  CHECK(where, x87_cw == caller_x87_cw, "x87 control word %#x after the call, %#x before it", (unsigned int)x87_cw,
+        (unsigned int)caller_x87_cw);
+#elif defined(TT_CHECK_AARCH64_FP)
+  uint64_t fpcr = 0;
+  __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+  __asm__ __volatile__("msr fpcr, %0" : : "r"(saved_fpcr));
+  CHECK(where, (fpcr & kFpcrTestMask) == kCallerFpcrBits, "FPCR control bits %#llx after the call, %#llx before it",
+        (unsigned long long)(fpcr & kFpcrTestMask), (unsigned long long)kCallerFpcrBits);
 #endif
   CHECK(where, optind == 3 && opterr == 5 && optopt == 'q' && optarg == caller_optarg,
         "getopt state optind %d, opterr %d, optopt %d, optarg %s after the call, 3, 5, %d, caller before it", optind,
         opterr, optopt, optarg == caller_optarg ? "caller" : "changed", 'q');
 }
 
-// Run a successful, a failing, and a cancelled request with the caller state.
+// Run a successful, numeric-option, option-rejected, failing, and cancelled
+// request with the caller state.
 static void expect_caller_state(const char *where, const alignment *aln, long questions, char **first,
                                 size_t *first_len) {
   char label[160];
@@ -490,6 +520,34 @@ static void expect_caller_state(const char *where, const alignment *aln, long qu
   set_caller_state();
   expect_tree(label, aln, first, first_len);
   check_caller_state(label);
+
+#ifdef TT_CHECK_CALLER_STATE_OPTIONS
+  {
+    static const tt_str options[] = {TT_CHECK_CALLER_STATE_OPTIONS};
+    const size_t num_options = sizeof(options) / sizeof(options[0]);
+    char *opt_first = NULL;
+    size_t opt_first_len = 0;
+    snprintf(label, sizeof(label), "%s, the caller state of a numeric option request", where);
+    set_caller_state();
+    expect_tree_with(label, aln, options, num_options, &opt_first, &opt_first_len);
+    check_caller_state(label);
+    free(opt_first);
+  }
+#endif
+
+#ifdef TT_CHECK_CALLER_STATE_BAD_OPTIONS
+  {
+    static const tt_str bad_options[] = {TT_CHECK_CALLER_STATE_BAD_OPTIONS};
+    probe p = {0};
+    tt_build_request request = make_request(aln, &p);
+    request.options = bad_options;
+    request.num_options = sizeof(bad_options) / sizeof(bad_options[0]);
+    snprintf(label, sizeof(label), "%s, the caller state of an option-rejected request", where);
+    set_caller_state();
+    expect_status(label, &request, TT_STATUS_INVALID_PARAMETERS, NULL, NULL);
+    check_caller_state(label);
+  }
+#endif
 
   alignment *bad = copy_alignment(aln);
   bad->sequences[3][17] = TT_CHECK_REJECTED_LETTER;
