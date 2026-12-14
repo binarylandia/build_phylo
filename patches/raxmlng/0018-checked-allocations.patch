@@ -13,11 +13,12 @@ asprintf(), or serialize callback, so a failed allocation crashed the process
 or returned a corrupted string. They now set CORAX_ERROR_MEM_ALLOC, release
 what they allocated before the failure, and return their failure; the model
 destroy functions accept NULL and partial models. RAxML-NG checks the result
-of corax_compute_gamma_cats() and of the mixture creation in Model.cpp, owns
-the mixture of a model string until the model options are read, also when they
-fail (GTR+G0), owns corax_msa_errors_t in check_msa() across the
-invalid-character continue path and formatting exceptions, and
-coraxlib_check_error() turns the error into std::bad_alloc.
+of corax_compute_gamma_cats() in Model.cpp and Model::alpha() (Model.hpp) and
+of the mixture creation in Model.cpp, owns the mixture of a model string until
+the model options are read, also when they fail (GTR+G0), owns
+corax_msa_errors_t in check_msa() across the invalid-character continue path
+and formatting exceptions, and coraxlib_check_error() turns the error into
+std::bad_alloc.
 
 Upstream: not submitted.
 On a version bump: grep the coraxlib sources that RAxML-NG reaches for
@@ -389,6 +390,29 @@ index 66e9b73..318517e 100644
            _param_mode[CORAX_OPT_PARAM_FREE_RATES] = ParamValue::ML;
          }
          if (_param_mode[CORAX_OPT_PARAM_RATE_WEIGHTS] == ParamValue::undefined)
+diff --git a/src/Model.hpp b/src/Model.hpp
+index 520b428..892e6b2 100644
+--- a/src/Model.hpp
++++ b/src/Model.hpp
+@@ -94,14 +94,15 @@ public:
+   /* setters */
+   void alpha(double value)
+   {
+-    _alpha = value;
+-
+     /* IMPORTANT: re-compute per-category rates with the new alpha value */
+     if (ratehet_mode() == CORAX_UTIL_MIXTYPE_GAMMA)
+     {
+       assert(_ratecat_rates.size() ==  _num_ratecats);
+-      corax_compute_gamma_cats(_alpha, _num_ratecats, _ratecat_rates.data(), _gamma_mode);
++      if (!corax_compute_gamma_cats(value, _num_ratecats, _ratecat_rates.data(), _gamma_mode))
++        coraxlib_check_error("Gamma rates", true);
+     }
++
++    _alpha = value;
+   }
+   void pinv(double value) { _pinv = value; }
+   void brlen_scaler(double value) { _brlen_scaler = value; }
 diff --git a/src/main.cpp b/src/main.cpp
 index 86c92ea..24eb656 100644
 --- a/src/main.cpp
