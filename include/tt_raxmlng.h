@@ -14,14 +14,15 @@
  *
  * The request
  *   - Alignment: the encoding of tt_build.h, whose check rejects every byte
- *     other than a letter and - (so ? too) with TT_STATUS_INVALID_INPUT. The
- *     archive passes the sequences to RAxML-NG under the names @0, @1, ... and
- *     puts the names of the request at the leaves of the tree and in the log
- *     and messages; a model with @ returns TT_STATUS_INVALID_PARAMETERS.
+ *     other than a letter and - (so ? and . too) with TT_STATUS_INVALID_INPUT.
+ *     The archive passes the sequences to RAxML-NG under the names @0, @1, ...
+ *     and puts the names of the request at the leaves of the tree and in the
+ *     log and messages; a model with @ returns TT_STATUS_INVALID_PARAMETERS.
  *     RAxML-NG reads the sequences as DNA (IUPAC codes in upper or lower case,
- *     - as gap) and rejects any other letter, and fewer than 4 sequences, with
- *     TT_STATUS_INVALID_INPUT and its own message, such as "Your alignment
- *     contains less than 4 sequences!"
+ *     O and X in upper or lower case as undetermined like N, and - as gap) and
+ *     rejects any other letter (E, F, I, J, L, P, Q, Z), and fewer than 4
+ *     sequences, with TT_STATUS_INVALID_INPUT and its own message, such as
+ *     "Your alignment contains less than 4 sequences!"
  *   - Model: a model string of RAxML-NG for DNA, such as GTR+G4, HKY+I+G4,
  *     GTR{1/2/1/1/2/1}+FU{0.3/0.2/0.2/0.3}+G4m, or DNA for the model selection
  *     of RAxML-NG (--model DNA), which picks the best model by its criterion.
