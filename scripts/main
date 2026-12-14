@@ -256,12 +256,10 @@ THREADS_CHANGE_TREE="iqtree fasttree"
 # node run the large alignment too.
 LARGE_CHECK_NATIVE_ONLY="raxmlng raxml8"
 
-# The libraries whose check of the large alignment is skipped in
-# TARGET_BASELINE_RUNNER when that runner is qemu, while the large alignment
-# still runs natively and the small checks still run in TARGET_BASELINE_RUNNER.
-# With -f d -i 5, the 1,200-sequence 4-thread RAxML 8 check passes natively
-# (132 s) and in WebAssembly (180 s), but ran past the 2,700 s emulator limit
-# in qemu-x86_64 -cpu Nehalem.
+# The pthreads libraries whose check of the large alignment is skipped in
+# TARGET_BASELINE_RUNNER when that runner is qemu, by passing --skip-large to
+# the same executable, while the large alignment still runs natively and all
+# small checks still run in TARGET_BASELINE_RUNNER.
 LARGE_CHECK_SKIP_BASELINE="raxml8"
 
 # Print the variants of the target: on native targets, omp only where the
@@ -1685,7 +1683,7 @@ function build_library_variant() {
     macros+=(-DTT_CHECK_JOINT_CMAPLE)
   fi
   local consumer_args=()
-  if [[ " ${LARGE_CHECK_SKIP_BASELINE} " == *" ${library} "* && "${TARGET_BASELINE_RUNNER:-}" == qemu-* ]]; then
+  if [[ " ${LARGE_CHECK_SKIP_BASELINE} " == *" ${library} "* && "${variant}" == pthreads && "${TARGET_BASELINE_RUNNER:-}" == qemu-* ]]; then
     consumer_args+=(--no-baseline-large)
   fi
   check_consumer ${consumer_args[@]+"${consumer_args[@]}"} "${pc_path}" "${check_modules}" "${build_dir}/consumer-check-${library}" "${variant}" ${macros[@]+"${macros[@]}"}

@@ -18,7 +18,7 @@
 //     enough for the parallel placement of CMAPLE gives the same tree twice,
 //     with the options TT_CHECK_LARGE_OPTIONS where the library has them; these
 //     options also give the same tree twice on the small alignment, with the
-//     thread count of every request
+//     thread count of every request; --skip-large omits the large alignment
 //   - with TT_CHECK_JOINT_CMAPLE: the CMAPLE archive of the same variant, linked
 //     into the same program, builds a tree after the checks
 //
@@ -784,12 +784,23 @@ static void *run_checks_on_thread(void *arg) {
 }
 #endif
 
-int main(void) {
+int main(int argc, char **argv) {
+  bool skip_large = false;
+  if (argc == 2 && strcmp(argv[1], "--skip-large") == 0) {
+    skip_large = true;
+  } else if (argc != 1) {
+    fprintf(stderr, "FAIL: unexpected argument\n");
+    return 1;
+  }
   char *first = NULL;
   size_t first_len = 0;
   run_checks("main thread", &first, &first_len);
 #if TT_CHECK_LARGE
-  run_large_checks();
+  if (!skip_large) {
+    run_large_checks();
+  }
+#else
+  (void)skip_large;
 #endif
 #ifdef TT_CHECK_JOINT_CMAPLE
   run_joint_cmaple_check();

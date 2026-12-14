@@ -543,15 +543,6 @@ function run_consumer_check() {
   printf 'Consumer check passed (%s) in %s s (load average %s): stdout and stderr empty, no file written\n' "${label}" "${seconds}" "${load}"
 }
 
-# Succeed when the macro list already disables the large-alignment check.
-function macros_disable_large() {
-  local macro
-  for macro in "$@"; do
-    [[ "${macro}" == -DTT_CHECK_LARGE=0 ]] && return 0
-  done
-  return 1
-}
-
 # Link the consumer check program against installed library archives and the
 # runtime archive of their target with the flags that their pkg-config files
 # print, as a consumer does, check its system dependencies, and run it, also in
@@ -562,10 +553,9 @@ function macros_disable_large() {
 # without -pthread and with the pkg-config flags of the first module alone (no
 # joint CMAPLE link, whose OpenMP flags could add the thread library), which
 # proves that its pkg-config file names the thread library. With
-# --no-baseline-large, a native program that runs the large alignment gets a
-# separate binary compiled with -DTT_CHECK_LARGE=0 for TARGET_BASELINE_RUNNER,
-# so the large alignment still runs natively and the small checks still run in
-# TARGET_BASELINE_RUNNER.
+# --no-baseline-large, the pthreads main program receives --skip-large in
+# TARGET_BASELINE_RUNNER so the large alignment runs natively while all small
+# checks still run on the same executable in TARGET_BASELINE_RUNNER.
 #   check_consumer [--no-baseline-large] <pkg-config path> <modules> <work dir> <variant> [-D... macros]
 function check_consumer() {
   local baseline_large=true
@@ -660,49 +650,32 @@ function check_consumer() {
     }
   fi
   local second_thread=(-pthread -DTT_CHECK_SECOND_THREAD)
-  local split_baseline=false
-  if ! "${baseline_large}" && target_runs && [[ -n "${TARGET_BASELINE_RUNNER:-}" ]] &&
-    [[ "${variant}" == omp || "${variant}" == pthreads ]] && ! macros_disable_large ${macros[@]+"${macros[@]}"}; then
-    split_baseline=true
-  fi
   # The program of a pthreads archive that starts no thread of its own links
   # with the thread library of the pkg-config file alone and runs every check;
   # the second-thread program then skips the large alignment.
   if [[ "${variant}" == pthreads ]]; then
     "${consumer_cc[@]}" "${link[@]}" ${own_macros[@]+"${own_macros[@]}"} -o "${program}-main${exe}" "${CONSUMER_CHECK_SOURCE}" "${own_words[@]}" || return
-    local main_baseline="${program}-main${exe}"
-    if "${split_baseline}"; then
-      main_baseline="${program}-main-baseline${exe}"
-      "${consumer_cc[@]}" "${link[@]}" -DTT_CHECK_LARGE=0 ${own_macros[@]+"${own_macros[@]}"} -o "${main_baseline}" "${CONSUMER_CHECK_SOURCE}" "${own_words[@]}" || return
-    fi
-    run_native_consumer_check "${program}-main${exe}" "main thread, pkg-config flags only" "${main_baseline}" || return
+    local main_baseline_args=()
+    "${baseline_large}" || main_baseline_args=(--skip-large)
+    run_native_consumer_check "${program}-main${exe}" "main thread, pkg-config flags only" ${main_baseline_args[@]+"${main_baseline_args[@]}"} || return
     second_thread+=(-DTT_CHECK_LARGE=0)
-    split_baseline=false
   fi
   "${consumer_cc[@]}" "${link[@]}" "${second_thread[@]}" ${macros[@]+"${macros[@]}"} -o "${program}${exe}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
-  local baseline_program="${program}${exe}"
-  if "${split_baseline}"; then
-    baseline_program="${program}-baseline${exe}"
-    "${consumer_cc[@]}" "${link[@]}" "${second_thread[@]}" -DTT_CHECK_LARGE=0 ${macros[@]+"${macros[@]}"} -o "${baseline_program}" "${CONSUMER_CHECK_SOURCE}" "${words[@]}" || return
-  fi
-  run_native_consumer_check "${program}${exe}" "main thread and a second thread" "${baseline_program}"
+  run_native_consumer_check "${program}${exe}" "main thread and a second thread"
 }
 
 # Check the system dependencies of a native consumer check program and run it
 # in the emulator or loader that TARGET_RUNNER names (directly when it is
 # empty), and in TARGET_BASELINE_RUNNER where the image names one; only link it
-# when programs of the target do not run on the build machine. When a separate
-# baseline program is given, check its system dependencies too and run it in
-# TARGET_BASELINE_RUNNER in place of the first program.
-#   run_native_consumer_check <program> <label> [baseline program]
+# when programs of the target do not run on the build machine. Extra arguments
+# are passed to the program in TARGET_BASELINE_RUNNER only.
+#   run_native_consumer_check <program> <label> [baseline arg]...
 function run_native_consumer_check() {
   local program="${1}"
   local label="${2}"
-  local baseline_program="${3:-${program}}"
+  shift 2
+  local baseline_args=("$@")
   check_system_dependencies "${program}" || return
-  if [[ "${baseline_program}" != "${program}" ]]; then
-    check_system_dependencies "${baseline_program}" || return
-  fi
   if ! target_runs; then
     printf 'Linked %s without running it: %s\n' "${program##*/}" "${TARGET_NO_RUN}"
     return
@@ -716,7 +689,7 @@ function run_native_consumer_check() {
     local baseline=()
     read -ra baseline <<<"${TARGET_BASELINE_RUNNER}"
     local baseline_label="${label}"
-    [[ "${baseline_program}" == "${program}" ]] || baseline_label+=", without the large alignment"
-    run_consumer_check "${TARGET_BASELINE_RUNNER}, ${baseline_label}" "${BASELINE_CHECK_TIMEOUT}" "${baseline[@]}" "${baseline_program}" || return
+    ((${#baseline_args[@]} == 0)) || baseline_label+=" (${baseline_args[*]})"
+    run_consumer_check "${TARGET_BASELINE_RUNNER}, ${baseline_label}" "${BASELINE_CHECK_TIMEOUT}" "${baseline[@]}" "${program}" ${baseline_args[@]+"${baseline_args[@]}"} || return
   fi
 }
