@@ -21,6 +21,7 @@
 
 #include "library.h"
 
+#include <cfenv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -124,8 +125,9 @@ double number_of(std::string_view option, std::string_view value, double min, co
     throw fail();
   }
   const std::string text(value);
-  const double number = std::strtod(text.c_str(), nullptr);
-  if (!std::isfinite(number) || number < min) {
+  char* end = nullptr;
+  const double number = std::strtod(text.c_str(), &end);
+  if (end != text.c_str() + text.size() || !std::isfinite(number) || number < min) {
     throw fail();
   }
   return number;
@@ -269,6 +271,44 @@ tt_status status_of(int library_status) {
   }
 }
 
+// Saves the floating-point environment of the calling thread, installs the
+// default environment (FE_DFL_ENV: round to nearest, all exceptions masked,
+// no flush to zero, default x87/SSE/FPCR control) for the call, and restores
+// the saved environment on every exit path without raising exceptions.
+class FpEnvGuard {
+ public:
+  FpEnvGuard() noexcept : saved_(std::fegetenv(&env_) == 0) {
+#if defined(__aarch64__) && defined(_WIN32)
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(saved_fpcr_));
+#endif
+    std::fesetenv(FE_DFL_ENV);
+#if defined(__aarch64__) && defined(_WIN32)
+    // mingw-w64 fesetenv() leaves non-IEEE FPCR bits such as FZ untouched.
+    const uint64_t zero = 0;
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(zero));
+#endif
+  }
+
+  ~FpEnvGuard() {
+    if (saved_) {
+      std::fesetenv(&env_);
+    }
+#if defined(__aarch64__) && defined(_WIN32)
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(saved_fpcr_));
+#endif
+  }
+
+  FpEnvGuard(const FpEnvGuard&) = delete;
+  FpEnvGuard& operator=(const FpEnvGuard&) = delete;
+
+ private:
+  std::fenv_t env_{};
+  bool saved_ = false;
+#if defined(__aarch64__) && defined(_WIN32)
+  uint64_t saved_fpcr_ = 0;
+#endif
+};
+
 // Frees the buffers of a library result on every exit path.
 struct LibraryResult {
   raxmlLibraryResult result{};
@@ -276,6 +316,7 @@ struct LibraryResult {
 };
 
 void build(const tt_build_request& request, Call& call, std::string& newick) {
+  const FpEnvGuard fp_env;
   call.set_failure_status(TT_STATUS_INVALID_PARAMETERS);
   check_threads(request.num_threads);
   check_alignment(request, 1);

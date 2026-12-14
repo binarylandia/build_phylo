@@ -116,12 +116,15 @@
  *     opterr, optopt, and optarg as the caller set them, after every status.
  *     The libc keeps more state of a parse (glibc: the ordering of the
  *     options), which a caller resets for a new parse with optind = 0
- *   - A call runs RAxML with the floating point control of a new process
- *     (round to nearest, no flush to zero, all exceptions masked; RAxML then
- *     flushes to zero as its program does), whatever the caller set, and
- *     restores the control register of the calling thread (MXCSR on x86_64,
- *     FPCR on aarch64) after every status; its exception flags carry the
- *     exceptions of the call
+ *   - A call saves the floating-point environment of the calling thread,
+ *     installs the default environment (FE_DFL_ENV: round to nearest, all
+ *     exceptions masked, no flush to zero) before parsing options (including
+ *     -e) and running RAxML, and restores the saved environment on every exit
+ *     without raising exceptions (x87 and MXCSR on x86_64; FPCR and FPSR on
+ *     aarch64; no-op on WebAssembly). Both control modes and pre-call
+ *     exception flags are restored. During the run, RAxML's _mm_setcsr()
+ *     enables flush to zero on x86_64; on aarch64, sse2neon.h sets only the
+ *     rounding mode and does not enable flush to zero
  */
 #ifndef TT_RAXML8_H
 #define TT_RAXML8_H

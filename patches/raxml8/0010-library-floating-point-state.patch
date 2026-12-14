@@ -1,16 +1,14 @@
-A call of the library runs with the floating point control of a new process and restores the control of the calling thread.
+Worker threads match main()'s _mm_setcsr() call and WebAssembly omits <xmmintrin.h> and _mm_setcsr().
 
-main() turns on flush to zero in MXCSR for the run and never restores it,
-which changes the arithmetic of the program that calls the library, and the
-program starts from the control of a new process, which a caller may have
-changed (rounding mode, flush to zero, denormals are zero). In library mode,
-raxmlLibraryBuild() saves MXCSR on x86 and FPCR on aarch64 (where sse2neon's
-_mm_setcsr() writes the rounding mode), sets the value of a new process
-(round to nearest, no flush to zero, all exceptions masked), so that a
-request gives the same tree for every caller, and restores the saved value on
-every exit path. Each worker thread sets the flush to zero of main(), because
-a new thread inherits MXCSR on Linux but not on every system. WebAssembly has
-no such register: <xmmintrin.h> and _mm_setcsr() stay out.
+shim/raxml8/tt_raxml8.cpp saves the calling thread's floating-point
+environment, installs FE_DFL_ENV before option parsing and
+raxmlLibraryBuild(), and restores the saved environment on every exit.
+Inside RAxML, main() calls _mm_setcsr(_mm_getcsr() | _MM_FLUSH_ZERO_ON),
+which enables flush to zero on x86_64 and sets only the rounding mode
+through sse2neon.h on aarch64. Each worker thread runs the same call in
+likelihoodThread(), because a new thread does not inherit MXCSR on every
+system. WebAssembly has no such register: <xmmintrin.h> and _mm_setcsr()
+stay out.
 
 Upstream: not submitted.
 On a version bump: check that main() changes no other floating point state
@@ -34,8 +32,8 @@ index b6ffb37..37f0e76 100644
    raxmlLibraryWorkerStart(&jump);
  
 +#if ! (defined(__ppc) || defined(__powerpc__) || defined(__POWERPC__) || defined(PPC) || defined(__EMSCRIPTEN__))
-+  /* the floating point control of the calling thread (main()), which a new
-+     thread does not inherit on every system */
++  /* match the _mm_setcsr() call of main() (flush to zero on x86_64;
++     rounding mode only through sse2neon.h on aarch64) */
 +  _mm_setcsr( _mm_getcsr() | _MM_FLUSH_ZERO_ON);
 +#endif
 +
@@ -51,106 +49,3 @@ index b6ffb37..37f0e76 100644
      
      /* 
         David Defour's command  
-diff --git a/library.c b/library.c
-index 3228d7d..99f3f3b 100644
---- a/library.c
-+++ b/library.c
-@@ -15,6 +15,10 @@
- #include <pthread.h>
- #endif
- 
-+#if defined(__x86_64__) || defined(__i386__)
-+#include <xmmintrin.h>
-+#endif
-+
- extern int raxmlMain(int argc, char *argv[]);
- 
- /* The options that the library adds to every command line: the alignment
-@@ -265,6 +269,60 @@ static int libraryLogStream(FILE *f)
-   return f == stdout ? 0 : (f == stderr ? 1 : -1);
- }
- 
-+/* The floating point control register of the calling thread, which main()
-+   changes (flush to zero) and the call restores: MXCSR on x86, FPCR on
-+   aarch64. A call runs RAxML with the value of a new process
-+   (LIBRARY_FP_CONTROL_START: round to nearest, no flush to zero, all
-+   exceptions masked), as the program starts, whatever the caller set */
-+#if defined(__x86_64__) || defined(__i386__)
-+typedef unsigned int libraryFpControl;
-+
-+#define LIBRARY_FP_CONTROL_START 0x1F80u
-+
-+static libraryFpControl libraryFpControlGet(void)
-+{
-+  return _mm_getcsr();
-+}
-+
-+static void libraryFpControlSet(libraryFpControl value)
-+{
-+  _mm_setcsr(value);
-+}
-+#elif defined(__aarch64__)
-+typedef uint64_t libraryFpControl;
-+
-+#define LIBRARY_FP_CONTROL_START 0u
-+
-+static libraryFpControl libraryFpControlGet(void)
-+{
-+  uint64_t
-+    value;
-+
-+  __asm__ __volatile__("mrs %0, fpcr" : "=r"(value));
-+
-+  return value;
-+}
-+
-+static void libraryFpControlSet(libraryFpControl value)
-+{
-+  __asm__ __volatile__("msr fpcr, %0" : : "r"(value));
-+}
-+#else
-+typedef int libraryFpControl;
-+
-+#define LIBRARY_FP_CONTROL_START 0
-+
-+static libraryFpControl libraryFpControlGet(void)
-+{
-+  return 0;
-+}
-+
-+static void libraryFpControlSet(libraryFpControl value)
-+{
-+  (void)value;
-+}
-+#endif
-+
- /* Return a malloc copy of a formatted text, or NULL. */
- static char *libraryFormat(const char *format, ...)
- {
-@@ -308,6 +366,9 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-     **argv,
-     *callerOptarg;
- 
-+  const libraryFpControl
-+    fpControl = libraryFpControlGet();
-+
-   result->status = RAXML_LIBRARY_INTERNAL;
-   result->newick = NULL;
-   result->message = NULL;
-@@ -351,6 +412,8 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-   optind = 0;
-   opterr = 0;
- 
-+  libraryFpControlSet(LIBRARY_FP_CONTROL_START);
-+
-   if(setjmp(libraryJump) == 0)
-     raxmlMain(argc, argv);
- 
-@@ -363,6 +426,7 @@ void raxmlLibraryBuild(const raxmlLibraryRequest *request, raxmlLibraryResult *r
-   raxmlLibraryStopThreads();
- #endif
-   raxmlLibraryFreeAll();
-+  libraryFpControlSet(fpControl);
-   libraryLogFlush();
-   libraryRequest = NULL;
-   free(argv);
