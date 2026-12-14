@@ -21,7 +21,9 @@
 
 #include "library.h"
 
-#ifndef __EMSCRIPTEN__
+#if defined(_WIN32) && defined(__x86_64__)
+#include <xmmintrin.h>
+#elif !defined(__EMSCRIPTEN__)
 #include <cfenv>
 #endif
 #include <cmath>
@@ -275,11 +277,15 @@ tt_status status_of(int library_status) {
 }
 
 // Owns calling-thread floating-point state for one RAxML 8 call: saves the
-// caller's environment before modifying anything, installs FE_DFL_ENV (round
-// to nearest, all exceptions masked, no flush to zero, default x87/SSE/FPCR
-// control), runs the call, and restores the saved environment on success,
-// exception, and setup failure without throwing from a destructor. No-op on
-// WebAssembly, which has no floating-point control register.
+// caller's environment before modifying anything, installs the default
+// environment (round to nearest, all exceptions masked, no flush to zero,
+// default x87/SSE/FPCR control), runs the call, and restores the saved
+// environment on success, exception, and setup failure without throwing from
+// a destructor. No-op on WebAssembly, which has no floating-point control
+// register. On Windows x86_64, x87 (fnstenv/fninit/fldenv) and MXCSR
+// (_mm_getcsr/_mm_setcsr) are saved, reset, and restored directly because
+// mingw-w64 v14 fesetenv() delegates FE_DFL_ENV and encoded {0, 0} to
+// _fpreset(), and CRT_fp10.o runs only fninit without resetting MXCSR.
 class FpEnvGuard {
  public:
   template <typename Fn>
@@ -308,6 +314,45 @@ class FpEnvGuard {
 
  private:
 #ifndef __EMSCRIPTEN__
+#if defined(_WIN32) && defined(__x86_64__)
+  static constexpr unsigned int kDefaultMxcsr = 0x1F80u;
+
+  struct X87Env {
+    uint16_t control_word;
+    uint16_t unused1;
+    uint16_t status_word;
+    uint16_t unused2;
+    uint16_t tag_word;
+    uint16_t unused3;
+    uint32_t ip_offset;
+    uint16_t ip_selector;
+    uint16_t opcode;
+    uint32_t data_offset;
+    uint16_t data_selector;
+    uint16_t unused4;
+  };
+  static_assert(sizeof(X87Env) == 28, "x87 environment block must be 28 bytes");
+
+  FpEnvGuard() noexcept {
+    __asm__ __volatile__("fnstenv %0" : "=m"(saved_x87_));
+    saved_mxcsr_ = _mm_getcsr();
+    __asm__ __volatile__("fninit" : : : "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)");
+    _mm_setcsr(kDefaultMxcsr);
+    active_ = true;
+  }
+
+  bool restore_saved() noexcept {
+    __asm__ __volatile__("fldenv %0"
+                         :
+                         : "m"(saved_x87_)
+                         : "st", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)", "st(7)");
+    _mm_setcsr(saved_mxcsr_);
+    return true;
+  }
+
+  X87Env saved_x87_{};
+  unsigned int saved_mxcsr_ = 0;
+#else
   FpEnvGuard() {
     if (std::fegetenv(&env_) != 0) {
       throw Failure(TT_STATUS_INTERNAL, "Could not save the floating-point environment");
@@ -329,6 +374,20 @@ class FpEnvGuard {
     active_ = true;
   }
 
+  bool restore_saved() noexcept {
+    const bool ok = std::fesetenv(&env_) == 0;
+#if defined(__aarch64__) && defined(_WIN32)
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(saved_fpcr_));
+#endif
+    return ok;
+  }
+
+  std::fenv_t env_{};
+#if defined(__aarch64__) && defined(_WIN32)
+  uint64_t saved_fpcr_ = 0;
+#endif
+#endif
+
   bool restore() noexcept {
     if (!active_) {
       return true;
@@ -344,19 +403,7 @@ class FpEnvGuard {
     }
   }
 
-  bool restore_saved() noexcept {
-    const bool ok = std::fesetenv(&env_) == 0;
-#if defined(__aarch64__) && defined(_WIN32)
-    __asm__ __volatile__("msr fpcr, %0" : : "r"(saved_fpcr_));
-#endif
-    return ok;
-  }
-
-  std::fenv_t env_{};
   bool active_ = false;
-#if defined(__aarch64__) && defined(_WIN32)
-  uint64_t saved_fpcr_ = 0;
-#endif
 #endif
 };
 
