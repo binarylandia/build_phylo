@@ -1,25 +1,129 @@
 coraxlib reports a failed allocation of the random state, the gamma rates,
-a tip of the stepwise parsimony, a substitution model or mixture, and the MSA
-invalid-character arrays instead of writing through NULL.
+a tip of the stepwise parsimony, a substitution model or mixture, the MSA
+invalid-character arrays, and Newick tree export instead of writing through
+or formatting NULL.
 
 corax_random_create() (util/random.c), the mean mode of
 corax_compute_gamma_cats() (model/gamma.c), utree_tip_create()
 (util/stepwise.c), the creation, cloning, and mixture functions of the
-substitution models (model/modutil.c), and corax_msa_check() (util/msa.c) wrote
-through the result of calloc(), malloc(), or strdup() without a check, so a
-failed allocation crashed the process. They now set CORAX_ERROR_MEM_ALLOC,
-release what they allocated before the failure, and return their failure; the
-model destroy functions accept NULL and partial models. RAxML-NG checks the
-result of corax_compute_gamma_cats() and of the mixture creation in Model.cpp,
-owns the mixture of a model string until the model options are read, also when
-they fail (GTR+G0), owns corax_msa_errors_t in check_msa() across the
+substitution models (model/modutil.c), corax_msa_check() (util/msa.c), and
+Newick export (io/utree_newick.c) wrote through, passed to strlen() or
+asprintf(), or leaked buffers after a failed calloc(), malloc(), strdup(),
+asprintf(), or serialize callback, so a failed allocation crashed the process
+or returned a corrupted string. They now set CORAX_ERROR_MEM_ALLOC, release
+what they allocated before the failure, and return their failure; the model
+destroy functions accept NULL and partial models. RAxML-NG checks the result
+of corax_compute_gamma_cats() and of the mixture creation in Model.cpp, owns
+the mixture of a model string until the model options are read, also when they
+fail (GTR+G0), owns corax_msa_errors_t in check_msa() across the
 invalid-character continue path and formatting exceptions, and
 coraxlib_check_error() turns the error into std::bad_alloc.
 
 Upstream: not submitted.
 On a version bump: grep the coraxlib sources that RAxML-NG reaches for
-malloc, calloc, and realloc results used without a check.
+malloc, calloc, realloc, and asprintf results used without a check.
 
+diff --git a/libs/coraxlib/src/corax/io/utree_newick.c b/libs/coraxlib/src/corax/io/utree_newick.c
+index c9a4898..b8a218a 100644
+--- a/libs/coraxlib/src/corax/io/utree_newick.c
++++ b/libs/coraxlib/src/corax/io/utree_newick.c
+@@ -6,15 +6,20 @@ static char *newick_utree_recurse(const corax_unode_t *root,
+                                   char *(*cb_serialize)(const corax_unode_t *),
+                                   int level)
+ {
+-  char *newick;
++  char *newick       = NULL;
+   int   size_alloced = 0;
+   assert(root != NULL);
+   if (!root->next)
+   {
+     if (cb_serialize)
+     {
+-      newick       = cb_serialize(root);
+-      size_alloced = (int)strlen(newick);
++      newick = cb_serialize(root);
++      if (!newick)
++      {
++        corax_set_error(CORAX_ERROR_MEM_ALLOC,
++                        "memory allocation during newick export failed");
++        return NULL;
++      }
+     }
+     else
+     {
+@@ -31,6 +36,7 @@ static char *newick_utree_recurse(const corax_unode_t *root,
+           newick_utree_recurse(snode->back, cb_serialize, level + 1);
+       if (subtree == NULL)
+       {
++        free(cur_newick);
+         corax_set_error(CORAX_ERROR_MEM_ALLOC,
+                         "Unable to allocate enough memory.");
+         return NULL;
+@@ -44,6 +50,12 @@ static char *newick_utree_recurse(const corax_unode_t *root,
+         size_alloced = asprintf(&cur_newick, "%s,%s", temp, subtree);
+         free(temp);
+         free(subtree);
++        if (size_alloced < 0)
++        {
++          corax_set_error(CORAX_ERROR_MEM_ALLOC,
++                          "memory allocation during newick export failed");
++          return NULL;
++        }
+       }
+       snode = snode->next;
+     } while (snode != root);
+@@ -52,7 +64,14 @@ static char *newick_utree_recurse(const corax_unode_t *root,
+     {
+       if (cb_serialize)
+       {
+-        char *temp   = cb_serialize(root);
++        char *temp = cb_serialize(root);
++        if (!temp)
++        {
++          free(cur_newick);
++          corax_set_error(CORAX_ERROR_MEM_ALLOC,
++                          "memory allocation during newick export failed");
++          return NULL;
++        }
+         size_alloced = asprintf(&newick, "(%s)%s", cur_newick, temp);
+         free(temp);
+       }
+@@ -94,13 +113,20 @@ char *utree_export_newick(const corax_unode_t *root,
+ 
+   if (!root->next) root = root->back;
+ 
+-  if (export_rooted)
+-  {
+-    assert(!cb_serialize);
++  if (export_rooted) assert(!cb_serialize);
+ 
+-    subtree1 = newick_utree_recurse(root->back, cb_serialize, 1);
+-    subtree2 = newick_utree_recurse(root, cb_serialize, 0);
++  subtree1 = newick_utree_recurse(root->back, cb_serialize, 1);
++  if (!subtree1) return NULL;
+ 
++  subtree2 = newick_utree_recurse(root, cb_serialize, 0);
++  if (!subtree2)
++  {
++    free(subtree1);
++    return NULL;
++  }
++
++  if (export_rooted)
++  {
+     size_alloced = asprintf(&newick,
+                             "(%s,(%s)%s:%f);",
+                             subtree1,
+@@ -110,9 +136,6 @@ char *utree_export_newick(const corax_unode_t *root,
+   }
+   else
+   {
+-    subtree1 = newick_utree_recurse(root->back, cb_serialize, 1);
+-    subtree2 = newick_utree_recurse(root, cb_serialize, 0);
+-
+     size_alloced = asprintf(&newick,
+                             "(%s,%s)%s;",
+                             subtree1,
 diff --git a/libs/coraxlib/src/corax/model/gamma.c b/libs/coraxlib/src/corax/model/gamma.c
 index 0abd382..c63abd5 100644
 --- a/libs/coraxlib/src/corax/model/gamma.c

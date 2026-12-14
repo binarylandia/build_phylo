@@ -199,7 +199,7 @@ index 0000000..9d14838
 +
 +#endif /* RAXML_LIBRARY_HPP_ */
 diff --git a/src/main.cpp b/src/main.cpp
-index e9b96a3..6cf6022 100644
+index e9b96a3..50bfa91 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
 @@ -59,6 +59,7 @@
@@ -358,11 +358,11 @@ index e9b96a3..6cf6022 100644
 +/* The Newick string of a tree as the best tree file holds it, without the line end. */
 +static string library_newick(const Tree& tree)
 +{
-+  char * newick = corax_utree_export_newick(&tree.pll_utree_root(), newick_print_cb);
++  const std::unique_ptr<char, void (*)(void*)> newick(
++      corax_utree_export_newick(&tree.pll_utree_root(), newick_print_cb), free);
 +  if (!newick)
 +    coraxlib_check_error("Failed to generate Newick", true);
-+  string result(newick);
-+  free(newick);
++  string result(newick.get());
 +  return result;
 +}
 +
