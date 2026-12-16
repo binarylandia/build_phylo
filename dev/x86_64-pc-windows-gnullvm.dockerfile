@@ -114,9 +114,11 @@ ENV RANLIB="${LLVM_DIR}/bin/llvm-ranlib"
 ENV READELF="${LLVM_DIR}/bin/llvm-readelf"
 ENV READOBJ="${LLVM_DIR}/bin/llvm-readobj"
 
-# The C++ runtime of the runtime archive (scripts/main): the static libc++ and
-# libunwind of llvm-mingw, with the LLVM license (share/llvm/).
-ENV CXX_RUNTIME_LIBS="libc++.a libunwind.a"
+# The runtime libraries of the runtime archive (scripts/main): the static libc++
+# and libunwind of llvm-mingw, with the LLVM license (share/llvm/), and its
+# static winpthreads, which the pthreads code of IQ-TREE, RAxML-NG, and RAxML 8
+# calls, with its own license (share/winpthread/).
+ENV CXX_RUNTIME_LIBS="libc++.a libunwind.a libwinpthread.a"
 ENV CXX_RUNTIME_LICENSE="llvm"
 ENV CXX_RUNTIME_VERSION="LLVM 23.1.4"
 ENV SYSTEM_LIBS=""

@@ -147,9 +147,13 @@ ENV RANLIB="${LLVM_DIR}/bin/llvm-ranlib"
 ENV READELF="${LLVM_DIR}/bin/llvm-readelf"
 ENV READOBJ="${LLVM_DIR}/bin/llvm-readobj"
 
-# The C++ runtime of the runtime archive (scripts/main): the static libstdc++ of
-# the MinGW GCC toolchain, with the GCC license (share/gcc/).
-ENV CXX_RUNTIME_LIBS="libstdc++.a"
+# The runtime libraries of the runtime archive (scripts/main): the static
+# libstdc++ of the MinGW GCC toolchain, with the GCC license (share/gcc/), and
+# its static winpthreads, which the pthreads code of IQ-TREE, RAxML-NG, and
+# RAxML 8 calls, with its own license (share/winpthread/). The toolchain also
+# has the import library of libwinpthread-1.dll; a consumer that links with the
+# pkg-config flags finds the static library in the runtime archive first.
+ENV CXX_RUNTIME_LIBS="libstdc++.a libwinpthread.a"
 ENV CXX_RUNTIME_LICENSE="gcc"
 ENV CXX_RUNTIME_VERSION="GCC ${GCC_VERSION}"
 ENV SYSTEM_LIBS=""

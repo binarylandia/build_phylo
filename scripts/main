@@ -1119,8 +1119,8 @@ function link_library_archive() {
 }
 
 # Install the runtime archive of a module: zlib and, on native targets, the
-# static C++ runtime of the target toolchain (CXX_RUNTIME_LIBS), with their
-# licenses (share/<CXX_RUNTIME_LICENSE>/).
+# static runtime libraries of the target toolchain (CXX_RUNTIME_LIBS), with
+# their licenses.
 function install_runtime() {
   local zlib_dir="${1}"
   local zlib_prefix="${2}"
@@ -1140,10 +1140,14 @@ function install_runtime() {
   while read -r name file; do
     [[ -n "${name}" ]] || continue
     install -D -m 0644 "${file}" "${runtime_dir}/lib/${name}"
-    # The license files of the library: share/<license>/<library name>/, or
-    # share/<license>/ for every library of the toolchain.
-    license_dir="${ROOT_DIR}/share/${CXX_RUNTIME_LICENSE:?}"
-    [[ -d "${license_dir}/$(runtime_library_name "${name}")" ]] && license_dir+="/$(runtime_library_name "${name}")"
+    # The license files of the library: share/<library name>/ for a library
+    # with a license of its own, share/<license>/<library name>/, or
+    # share/<license>/ for every other library of the toolchain.
+    license_dir="${ROOT_DIR}/share/$(runtime_library_name "${name}")"
+    if [[ ! -d "${license_dir}" ]]; then
+      license_dir="${ROOT_DIR}/share/${CXX_RUNTIME_LICENSE:?}"
+      [[ -d "${license_dir}/$(runtime_library_name "${name}")" ]] && license_dir+="/$(runtime_library_name "${name}")"
+    fi
     for license in "${license_dir}/"*; do
       [[ -f "${license}" ]] || continue
       install -D -m 0644 "${license}" "${runtime_dir}/share/doc/lib$(runtime_library_name "${name}")/${license##*/}"
@@ -1152,15 +1156,15 @@ function install_runtime() {
 }
 
 # Print "<file name> <path>" for each static runtime library of the toolchain
-# that the runtime archive ships: the C++ runtime (CXX_RUNTIME_LIBS).
-# WebAssembly has none.
+# that the runtime archive ships (CXX_RUNTIME_LIBS): the C++ runtime, and on
+# Windows winpthreads. WebAssembly has none.
 function toolchain_runtime_files() {
   is_wasm && return
   local cxx=()
   local name
   local file
   read -ra cxx <<<"${CXX}"
-  for name in ${CXX_RUNTIME_LIBS?CXX_RUNTIME_LIBS names the static C++ runtime libraries, empty for the system C++ runtime}; do
+  for name in ${CXX_RUNTIME_LIBS?CXX_RUNTIME_LIBS names the static runtime libraries of the toolchain, empty for the system C++ runtime}; do
     file="$("${cxx[@]}" -print-file-name="${name}")"
     [[ "${file}" == /* && -f "${file}" ]] || {
       printf 'ERROR: %s finds no %s\n' "${CXX}" "${name}" >&2
